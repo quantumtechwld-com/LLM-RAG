@@ -1,0 +1,102 @@
+[
+  {
+    "question": "Qual é o endereço da clínica?",
+    "expectedKeywords": ["Aguiar", "45", "Lisboa"],
+    "source": "informacoes-gerais.md"
+  },
+  {
+    "question": "A clínica fica perto de algum metro?",
+    "expectedKeywords": ["São Sebastião", "metro"],
+    "source": "informacoes-gerais.md"
+  },
+  {
+    "question": "Qual o horário de funcionamento ao sábado?",
+    "expectedKeywords": ["Sábado", "09h", "14h"],
+    "source": "informacoes-gerais.md"
+  },
+  {
+    "question": "Existe estacionamento disponível?",
+    "expectedKeywords": ["estacionamento", "30 minutos", "gratuitas"],
+    "source": "informacoes-gerais.md"
+  },
+  {
+    "question": "Qual o número de telefone para marcações?",
+    "expectedKeywords": ["+351 21 123 4567"],
+    "source": "informacoes-gerais.md"
+  },
+  {
+    "question": "Qual o preço de uma consulta de cardiologia?",
+    "expectedKeywords": ["€95", "Cardiologia"],
+    "source": "precos-seguros.md"
+  },
+  {
+    "question": "Quanto custa uma consulta de psicologia?",
+    "expectedKeywords": ["€75", "Psicologia"],
+    "source": "precos-seguros.md"
+  },
+  {
+    "question": "A clínica aceita ADSE?",
+    "expectedKeywords": ["ADSE", "reembolso"],
+    "source": "perguntas-frequentes.md"
+  },
+  {
+    "question": "O que acontece se não comparecer a uma consulta sem avisar?",
+    "expectedKeywords": ["no-show", "€25"],
+    "source": "perguntas-frequentes.md"
+  },
+  {
+    "question": "Qual a taxa por cancelar com menos de 24 horas de antecedência?",
+    "expectedKeywords": ["€15", "24h"],
+    "source": "perguntas-frequentes.md"
+  },
+  {
+    "question": "Quanto tempo demora para conseguir consulta de ortopedia?",
+    "expectedKeywords": ["3 a 7 dias", "especialidades"],
+    "source": "perguntas-frequentes.md"
+  },
+  {
+    "question": "Posso marcar consulta para um filho meu?",
+    "expectedKeywords": ["familiar", "menor", "responsável"],
+    "source": "perguntas-frequentes.md"
+  },
+  {
+    "question": "A clínica faz teleconsultas?",
+    "expectedKeywords": ["Teleconsulta"],
+    "source": "precos-seguros.md"
+  },
+  {
+    "question": "Que seguradoras têm protocolo com a clínica?",
+    "expectedKeywords": ["Fidelidade", "Médis", "AdvanceCare"],
+    "source": "perguntas-frequentes.md"
+  },
+  {
+    "question": "Quais são os serviços disponíveis em ginecologia?",
+    "expectedKeywords": ["Ginecologia", "citologia", "ecografia"],
+    "source": "especialidades-servicos.md"
+  },
+  {
+    "question": "A clínica tem serviço de nutrição?",
+    "expectedKeywords": ["Nutrição", "dietética"],
+    "source": "especialidades-servicos.md"
+  },
+  {
+    "question": "Qual o preço do check-up executive?",
+    "expectedKeywords": ["€185", "Executive"],
+    "source": "precos-seguros.md"
+  },
+  {
+    "question": "Que meios de pagamento são aceites?",
+    "expectedKeywords": ["MB Way", "cartão", "Numerário"],
+    "source": "precos-seguros.md"
+  },
+  {
+    "question": "Como funciona a lista de espera por vaga?",
+    "expectedKeywords": ["2 horas", "lista de espera"],
+    "source": "perguntas-frequentes.md"
+  },
+  {
+    "question": "A clínica tem pediatria ao fim de semana?",
+    "expectedKeywords": ["Pediatria", "Sábado"],
+    "source": "especialidades-servicos.md"
+  }
+]

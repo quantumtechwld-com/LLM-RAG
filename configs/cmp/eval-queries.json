@@ -1,0 +1,127 @@
+[
+  {
+    "question": "Qual é o número de telefone do Grupo Saúde Plus para marcações?",
+    "expectedKeywords": ["958 300 000"],
+    "source": "informacoes-gerais.md"
+  },
+  {
+    "question": "Como posso marcar uma consulta no Grupo Saúde Plus?",
+    "expectedKeywords": ["958 300 000", "marcacao"],
+    "source": "marcacoes-seguros.md"
+  },
+  {
+    "question": "Como contactar o Grupo Saúde Plus?",
+    "expectedKeywords": ["958 300 000"],
+    "source": "informacoes-gerais.md"
+  },
+  {
+    "question": "Como encontrar a unidade do Grupo Saúde Plus mais próxima?",
+    "expectedKeywords": ["clinica.pt/rede", "958 300 000"],
+    "source": "informacoes-gerais.md"
+  },
+  {
+    "question": "O Grupo Saúde Plus tem rede de clínicas?",
+    "expectedKeywords": ["clínicas", "postos"],
+    "source": "informacoes-gerais.md"
+  },
+  {
+    "question": "Qual o horário da Consulta Aberta ao sábado?",
+    "expectedKeywords": ["Sábado", "09h00", "13h00"],
+    "source": "consulta-aberta-urgencia.md"
+  },
+  {
+    "question": "A Consulta Aberta funciona ao domingo?",
+    "expectedKeywords": ["Domingo", "Encerrado"],
+    "source": "consulta-aberta-urgencia.md"
+  },
+  {
+    "question": "Que situações devo tratar na Consulta Aberta?",
+    "expectedKeywords": ["Febre", "infeções urinárias", "entorses"],
+    "source": "consulta-aberta-urgencia.md"
+  },
+  {
+    "question": "O Grupo Saúde Plus tem urgência 24 horas?",
+    "expectedKeywords": ["24 horas", "112"],
+    "source": "consulta-aberta-urgencia.md"
+  },
+  {
+    "question": "Preciso de jejum para fazer análises clínicas?",
+    "expectedKeywords": ["jejum", "8 a 12 horas"],
+    "source": "laboratorio-analises.md"
+  },
+  {
+    "question": "Posso beber água antes das análises?",
+    "expectedKeywords": ["água", "jejum"],
+    "source": "laboratorio-analises.md"
+  },
+  {
+    "question": "Os resultados das análises são confidenciais?",
+    "expectedKeywords": ["confidenciais", "RGPD"],
+    "source": "laboratorio-analises.md"
+  },
+  {
+    "question": "Como consulto os resultados das minhas análises online?",
+    "expectedKeywords": ["resultados.clinica.pt", "SMS"],
+    "source": "marcacoes-seguros.md"
+  },
+  {
+    "question": "O Grupo Saúde Plus faz colheitas ao domicílio?",
+    "expectedKeywords": ["Colheita ao Domicílio", "casa"],
+    "source": "laboratorio-analises.md"
+  },
+  {
+    "question": "O meu seguro Médis tem protocolo com o Grupo Saúde Plus?",
+    "expectedKeywords": ["Médis"],
+    "source": "marcacoes-seguros.md"
+  },
+  {
+    "question": "O Grupo Saúde Plus aceita ADSE?",
+    "expectedKeywords": ["ADSE", "reembolso"],
+    "source": "marcacoes-seguros.md"
+  },
+  {
+    "question": "Quais os seguros com protocolo para acidentes de trabalho?",
+    "expectedKeywords": ["acidentes de trabalho"],
+    "source": "consulta-aberta-urgencia.md"
+  },
+  {
+    "question": "O que é um Holter cardíaco?",
+    "expectedKeywords": ["Holter", "24 horas", "ritmo cardíaco"],
+    "source": "exames-diagnostico.md"
+  },
+  {
+    "question": "O que é o MAPA?",
+    "expectedKeywords": ["MAPA", "tensão arterial", "24 horas"],
+    "source": "exames-diagnostico.md"
+  },
+  {
+    "question": "Preciso de preparação para fazer um ecocardiograma?",
+    "expectedKeywords": ["Ecocardiograma", "preparação"],
+    "source": "exames-diagnostico.md"
+  },
+  {
+    "question": "Que preparação é necessária para uma colonoscopia?",
+    "expectedKeywords": ["colonoscopia", "laxantes", "jejum"],
+    "source": "exames-diagnostico.md"
+  },
+  {
+    "question": "O Grupo Saúde Plus tem especialidade de psicologia?",
+    "expectedKeywords": ["Psicologia", "ansiedade", "depressão"],
+    "source": "especialidades-servicos.md"
+  },
+  {
+    "question": "A fisioterapia do Grupo Saúde Plus trata problemas do soalho pélvico?",
+    "expectedKeywords": ["Soalho Pélvico", "Fisioterapia"],
+    "source": "especialidades-servicos.md"
+  },
+  {
+    "question": "O Grupo Saúde Plus tem consulta de pediatria?",
+    "expectedKeywords": ["Pediatria", "recém-nascido"],
+    "source": "especialidades-servicos.md"
+  },
+  {
+    "question": "Que formas de pagamento aceita o Grupo Saúde Plus?",
+    "expectedKeywords": ["MB Way", "cartão", "Numerário"],
+    "source": "marcacoes-seguros.md"
+  }
+]

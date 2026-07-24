@@ -1,0 +1,913 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demo Engine — Widget de Chat (Opção 2)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #f8fafc;
+      color: #1e293b;
+      line-height: 1.65;
+    }
+    header {
+      background: linear-gradient(135deg, #0f172a 0%, #1e40af 100%);
+      color: white;
+      padding: 2.5rem 2rem;
+      text-align: center;
+    }
+    header h1 { font-size: 2rem; font-weight: 700; }
+    header p  { margin-top: .5rem; opacity: .8; font-size: 1rem; }
+
+    nav {
+      background: white;
+      border-bottom: 1px solid #e2e8f0;
+      padding: .75rem 2rem;
+      display: flex;
+      gap: 1.5rem;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    nav a { text-decoration: none; color: #3b82f6; font-size: .875rem; font-weight: 500; }
+    nav a:hover { text-decoration: underline; }
+
+    main { max-width: 920px; margin: 0 auto; padding: 2rem 1.5rem 5rem; }
+
+    section {
+      background: white;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 1.75rem;
+      margin-bottom: 2rem;
+      scroll-margin-top: 4rem;
+    }
+    section h2 {
+      font-size: 1.2rem;
+      font-weight: 700;
+      margin-bottom: 1.25rem;
+      padding-bottom: .5rem;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    section h3 { font-size: 1rem; font-weight: 600; margin: 1.25rem 0 .5rem; color: #1e40af; }
+
+    .cmd {
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 8px;
+      padding: .9rem 1.1rem;
+      font-family: 'Courier New', monospace;
+      font-size: .85rem;
+      margin: .6rem 0;
+      overflow-x: auto;
+      white-space: pre;
+    }
+    .cmd .c  { color: #64748b; }
+    .cmd .g  { color: #4ade80; }
+    .cmd .y  { color: #fde68a; }
+    .cmd .b  { color: #93c5fd; }
+    .cmd .r  { color: #fca5a5; }
+
+    .box {
+      border-left: 4px solid #3b82f6;
+      background: #eff6ff;
+      padding: .75rem 1rem;
+      border-radius: 0 6px 6px 0;
+      font-size: .875rem;
+      margin: .75rem 0;
+    }
+    .box.warn  { border-color: #f59e0b; background: #fffbeb; }
+    .box.green { border-color: #22c55e; background: #f0fdf4; }
+    .box.red   { border-color: #ef4444; background: #fef2f2; }
+
+    table { width: 100%; border-collapse: collapse; font-size: .875rem; margin: .75rem 0; }
+    th {
+      background: #f1f5f9;
+      text-align: left;
+      padding: .5rem .75rem;
+      font-size: .75rem;
+      text-transform: uppercase;
+      letter-spacing: .05em;
+      color: #374151;
+    }
+    td { padding: .5rem .75rem; border-top: 1px solid #f1f5f9; vertical-align: top; }
+
+    code {
+      background: #f1f5f9;
+      color: #0f172a;
+      padding: .1rem .35rem;
+      border-radius: 4px;
+      font-family: 'Courier New', monospace;
+      font-size: .85em;
+    }
+
+    .pill {
+      display: inline-block;
+      padding: .15rem .55rem;
+      border-radius: 999px;
+      font-size: .75rem;
+      font-weight: 600;
+    }
+    .pill-blue   { background: #dbeafe; color: #1d4ed8; }
+    .pill-green  { background: #dcfce7; color: #15803d; }
+    .pill-orange { background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; }
+    .pill-gray   { background: #f1f5f9; color: #475569; }
+
+    /* ── Diagrama de arquitectura ──────────────── */
+    .diagram {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 1.25rem;
+      font-family: 'Courier New', monospace;
+      font-size: .82rem;
+      color: #334155;
+      line-height: 1.8;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    /* ── Widget preview ────────────────────────── */
+    .widget-preview {
+      display: flex;
+      gap: 1.5rem;
+      flex-wrap: wrap;
+      margin: 1rem 0;
+    }
+    .widget-bubble {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 60px;
+      height: 60px;
+      border-radius: 50%;
+      background: #1d4ed8;
+      color: white;
+      font-size: 1.5rem;
+      box-shadow: 0 4px 16px rgba(29,78,216,.4);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .widget-panel {
+      width: 360px;
+      height: 240px;
+      background: white;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      box-shadow: 0 8px 32px rgba(0,0,0,.1);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .widget-panel-header {
+      background: #1d4ed8;
+      color: white;
+      padding: .75rem 1rem;
+      font-size: .875rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+    }
+    .widget-panel-body {
+      flex: 1;
+      padding: .75rem 1rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      gap: .5rem;
+    }
+    .widget-msg {
+      padding: .5rem .75rem;
+      border-radius: 12px;
+      font-size: .8rem;
+      max-width: 80%;
+    }
+    .widget-msg.assistant { background: #f1f5f9; align-self: flex-start; }
+    .widget-msg.user { background: #1d4ed8; color: white; align-self: flex-end; }
+
+    hr { border: none; border-top: 1px solid #e2e8f0; margin: 1.25rem 0; }
+    footer { text-align: center; padding: 2rem; font-size: .8rem; color: #64748b; }
+
+    ol.steps { list-style: none; counter-reset: step; padding: 0; }
+    ol.steps > li {
+      counter-increment: step;
+      display: flex;
+      gap: 1rem;
+      margin-bottom: 1rem;
+      align-items: flex-start;
+    }
+    ol.steps > li::before {
+      content: counter(step);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: #1d4ed8;
+      color: #ffffff;
+      font-size: .8rem;
+      font-weight: 700;
+      margin-top: .1rem;
+    }
+    ol.steps > li .content { flex: 1; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Demo Engine — Widget de Chat</h1>
+  <p>Guia de integração e hardening do widget — estado atual e direção recomendada</p>
+</header>
+
+<nav>
+  <a href="#overview">Visão Geral</a>
+  <a href="#integration">Integração (1 linha)</a>
+  <a href="#config">Configuração</a>
+  <a href="#architecture">Arquitectura</a>
+  <a href="#build">Como Construir</a>
+  <a href="#cors">CORS &amp; Segurança</a>
+  <a href="#deploy">Deploy</a>
+  <a href="#api">API Directa</a>
+</nav>
+
+<main>
+
+  <section id="status-note">
+    <h2>📌 Estado do documento</h2>
+    <div class="box warn">
+      Este documento descreve a <strong>direção de integração</strong> do widget e o respetivo hardening.
+      No estado atual do repo, o modelo <strong>script tag público + CORS aberto</strong> aparece como conceito,
+      mas <strong>não é a opção segura recomendada para produção</strong>.
+      Para produção com controlo realista de abuso e melhor restrição por domínio,
+      a recomendação é <strong>iframe dedicado + controlo de domínio + tokens curtos</strong>.
+    </div>
+    <div class="box">
+      <strong>Estado atual:</strong> o runtime já suporta chat público por tenant e emissão de token público curto,
+      mas isso, por si só, <strong>não cria binding forte ao domínio autorizado</strong>.
+      Os blocos abaixo distinguem explicitamente o que existe hoje do que é recomendação de implementação.
+    </div>
+  </section>
+
+  <!-- ══ VISÃO GERAL ══════════════════════════════════════════════════ -->
+  <section id="overview">
+    <h2>📦 O que é o Widget</h2>
+    <p style="margin-bottom:1.25rem">
+      Um ficheiro JavaScript único (<code>widget.js</code>) que o cliente inclui no seu site com
+      <strong>uma linha de HTML</strong>. O widget injeta automaticamente um botão flutuante e um
+      painel de chat — sem alterar nada no site existente.
+    </p>
+
+    <div class="box warn">
+      <strong>Importante:</strong> esta integração de 1 linha é útil como <strong>prova de conceito</strong>
+      ou para ambientes controlados, mas <strong>não deve ser tratada como a recomendação de hardening para produção</strong>.
+      Um script público pode ser copiado para outro site e, sozinho, não resolve o problema de uso exclusivo por domínio.
+    </div>
+
+    <div class="widget-preview">
+      <div style="display:flex;flex-direction:column;align-items:center;gap:.5rem">
+        <div class="widget-bubble">💬</div>
+        <span style="font-size:.75rem;color:#64748b">Botão flutuante</span>
+      </div>
+      <div class="widget-panel">
+        <div class="widget-panel-header">
+          <span>🏥</span> Grupo Saúde Plus
+        </div>
+        <div class="widget-panel-body">
+          <div class="widget-msg assistant">Olá! Como posso ajudar?</div>
+          <div class="widget-msg user">Quero marcar uma consulta</div>
+          <div class="widget-msg assistant">Com certeza! Qual especialidade...</div>
+        </div>
+      </div>
+    </div>
+
+    <table style="margin-top:1rem">
+      <tr><th>Característica</th><th>Detalhe</th></tr>
+      <tr><td>Integração conceptual</td><td>1 linha de <code>&lt;script&gt;</code> no HTML</td></tr>
+      <tr><td>Dependências</td><td>Nenhuma — vanilla JS, sem React no site do cliente</td></tr>
+      <tr><td>Peso estimado</td><td>&lt; 15 KB gzipped</td></tr>
+      <tr><td>Tenants</td><td>Configurável via atributo <code>data-tenant</code></td></tr>
+      <tr><td>Tema</td><td>Cor primária lida automaticamente da config do tenant</td></tr>
+      <tr><td>Posição</td><td>Canto inferior direito (configurável)</td></tr>
+    </table>
+  </section>
+
+  <!-- ══ INTEGRAÇÃO ═══════════════════════════════════════════════════ -->
+  <section id="integration">
+    <h2>🔌 Integração — 1 linha no site do cliente</h2>
+
+    <div class="box warn">
+      <strong>Posicionamento correto:</strong> os exemplos desta secção mostram a forma mais simples de embed,
+      mas <strong>devem ser lidos como integração conceptual</strong>.
+      Para produção com requisitos sérios de segurança e restrição por domínio, a direção recomendada está na secção de arquitectura segura.
+    </div>
+
+    <h3>Uso mínimo</h3>
+    <div class="cmd"><span class="c">&lt;!-- Colar antes de &lt;/body&gt; --&gt;</span>
+&lt;script
+  src="<span class="g">https://engine.teu-dominio.com/widget.js</span>"
+  data-tenant="<span class="y">cmp</span>"&gt;
+&lt;/script&gt;</div>
+
+    <h3>Com opções completas</h3>
+    <div class="cmd">&lt;script
+  src="https://engine.teu-dominio.com/widget.js"
+  data-tenant="<span class="y">cmp</span>"
+  data-position="<span class="y">bottom-right</span>"
+  data-label="<span class="y">Fale connosco</span>"
+  data-offset-x="<span class="y">24</span>"
+  data-offset-y="<span class="y">24</span>"&gt;
+&lt;/script&gt;</div>
+
+    <div class="box green">
+      ✔ Este fluxo minimiza esforço de integração no site do cliente.
+      Ainda assim, simplicidade de embed <strong>não equivale a controlo forte de origem</strong>, por isso não deve ser assumido como caminho recomendado de produção segura.
+    </div>
+
+    <h3>Exemplo WordPress</h3>
+    <div class="cmd"><span class="c">// Em functions.php do tema:</span>
+add_action('wp_footer', function() { ?&gt;
+  &lt;script
+    src="https://engine.teu-dominio.com/widget.js"
+    data-tenant="cmp"&gt;
+  &lt;/script&gt;
+&lt;?php });
+</div>
+
+    <h3>Exemplo React (site do cliente)</h3>
+    <div class="cmd"><span class="c">// Em public/index.html ou via useEffect:</span>
+useEffect(() =&gt; {
+  const s = document.createElement('script')
+  s.src = 'https://engine.teu-dominio.com/widget.js'
+  s.dataset.tenant = 'cmp'
+  document.body.appendChild(s)
+  return () =&gt; { document.body.removeChild(s) }
+}, [])
+</div>
+  </section>
+
+  <!-- ══ CONFIGURAÇÃO ═════════════════════════════════════════════════ -->
+  <section id="config">
+    <h2>⚙️ Atributos de configuração</h2>
+    <table>
+      <tr>
+        <th>Atributo</th>
+        <th>Obrigatório</th>
+        <th>Default</th>
+        <th>Descrição</th>
+      </tr>
+      <tr>
+        <td><code>data-tenant</code></td>
+        <td><span class="pill pill-orange">Sim</span></td>
+        <td>—</td>
+        <td>Slug do tenant (ex: <code>cmp</code>). Define qual assistente é carregado.</td>
+      </tr>
+      <tr>
+        <td><code>data-position</code></td>
+        <td><span class="pill pill-gray">Não</span></td>
+        <td><code>bottom-right</code></td>
+        <td><code>bottom-right</code> | <code>bottom-left</code></td>
+      </tr>
+      <tr>
+        <td><code>data-label</code></td>
+        <td><span class="pill pill-gray">Não</span></td>
+        <td>Nome do tenant</td>
+        <td>Texto no tooltip do botão flutuante</td>
+      </tr>
+      <tr>
+        <td><code>data-offset-x</code></td>
+        <td><span class="pill pill-gray">Não</span></td>
+        <td><code>24</code></td>
+        <td>Distância horizontal à borda da janela (px)</td>
+      </tr>
+      <tr>
+        <td><code>data-offset-y</code></td>
+        <td><span class="pill pill-gray">Não</span></td>
+        <td><code>24</code></td>
+        <td>Distância vertical à borda da janela (px)</td>
+      </tr>
+      <tr>
+        <td><code>data-api-url</code></td>
+        <td><span class="pill pill-gray">Não</span></td>
+        <td>Origem do script</td>
+        <td>URL base da API — útil quando CDN ≠ servidor (ex: <code>https://api.dominio.com</code>)</td>
+      </tr>
+    </table>
+
+    <div class="box warn">
+      ⚠ A cor do botão e o nome do assistente são lidos automaticamente de
+      <code>GET /api/tenant/:tenant/config</code> — não é preciso repetir no atributo.
+    </div>
+  </section>
+
+  <!-- ══ ARQUITECTURA ══════════════════════════════════════════════════ -->
+  <section id="architecture">
+    <h2>🏗️ Arquitectura técnica</h2>
+
+    <div class="box">
+      <strong>Estado atual:</strong> a arquitetura abaixo descreve a direção do widget como bundle JavaScript autónomo.
+      No repo atual, isso está mais próximo de spec/backlog do que de build já disponível no client.
+    </div>
+
+    <div class="diagram">Site do cliente (qualquer tecnologia)
+  └── &lt;script src="widget.js" data-tenant="cmp"&gt;
+        │
+        ▼
+  widget.js  (bundle vanilla JS, &lt; 15 KB)
+        │
+        ├─ 1. Lê data-tenant + restantes atributos do &lt;script&gt;
+        │
+        ├─ 2. GET /api/tenant/cmp/config
+        │       └─ Obtém: displayName, primaryColor, placeholder
+        │
+        ├─ 3. Injeta no &lt;body&gt;:
+        │       ├─ &lt;div id="demo-widget-root"&gt; (shadow DOM isolado)
+        │       ├─ Botão flutuante (cor primária do tenant)
+        │       └─ Painel de chat (fechado por defeito)
+        │
+        └─ 4. Ao abrir o painel:
+                ├─ POST /api/chat/cmp       ← SSE streaming
+                └─ POST /api/feedback/cmp  ← 👍/👎 (fire-and-forget)
+    </div>
+
+    <h3>Arquitectura recomendada para produção segura</h3>
+    <div class="diagram">Site autorizado do cliente
+  └── &lt;iframe src="https://engine.teu-dominio.com/embed/cmp?..."&gt;
+        │
+        ▼
+  Página de embed dedicada no domínio do engine
+        │
+        ├─ 1. O tenant mantém uma allowlist de domínios autorizados
+        │       └─ Ex.: clinica.pt, www.clinica.pt
+        │
+        ├─ 2. O backend do site autorizado obtém um bootstrap token assinado
+        │       └─ curta duração, audience/scope mínimos, jti/nonce
+        │
+        ├─ 3. A página de embed valida o token e a política de framing
+        │       └─ frame-ancestors por tenant + verificações server-side
+        │
+        └─ 4. O engine troca esse bootstrap token por um token de sessão curto
+                └─ scope mínimo para chat/embed, sem privilégios de admin
+    </div>
+
+    <div class="box green">
+      <strong>Recomendação de implementação:</strong> usar o widget dentro de um <strong>iframe servido pelo próprio domínio do engine</strong>
+      reduz acoplamento com o site do cliente e permite concentrar controlo de sessão, headers de framing e políticas de embed no lado do servidor.
+    </div>
+
+    <table>
+      <tr><th>Hoje no repo</th><th>Ajuda na segurança</th><th>Ainda falta para widget seguro em produção</th></tr>
+      <tr>
+        <td><code>publicChat</code> por tenant</td>
+        <td>Permite distinguir tenants com chat público de tenants que exigem token</td>
+        <td>Não restringe, por si só, o uso a um domínio autorizado</td>
+      </tr>
+      <tr>
+        <td><code>POST /auth/public-token/:tenant</code></td>
+        <td>Já existe emissão de token público curto para arranque de sessão</td>
+        <td>Falta binding forte ao domínio e fluxo de bootstrap com backend autorizado</td>
+      </tr>
+      <tr>
+        <td>CORS restrito a <code>env.CORS_ORIGIN</code></td>
+        <td>Evita abrir o backend inteiro a qualquer origem por defeito</td>
+        <td>Falta estratégia específica para embed seguro por tenant, sem recorrer a CORS aberto</td>
+      </tr>
+      <tr>
+        <td><code>X-Frame-Options: SAMEORIGIN</code> no edge atual</td>
+        <td>Já bloqueia framing amplo por omissão</td>
+        <td>Falta política de framing dedicada por tenant, preferencialmente com <code>frame-ancestors</code> por allowlist</td>
+      </tr>
+      <tr>
+        <td>Rate limiting e validação de input</td>
+        <td>Reduz abuso básico e endurece endpoints existentes</td>
+        <td>Falta observabilidade específica de embed, replay protection e escopos mínimos para tokens públicos</td>
+      </tr>
+      <tr>
+        <td>Build de widget no client</td>
+        <td>—</td>
+        <td><strong>Não existe hoje</strong>; continua a ser trabalho de implementação</td>
+      </tr>
+    </table>
+
+    <h3>Shadow DOM — isolamento de estilos</h3>
+    <p style="font-size:.875rem">
+      O widget usa <strong>Shadow DOM</strong> para que os estilos do site do cliente
+      não interfiram com o chat (e vice-versa). É o mesmo padrão usado por Intercom e Crisp.
+      O CSS do widget vive totalmente dentro do shadow root.
+    </p>
+
+    <h3>Ficheiros a criar</h3>
+    <table>
+      <tr><th>Ficheiro</th><th>Tipo</th><th>Descrição</th></tr>
+      <tr>
+        <td><code>client/widget/widget.ts</code></td>
+        <td><span class="pill pill-blue">Novo</span></td>
+        <td>Entry point do widget — lê atributos, injeta shadow DOM, gere estado</td>
+      </tr>
+      <tr>
+        <td><code>client/widget/chat.ts</code></td>
+        <td><span class="pill pill-blue">Novo</span></td>
+        <td>Lógica de SSE streaming (sem React — vanilla TS)</td>
+      </tr>
+      <tr>
+        <td><code>client/widget/styles.ts</code></td>
+        <td><span class="pill pill-blue">Novo</span></td>
+        <td>CSS injectado no shadow DOM como template literal</td>
+      </tr>
+      <tr>
+        <td><code>client/vite.widget.config.ts</code></td>
+        <td><span class="pill pill-blue">Novo</span></td>
+        <td>Config Vite separada — produz <code>widget.js</code> (IIFE, single file)</td>
+      </tr>
+      <tr>
+        <td><code>client/nginx.conf</code></td>
+        <td><span class="pill pill-orange">Modificar</span></td>
+        <td>Servir assets de embed conforme a estratégia escolhida; <strong>não assumir CORS aberto como default recomendado</strong></td>
+      </tr>
+      <tr>
+        <td><code>server/src/app.ts</code></td>
+        <td><span class="pill pill-orange">Modificar</span></td>
+        <td>Adicionar fluxo de tokens curtos e políticas específicas de embed sem abrir indiscriminadamente <code>/api/chat</code> e <code>/api/tenant</code></td>
+      </tr>
+    </table>
+  </section>
+
+  <!-- ══ COMO CONSTRUIR ═══════════════════════════════════════════════ -->
+  <section id="build">
+    <h2>🔨 Como construir o widget</h2>
+
+    <div class="box warn">
+      <strong>Estado atual:</strong> esta secção descreve uma <strong>direção de implementação</strong>.
+      O repo atual não expõe ainda um build funcional de widget no client nem binding por domínio já pronto para produção.
+    </div>
+
+    <h3>1. Estrutura de ficheiros</h3>
+    <div class="cmd">client/
+  widget/
+    widget.ts       <span class="c">← entry point</span>
+    chat.ts         <span class="c">← SSE client</span>
+    styles.ts       <span class="c">← CSS como string</span>
+  vite.widget.config.ts</div>
+
+    <h3>2. Config Vite para o widget</h3>
+    <div class="cmd"><span class="c">// client/vite.widget.config.ts</span>
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  build: {
+    lib: {
+      entry: './widget/widget.ts',
+      name: 'DemoEngineWidget',
+      fileName: () =&gt; 'widget.js',
+      formats: ['iife'],        <span class="c">// single file, sem módulos</span>
+    },
+    outDir: 'dist-widget',
+    emptyOutDir: true,
+    minify: true,
+    rollupOptions: {
+      output: {
+        inlineDynamicImports: true,
+      },
+    },
+  },
+})
+</div>
+
+    <h3>3. Script de build no package.json</h3>
+    <div class="cmd"><span class="c">// client/package.json — adicionar:</span>
+"build:widget": "vite build --config vite.widget.config.ts",</div>
+
+    <h3>4. Entrega do asset de embed</h3>
+    <div class="cmd"><span class="c"># client/nginx.conf — adicionar bloco:</span>
+location = /widget.js {
+    root /usr/share/nginx/html-widget;
+    add_header Cache-Control "public, max-age=3600";
+}</div>
+
+    <div class="box">
+      Se a estratégia continuar a usar <code>widget.js</code> público, os headers e o modelo de distribuição devem ser revistos caso a caso.
+      <strong>Não é recomendado documentar <code>Access-Control-Allow-Origin: *</code> como default de produção</strong> para o fluxo de chat.
+    </div>
+
+    <h3>5. Lógica central do widget.ts</h3>
+    <div class="cmd"><span class="c">// Pseudocódigo — implementação real a construir</span>
+(async () =&gt; {
+  const script = document.currentScript as HTMLScriptElement
+  const tenant  = script.dataset.tenant ?? 'demo'
+  const apiBase = script.dataset.apiUrl ?? new URL(script.src).origin
+  const position = script.dataset.position ?? 'bottom-right'
+
+  <span class="c">// 1. Buscar config do tenant (cor, nome, placeholder)</span>
+  const config = await fetch(`${apiBase}/api/tenant/${tenant}/config`)
+    .then(r =&gt; r.json())
+
+  <span class="c">// 2. Criar shadow DOM isolado</span>
+  const host = document.createElement('div')
+  host.id = 'demo-engine-widget'
+  document.body.appendChild(host)
+  const shadow = host.attachShadow({ mode: 'closed' })
+
+  <span class="c">// 3. Injectar estilos + HTML do botão e painel</span>
+  shadow.innerHTML = buildWidgetHTML(config, position)
+
+  <span class="c">// 4. Registar listeners (abrir/fechar, enviar mensagem, SSE)</span>
+  initChatListeners(shadow, tenant, apiBase)
+})()
+</div>
+
+    <ol class="steps" style="margin-top:1rem">
+      <li>
+        <div class="content">
+          <strong>Build</strong>
+          <div class="cmd">cd client && npm run build:widget
+<span class="c"># Produz: client/dist-widget/widget.js</span></div>
+        </div>
+      </li>
+      <li>
+        <div class="content">
+          <strong>Copiar para o nginx</strong>
+          <div class="cmd">cp dist-widget/widget.js /usr/share/nginx/html-widget/widget.js</div>
+        </div>
+      </li>
+      <li>
+        <div class="content">
+          <strong>Testar localmente</strong>
+          <div class="cmd"><span class="c">&lt;!-- Em qualquer ficheiro HTML local --&gt;</span>
+&lt;script src="http://localhost:5173/widget.js" data-tenant="cmp"&gt;&lt;/script&gt;</div>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <!-- ══ CORS & SEGURANÇA ══════════════════════════════════════════════ -->
+  <section id="cors">
+    <h2>🔐 CORS &amp; Segurança</h2>
+
+    <h3>O que CORS resolve e o que não resolve</h3>
+    <p style="font-size:.875rem;margin-bottom:.75rem">
+      O site do cliente (ex: <code>clinica.pt</code>) faz pedidos ao servidor do engine
+      (<code>engine.teu-dominio.com</code>). O browser bloqueia por serem origens diferentes.
+    </p>
+
+    <div class="box red">
+      <strong>CORS não garante uso exclusivo por domínio.</strong>
+      CORS controla o que o browser permite ler entre origens, mas <strong>não impede</strong> que outro site tente carregar um script público,
+      copiar a lógica do widget ou iniciar pedidos próprios ao backend quando o modelo de autenticação é demasiado permissivo.
+    </div>
+
+    <p style="font-size:.875rem;margin-bottom:.75rem">
+      Validar <code>Origin</code> e <code>Referer</code> ajuda como sinal adicional, mas <strong>não basta</strong> para garantir exclusividade:
+      esses cabeçalhos podem estar ausentes em alguns fluxos, variar consoante o browser e não substituem um controlo server-side baseado em token e política de framing.
+    </p>
+
+    <p style="font-size:.875rem;margin-bottom:.75rem">
+      Da mesma forma, <code>widget.js</code> pode ser copiado ou reusado noutro site se o modelo depender apenas da distribuição pública do script.
+      <strong>Sem backend do site autorizado</strong> a pedir um token assinado e de curta duração, não existe garantia forte de que apenas o domínio esperado consegue usar o embed.
+    </p>
+
+    <h3>Estado atual no repo</h3>
+    <div class="box">
+      O backend atual mantém CORS restrito a <code>env.CORS_ORIGIN</code> em vez de aceitar qualquer origem.
+      Isso é mais seguro do que abrir tudo, mas também significa que o modelo de widget público descrito neste documento <strong>não está alinhado com o hardening atual do runtime</strong>.
+    </div>
+
+    <div class="box warn">
+      <strong>Recomendação prática:</strong> o melhor controlo para produção combina <strong>validação server-side com token assinado</strong>,
+      <strong>política de framing por allowlist</strong> e <strong>tokens de sessão curtos com scope mínimo</strong>.
+      CORS pode continuar restritivo, mas não deve ser apresentado como mecanismo principal de defesa para uso exclusivo por domínio.
+    </div>
+
+    <h3>Controlos mínimos recomendados</h3>
+    <table>
+      <tr><th>Controlo</th><th>Objetivo</th><th>Nota</th></tr>
+      <tr>
+        <td>Iframe dedicado</td>
+        <td>Isolar UI, sessão e políticas de embed no domínio do engine</td>
+        <td>Recomendação de implementação para produção</td>
+      </tr>
+      <tr>
+        <td><code>frame-ancestors</code> por allowlist</td>
+        <td>Permitir framing apenas por domínios autorizados do tenant</td>
+        <td>Mais flexível do que depender apenas de <code>X-Frame-Options</code></td>
+      </tr>
+      <tr>
+        <td>Tokens curtos</td>
+        <td>Limitar janela de abuso e impacto de fuga</td>
+        <td>Preferir TTL curto e claims explícitas</td>
+      </tr>
+      <tr>
+        <td>Nonce / <code>jti</code> / replay protection</td>
+        <td>Reduzir reutilização indevida de tokens de arranque</td>
+        <td>Especialmente útil no bootstrap token</td>
+      </tr>
+      <tr>
+        <td>Scope mínimo do token público</td>
+        <td>Evitar que um token de embed herde permissões desnecessárias</td>
+        <td>Sem capacidades de admin ou operações fora do chat</td>
+      </tr>
+      <tr>
+        <td>Rate limiting e observabilidade</td>
+        <td>Detetar abuso, variações por tenant e picos anómalos</td>
+        <td>Logs, métricas e alertas devem acompanhar o fluxo de embed</td>
+      </tr>
+      <tr>
+        <td><code>postMessage</code> seguro</td>
+        <td>Se houver comunicação parent/iframe, restringir origem e formato</td>
+        <td>Validar <code>origin</code>, schema e comandos aceites</td>
+      </tr>
+    </table>
+
+    <h3>Protecções existentes que já ajudam</h3>
+    <table>
+      <tr><th>Protecção</th><th>Estado</th><th>Onde</th></tr>
+      <tr>
+        <td>Rate limiting chat</td>
+        <td><span class="pill pill-green">✔ Activo</span></td>
+        <td>60 req/min por IP em <code>/api/chat</code></td>
+      </tr>
+      <tr>
+        <td>Rate limiting geral</td>
+        <td><span class="pill pill-green">✔ Activo</span></td>
+        <td>120 req/min por IP nas restantes rotas</td>
+      </tr>
+      <tr>
+        <td>Helmet / headers de segurança</td>
+        <td><span class="pill pill-green">✔ Activo</span></td>
+        <td>CSP, HSTS, XSS protection</td>
+      </tr>
+      <tr>
+        <td>CORS restrito no backend</td>
+        <td><span class="pill pill-green">✔ Activo</span></td>
+        <td>Controlado por <code>env.CORS_ORIGIN</code>, não por wildcard aberto</td>
+      </tr>
+      <tr>
+        <td><code>X-Frame-Options: SAMEORIGIN</code> no edge atual</td>
+        <td><span class="pill pill-green">✔ Activo</span></td>
+        <td>Bloqueia framing amplo por defeito; precisa de política dedicada se houver embed seguro por iframe</td>
+      </tr>
+      <tr>
+        <td>Token público curto</td>
+        <td><span class="pill pill-green">✔ Activo</span></td>
+        <td><code>POST /auth/public-token/:tenant</code> já existe, mas não substitui binding forte ao domínio</td>
+      </tr>
+      <tr>
+        <td>Autenticação JWT admin</td>
+        <td><span class="pill pill-green">✔ Activo</span></td>
+        <td>Rotas <code>/admin</code>, <code>/knowledge</code>, <code>/feedback</code> GET/PATCH</td>
+      </tr>
+      <tr>
+        <td>Input sanitization</td>
+        <td><span class="pill pill-green">✔ Activo</span></td>
+        <td>Validação Zod em todos os endpoints</td>
+      </tr>
+      <tr>
+        <td>Content scanner (prompt injection)</td>
+        <td><span class="pill pill-orange">Pendente</span></td>
+        <td>FEATURE 4 — ainda por implementar</td>
+      </tr>
+    </table>
+  </section>
+
+  <!-- ══ DEPLOY ══════════════════════════════════════════════════════ -->
+  <section id="deploy">
+    <h2>🚀 Deploy em produção</h2>
+
+    <div class="box warn">
+      Para produção, tratar o fluxo de widget como <strong>embed endurecido</strong> e não apenas como distribuição de um script público.
+      Se o objetivo for restringir o uso ao domínio autorizado, a decisão de deploy deve incluir política de framing, allowlist por tenant e emissão de tokens curtos.
+    </div>
+
+    <h3>Configuração mínima no servidor</h3>
+    <table>
+      <tr><th>Variável / Ficheiro</th><th>O que alterar</th></tr>
+      <tr>
+        <td><code>.env</code> — <code>CORS_ORIGIN</code></td>
+        <td>URL do painel admin em produção (ex: <code>https://admin.teu-dominio.com</code>)</td>
+      </tr>
+      <tr>
+        <td><code>.env</code> — <code>OPENAI_API_KEY</code></td>
+        <td>Chave de produção da OpenAI</td>
+      </tr>
+      <tr>
+        <td><code>.env</code> — <code>JWT_ACCESS_SECRET</code></td>
+        <td>Segredo forte (mín. 32 chars) — diferente do default</td>
+      </tr>
+      <tr>
+        <td><code>.env</code> — <code>MONGODB_URI</code></td>
+        <td>MongoDB Atlas ou instância gerida (não usar localhost)</td>
+      </tr>
+      <tr>
+        <td><code>client/nginx.conf</code></td>
+        <td>Entregar assets de embed e headers de framing de acordo com a estratégia segura adotada</td>
+      </tr>
+    </table>
+
+    <h3>Plataformas recomendadas</h3>
+    <table>
+      <tr><th>Plataforma</th><th>Tipo</th><th>Custo est.</th><th>Notas</th></tr>
+      <tr>
+        <td><strong>Railway</strong></td>
+        <td>PaaS</td>
+        <td>~$5–20/mês</td>
+        <td>Deploy via Docker Compose directamente. Mais simples.</td>
+      </tr>
+      <tr>
+        <td><strong>Render</strong></td>
+        <td>PaaS</td>
+        <td>~$7–25/mês</td>
+        <td>Suporte a MongoDB Atlas built-in. Boa DX.</td>
+      </tr>
+      <tr>
+        <td><strong>VPS (Hetzner/DigitalOcean)</strong></td>
+        <td>IaaS</td>
+        <td>~€4–10/mês</td>
+        <td>Controlo total. Requer gestão manual do servidor.</td>
+      </tr>
+    </table>
+
+    <h3>Checklist de produção</h3>
+    <ol class="steps">
+      <li><div class="content">Mudar todos os segredos no <code>.env</code> — JWT, OpenAI, Twilio</div></li>
+      <li><div class="content">Usar MongoDB Atlas em vez de MongoDB local</div></li>
+      <li><div class="content">Configurar domínio e HTTPS (certificado SSL obrigatório para widgets)</div></li>
+      <li><div class="content">Definir allowlist de domínios por tenant para o embed em iframe</div></li>
+      <li><div class="content">Emitir bootstrap token assinado de curta duração a partir de backend autorizado</div></li>
+      <li><div class="content">Executar ingestão de documentos para cada tenant: <code>npm run ingest:docs -- cmp</code></div></li>
+      <li><div class="content">Criar secrets de acesso ao admin: <code>npm run tenant:secret -- cmp</code></div></li>
+      <li><div class="content">Testar o widget num HTML vazio apenas como smoke test; não usar isso como prova de controlo de domínio</div></li>
+    </ol>
+  </section>
+
+  <!-- ══ API DIRECTA ══════════════════════════════════════════════════ -->
+  <section id="api">
+    <h2>📡 API Directa — para clientes com frontend próprio</h2>
+    <p style="margin-bottom:1rem;font-size:.875rem">
+      Alternativa ao widget: o cliente constrói a sua própria UI e chama a API directamente.
+    </p>
+
+    <div class="box">
+      <strong>Nota:</strong> API direta é adequada quando o cliente controla o próprio frontend e o próprio backend.
+      Também aqui, se houver requisito de uso exclusivo por domínio, a proteção deve ficar do lado do servidor e dos tokens emitidos, não apenas em CORS.
+    </div>
+
+    <h3>Endpoint de chat (SSE streaming)</h3>
+    <div class="cmd"><span class="b">POST</span> https://engine.teu-dominio.com/api/chat/<span class="y">cmp</span>
+Content-Type: application/json
+
+{
+  "messages": [
+    { "role": "user", "content": "Quero marcar uma consulta" }
+  ],
+  "sessionId": "opcional-para-continuar-conversa"
+}</div>
+
+    <p style="font-size:.875rem;margin:.5rem 0">Resposta: <code>text/event-stream</code></p>
+    <div class="cmd"><span class="c">// Cada evento SSE:</span>
+data: {"delta":"Ol","done":false}
+data: {"delta":"á!","done":false}
+data: {"delta":"","done":true}
+
+<span class="c">// Headers na resposta:</span>
+X-Session-Id: uuid-da-sessao   <span class="c">// guardar para turnos seguintes</span></div>
+
+    <h3>Exemplo cliente JavaScript</h3>
+    <div class="cmd">const res = await fetch('https://engine.dominio.com/api/chat/cmp', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    messages: [{ role: 'user', content: msg }],
+    sessionId: sessionId  <span class="c">// undefined na primeira mensagem</span>
+  })
+})
+
+sessionId = res.headers.get('x-session-id')  <span class="c">// guardar</span>
+
+const reader = res.body.getReader()
+const decoder = new TextDecoder()
+let buffer = ''
+
+while (true) {
+  const { done, value } = await reader.read()
+  if (done) break
+  buffer += decoder.decode(value, { stream: true })
+  const events = buffer.split('\n\n')
+  buffer = events.pop() ?? ''
+  for (const ev of events) {
+    const json = JSON.parse(ev.replace('data: ', ''))
+    if (!json.done) process.stdout.write(json.delta)  <span class="c">// ou actualizar UI</span>
+  }
+}</div>
+  </section>
+
+</main>
+
+<footer>
+  Demo Engine · Guia de Integração Widget e Hardening · 2026-07-15
+</footer>
+
+</body>
+</html>

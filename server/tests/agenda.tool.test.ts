@@ -1,0 +1,1485 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+const mockCreateAppointment = vi.hoisted(() => vi.fn())
+const mockIsSlotBooked = vi.hoisted(() => vi.fn())
+const mockGetBookedSlotIds = vi.hoisted(() => vi.fn())
+const mockCancelAppointment = vi.hoisted(() => vi.fn())
+const mockCancelAppointmentByDetails = vi.hoisted(() => vi.fn())
+const mockGetAppointmentsByPatient = vi.hoisted(() => vi.fn())
+const mockGetAppointmentsByPhone = vi.hoisted(() => vi.fn())
+const mockGetNextInQueue = vi.hoisted(() => vi.fn())
+const mockGetNextEligibleInQueue = vi.hoisted(() => vi.fn())
+const mockMarkNotified = vi.hoisted(() => vi.fn())
+const mockAddToWaitlist = vi.hoisted(() => vi.fn())
+const mockFindActiveWaitlistEntriesForOffer = vi.hoisted(() => vi.fn())
+const mockGetActiveWaitlistEntriesByPhone = vi.hoisted(() => vi.fn())
+const mockCancelWaitlistEntry = vi.hoisted(() => vi.fn())
+const mockScorePatient = vi.hoisted(() => vi.fn())
+const mockSendReminder = vi.hoisted(() => vi.fn())
+const mockSendWaitlistNotification = vi.hoisted(() => vi.fn())
+const mockSendOtp = vi.hoisted(() => vi.fn())
+const mockVerifyOtp = vi.hoisted(() => vi.fn())
+const mockIsOtpVerified = vi.hoisted(() => vi.fn())
+const mockGetPatientProfile = vi.hoisted(() => vi.fn())
+const mockUpsertPatientProfile = vi.hoisted(() => vi.fn())
+const mockUpdateSessionJourney = vi.hoisted(() => vi.fn())
+const mockQuoteActiveOfferBySelection = vi.hoisted(() => vi.fn())
+const mockConsumeReturnGrantAndCreateAppointment = vi.hoisted(() => vi.fn())
+const MockReturnEligibilityError = vi.hoisted(
+  () => class ReturnEligibilityError extends Error {
+    constructor() {
+      super('Nenhum retorno gratuito elegível foi encontrado para esta reserva.')
+      this.name = 'ReturnEligibilityError'
+    }
+  },
+)
+const mockLoggerInfo = vi.hoisted(() => vi.fn())
+const MockAppointmentSlotConflictError = vi.hoisted(
+  () => class AppointmentSlotConflictError extends Error {
+    constructor(
+      public readonly tenantSlug: string,
+      public readonly slotId: string,
+    ) {
+      super(`Active appointment already exists for tenant ${tenantSlug} and slot ${slotId}`)
+      this.name = 'AppointmentSlotConflictError'
+    }
+  },
+)
+
+vi.mock('../src/repositories/appointment.repository', () => ({
+  AppointmentSlotConflictError: MockAppointmentSlotConflictError,
+  createAppointment: mockCreateAppointment,
+  isSlotBooked: mockIsSlotBooked,
+  getBookedSlotIds: mockGetBookedSlotIds,
+  cancelAppointment: mockCancelAppointment,
+  cancelAppointmentByDetails: mockCancelAppointmentByDetails,
+  getAppointmentsByPatient: mockGetAppointmentsByPatient,
+  getAppointmentsByPhone: mockGetAppointmentsByPhone,
+}))
+
+vi.mock('../src/repositories/waitlist.repository', () => ({
+  getNextInQueue: mockGetNextInQueue,
+  getNextEligibleInQueue: mockGetNextEligibleInQueue,
+  markNotified: mockMarkNotified,
+  addToWaitlist: mockAddToWaitlist,
+  findActiveWaitlistEntriesForOffer: mockFindActiveWaitlistEntriesForOffer,
+  getActiveWaitlistEntriesByPhone: mockGetActiveWaitlistEntriesByPhone,
+  cancelWaitlistEntry: mockCancelWaitlistEntry,
+}))
+
+vi.mock('../src/repositories/session.repository', () => ({
+  updateSessionJourney: mockUpdateSessionJourney,
+}))
+
+vi.mock('../src/services/noshow.service', () => ({
+  scorePatient: mockScorePatient,
+}))
+
+vi.mock('../src/services/notification.service', () => ({
+  sendReminder: mockSendReminder,
+  sendWaitlistNotification: mockSendWaitlistNotification,
+}))
+
+const mockGetVerifiedPhoneForSession = vi.hoisted(() => vi.fn())
+const mockEnv = vi.hoisted(() => ({
+  OTP_ENABLED: false,
+  NOTIFICATIONS_ENABLED: false,
+  TWILIO_ACCOUNT_SID: '',
+  TWILIO_AUTH_TOKEN: '',
+  TWILIO_SMS_FROM: '',
+  TWILIO_VERIFY_SERVICE_SID: '',
+  MONGODB_URI: 'mongodb://localhost/test',
+  OPENAI_API_KEY: 'sk-test',
+  NODE_ENV: 'test' as const,
+  PORT: 3001,
+  JWT_SECRET: 'test-secret',
+  ALLOWED_ORIGINS: '',
+}))
+
+vi.mock('../src/env', () => ({ env: mockEnv }))
+
+vi.mock('../src/services/otp.service', () => ({
+  sendOtp: mockSendOtp,
+  verifyOtp: mockVerifyOtp,
+  isOtpVerified: mockIsOtpVerified,
+  getVerifiedPhoneForSession: mockGetVerifiedPhoneForSession,
+  toE164: (telefone: string, countryCode = '351') => {
+    const trimmed = telefone.trim()
+    if (trimmed.startsWith('+')) return `+${trimmed.slice(1).replace(/\D/g, '')}`
+    const digits = trimmed.replace(/\D/g, '')
+    if (digits.startsWith(countryCode) && digits.length > countryCode.length + 6) return `+${digits}`
+    return `+${countryCode}${digits}`
+  },
+}))
+
+vi.mock('../src/repositories/patient-profile.repository', () => ({
+  getPatientProfile: mockGetPatientProfile,
+  upsertPatientProfile: mockUpsertPatientProfile,
+}))
+
+vi.mock('../src/services/operational-catalog.service', () => ({
+  quoteActiveOfferBySelection: mockQuoteActiveOfferBySelection,
+}))
+
+const mockGetOperationalCatalog = vi.hoisted(() => vi.fn())
+vi.mock('../src/repositories/operational-catalog.repository', () => ({
+  getOperationalCatalog: mockGetOperationalCatalog,
+}))
+
+vi.mock('../src/repositories/return-grant.repository', () => ({
+  consumeReturnGrantAndCreateAppointment: mockConsumeReturnGrantAndCreateAppointment,
+  ReturnEligibilityError: MockReturnEligibilityError,
+}))
+
+vi.mock('../src/services/return-grant.service', () => ({
+  buildFreeReturnCommercialSnapshot: (snapshot: Record<string, unknown>) => ({
+    ...snapshot,
+    coveragePercent: 0,
+    coverageCents: 0,
+    patientCopaymentCents: 0,
+  }),
+}))
+
+vi.mock('../src/logger', () => ({
+  logger: { info: mockLoggerInfo, warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}))
+
+import { agendaTool } from '../src/tools/agenda.tool'
+import type { ToolCall } from '../src/../../shared/types'
+
+const TENANT = 'test-tenant'
+const SESSION = 'session-abc'
+function call(fn: string, args: Record<string, unknown> = {}, sessionId?: string): ToolCall {
+  const offerSelection = fn === 'reservar_consulta' || fn === 'entrar_na_fila'
+    ? { unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo', serviceId: 'first-consultation' }
+    : fn === 'buscar_disponibilidade'
+      ? { professionalId: 'miguel-azevedo' }
+      : {}
+  return { function: fn, arguments: { ...offerSelection, ...args }, tenantSlug: TENANT, sessionId }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  mockSendReminder.mockResolvedValue(undefined)
+  mockSendWaitlistNotification.mockResolvedValue(undefined)
+  mockMarkNotified.mockResolvedValue(undefined)
+  mockUpsertPatientProfile.mockResolvedValue(undefined)
+  mockGetPatientProfile.mockResolvedValue(null)
+  mockIsOtpVerified.mockResolvedValue(true) // OTP bypassed in tests by default
+  mockGetVerifiedPhoneForSession.mockResolvedValue(null)
+  mockGetAppointmentsByPatient.mockResolvedValue([]) // sem consultas existentes por defeito
+  mockGetAppointmentsByPhone.mockResolvedValue([]) // sem consultas existentes por defeito
+  mockUpdateSessionJourney.mockResolvedValue('updated')
+  mockFindActiveWaitlistEntriesForOffer.mockResolvedValue([]) // sem duplicados por defeito
+  mockGetActiveWaitlistEntriesByPhone.mockResolvedValue([]) // sem entradas por defeito
+  mockGetOperationalCatalog.mockResolvedValue(null) // sem catálogo por defeito — activado por teste quando necessário
+  mockLoggerInfo.mockReset()
+  mockQuoteActiveOfferBySelection.mockResolvedValue({
+    offer: {
+      id: 'uc-dermatology-miguel-first',
+      unitId: 'uc',
+      specialtyId: 'dermatology',
+      professionalId: 'miguel-azevedo',
+      serviceId: 'first-consultation',
+      unitName: 'UC Unidade Centro Lisboa',
+      specialtyName: 'Dermatologia',
+      professionalName: 'Dr Miguel Azevedo',
+      serviceName: 'primeira consulta',
+      priceCents: 9500,
+      eligibilityRequired: false,
+    },
+    insurer: null,
+    privatePriceCents: 9500,
+    coverageCents: 0,
+    patientPriceCents: 9500,
+  })
+  mockEnv.OTP_ENABLED = false // OTP desligado por defeito — activa por teste quando necessário
+})
+
+describe('buscar_disponibilidade', () => {
+  it('returns available slots for a weekday', async () => {
+    // 2026-07-06 = Monday
+    mockGetBookedSlotIds.mockResolvedValueOnce([])
+    const result = await agendaTool.handler(call('buscar_disponibilidade', { data: '2026-07-06' })) as { horarios: unknown[] }
+    expect(result.horarios.length).toBeGreaterThan(0)
+  })
+
+  it('returns empty and a message for a Sunday date', async () => {
+    // 2026-07-05 = Sunday
+    const result = await agendaTool.handler(call('buscar_disponibilidade', { data: '2026-07-05' })) as { horarios: unknown[]; mensagem: string }
+    expect(result.horarios).toHaveLength(0)
+    expect(result.mensagem).toContain('domingo')
+  })
+
+  it('returns Saturday slots (09:00–13:30)', async () => {
+    // 2026-07-04 = Saturday
+    mockGetBookedSlotIds.mockResolvedValueOnce([])
+    const result = await agendaTool.handler(call('buscar_disponibilidade', { data: '2026-07-04' })) as { horarios: { horario: string }[] }
+    expect(result.horarios).toHaveLength(10)
+    expect(result.horarios[0].horario).toBe('09:00')
+    expect(result.horarios[result.horarios.length - 1].horario).toBe('13:30')
+  })
+
+  it('reports agenda lotada when all slots are booked', async () => {
+    // Mock all 16 slots as booked
+    const allSlotIds = Array.from({ length: 16 }, (_, i) => `slot-2026-07-06-${String(i).padStart(2, '0')}-miguel-azevedo`)
+    mockGetBookedSlotIds.mockResolvedValueOnce(allSlotIds)
+    // First call with wrong IDs — result discarded, only used to consume the mock
+    await agendaTool.handler(call('buscar_disponibilidade', { data: '2026-07-06' }))
+    const realSlotIds = [
+      'slot-2026-07-06-0800-miguel-azevedo','slot-2026-07-06-0830-miguel-azevedo','slot-2026-07-06-0900-miguel-azevedo','slot-2026-07-06-0930-miguel-azevedo',
+      'slot-2026-07-06-1000-miguel-azevedo','slot-2026-07-06-1030-miguel-azevedo','slot-2026-07-06-1100-miguel-azevedo','slot-2026-07-06-1130-miguel-azevedo',
+      'slot-2026-07-06-1400-miguel-azevedo','slot-2026-07-06-1430-miguel-azevedo','slot-2026-07-06-1500-miguel-azevedo','slot-2026-07-06-1530-miguel-azevedo',
+      'slot-2026-07-06-1600-miguel-azevedo','slot-2026-07-06-1630-miguel-azevedo','slot-2026-07-06-1700-miguel-azevedo','slot-2026-07-06-1730-miguel-azevedo',
+    ]
+    mockGetBookedSlotIds.mockReset()
+    mockGetBookedSlotIds.mockResolvedValueOnce(realSlotIds)
+    const r2 = await agendaTool.handler(call('buscar_disponibilidade', { data: '2026-07-06' })) as { horarios: unknown[]; mensagem: string }
+    expect(r2.horarios).toHaveLength(0)
+    expect(r2.mensagem).toContain('lotada')
+  })
+
+  it('returns an error when data param is missing', async () => {
+    const result = await agendaTool.handler(call('buscar_disponibilidade', {})) as { error: string }
+    expect(result.error).toBeTruthy()
+  })
+
+  it('returns an error when professionalId param is missing', async () => {
+    const result = await agendaTool.handler(call('buscar_disponibilidade', { data: '2026-07-06', professionalId: undefined })) as { error: string }
+    expect(result.error).toBeTruthy()
+  })
+
+  it('does not consider a slot booked for a different professional', async () => {
+    // Dr. Outro tem o slot 09:00 ocupado — não deve afectar a disponibilidade de miguel-azevedo
+    mockGetBookedSlotIds.mockResolvedValueOnce(['slot-2026-07-06-0900-outro-profissional'])
+    const result = await agendaTool.handler(call('buscar_disponibilidade', { data: '2026-07-06' })) as { horarios: { horario: string }[] }
+    expect(result.horarios.some((h) => h.horario === '09:00')).toBe(true)
+  })
+})
+
+describe('reservar_consulta', () => {
+  it('exposes the canonical offer identifiers in its public schema', () => {
+    const contract = agendaTool.functions.find((tool) => tool.name === 'reservar_consulta')
+
+    expect(contract?.parameters.required).toEqual(expect.arrayContaining([
+      'unitId', 'specialtyId', 'professionalId', 'serviceId',
+    ]))
+    expect(contract?.parameters.properties).toEqual(expect.objectContaining({
+      unitId: expect.any(Object),
+      specialtyId: expect.any(Object),
+      professionalId: expect.any(Object),
+      serviceId: expect.any(Object),
+    }))
+  })
+
+  it('creates an appointment and triggers a reminder', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: ['Histórico insuficiente — risco base aplicado'] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-123', shortCode: 'appt-123' })
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Ana',
+      data: '2026-07-06',
+      hora: '09:00',
+      telefone: '+351912000000',
+    })) as { sucesso: boolean; consultaId: string }
+
+    expect(result.sucesso).toBe(true)
+    expect(result.consultaId).toBe('appt-123')
+    // sendReminder is fire-and-forget, just check it was called
+    await vi.waitFor(() => expect(mockSendReminder).toHaveBeenCalledOnce())
+  })
+
+  it('pseudonymizes the patient in agenda logs', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-logged', shortCode: 'appt-logged' })
+
+    await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Paciente Secreto', data: '2026-07-06', hora: '09:00', telefone: '+351912000000',
+    }))
+
+    expect(mockLoggerInfo).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'noshow.scored', paciente: 'redacted' }),
+      expect.any(String),
+    )
+    expect(JSON.stringify(mockLoggerInfo.mock.calls)).not.toContain('Paciente Secreto')
+  })
+
+  it('returns aviso_risco when scorePatient returns high risk', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 80, risk: 'high', factors: ['Histórico: 3 faltas'] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-456', shortCode: 'appt-456' })
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Carlos',
+      data: '2026-07-07',
+      hora: '08:00',
+    })) as { sucesso: boolean; aviso_risco: { nivel: string; score: number; fatores: string[] } }
+
+    expect(result.sucesso).toBe(true)
+    expect(result.aviso_risco).toBeDefined()
+    expect(result.aviso_risco.nivel).toBe('Alto')
+    expect(result.aviso_risco.score).toBe(80)
+  })
+
+  it('passes noshow fields to createAppointment', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 45, risk: 'medium', factors: ['factor-x'] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-789', shortCode: 'appt-789' })
+
+    await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Diana',
+      data: '2026-07-08',
+      hora: '10:00',
+    }))
+
+    expect(mockCreateAppointment).toHaveBeenCalledWith(
+      expect.objectContaining({ noShowScore: 45, noShowRisk: 'medium', noShowFactors: ['factor-x'] }),
+    )
+  })
+
+  it('identifies existing appointments by phone, not by name — warns about a duplicate even when the name differs from the previous booking', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-999', shortCode: 'appt-999' })
+    mockGetAppointmentsByPhone.mockResolvedValueOnce([
+      { _id: { toString: () => 'appt-old' }, paciente: 'Eduardo Silva', date: '2026-07-06', time: '09:00', status: 'active' },
+    ])
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Edu', // nome diferente do usado na marcação anterior com o mesmo telefone
+      data: '2026-07-06',
+      hora: '09:00',
+      telefone: '+351912000000',
+    })) as { sucesso: boolean; aviso_consulta_existente?: { quantidade: number; instrucao_assistente: string } }
+
+    expect(result.sucesso).toBe(true)
+    expect(result.aviso_consulta_existente).toBeDefined()
+    expect(result.aviso_consulta_existente?.quantidade).toBe(1)
+    expect(mockGetAppointmentsByPhone).toHaveBeenCalledWith('+351912000000', TENANT, expect.any(Object))
+    expect(mockGetAppointmentsByPatient).not.toHaveBeenCalled()
+  })
+
+  it('skips the duplicate-appointment check when no phone is provided (e.g. OTP disabled without telefone) — never identifies by name', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-1000', shortCode: 'appt-1000' })
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Sem Telefone',
+      data: '2026-07-09',
+      hora: '11:00',
+    })) as { sucesso: boolean; aviso_consulta_existente?: unknown }
+
+    expect(result.sucesso).toBe(true)
+    expect(result.aviso_consulta_existente).toBeUndefined()
+    expect(mockGetAppointmentsByPatient).not.toHaveBeenCalled()
+    expect(mockGetAppointmentsByPhone).not.toHaveBeenCalled()
+  })
+
+  it('rejects a canonical combination without an active catalog offer', async () => {
+    mockQuoteActiveOfferBySelection.mockResolvedValueOnce(null)
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Combinação Inválida',
+      data: '2026-07-08',
+      hora: '10:00',
+      unitId: 'un',
+    })) as { error: string }
+
+    expect(result.error).toContain('oferta ativa')
+    expect(mockCreateAppointment).not.toHaveBeenCalled()
+  })
+
+  it('blocks appointment creation and reminders when eligibility is required', async () => {
+    mockQuoteActiveOfferBySelection.mockResolvedValueOnce({
+      offer: {
+        id: 'eligible-only', unitId: 'uc', specialtyId: 'dermatology',
+        professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
+        unitName: 'UC Unidade Centro Lisboa', specialtyName: 'Dermatologia',
+        professionalName: 'Dr Miguel Azevedo', serviceName: 'primeira consulta',
+        priceCents: 9500, eligibilityRequired: true,
+      },
+      insurer: null, privatePriceCents: 9500, coverageCents: 0, patientPriceCents: 9500,
+    })
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Elegibilidade', data: '2026-07-08', hora: '10:00',
+    })) as { error: string }
+
+    expect(result.error).toBe('ELIGIBILITY_REQUIRED')
+    expect(mockCreateAppointment).not.toHaveBeenCalled()
+    expect(mockSendReminder).not.toHaveBeenCalled()
+  })
+
+  it('consumes an eligible return grant and sends the reminder only after reservation', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockConsumeReturnGrantAndCreateAppointment.mockResolvedValueOnce({ id: 'free-return-1', shortCode: 'free-return-1' })
+    mockQuoteActiveOfferBySelection.mockResolvedValueOnce({
+      offer: {
+        id: 'eligible-return', unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo',
+        serviceId: 'follow-up', unitName: 'UC Unidade Centro Lisboa', specialtyName: 'Dermatologia',
+        professionalName: 'Dr Miguel Azevedo', serviceName: 'retorno', priceCents: 0,
+        eligibilityRequired: true, returnEligibilityRole: 'eligible_return',
+      },
+      insurer: null, privatePriceCents: 0, coverageCents: 0, patientPriceCents: 0,
+    })
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Retorno Elegível', data: '2026-07-08', hora: '10:00', telefone: '+351912000000', serviceId: 'follow-up',
+    })) as { sucesso: boolean; consultaId: string }
+
+    expect(result).toMatchObject({ sucesso: true, consultaId: 'free-return-1' })
+    expect(mockCreateAppointment).not.toHaveBeenCalled()
+    expect(mockConsumeReturnGrantAndCreateAppointment).toHaveBeenCalledWith(expect.objectContaining({
+      normalizedPhone: '351912000000', professionalId: 'miguel-azevedo', specialtyId: 'dermatology',
+      appointment: expect.objectContaining({ commercialSnapshot: expect.objectContaining({ patientCopaymentCents: 0 }) }),
+    }))
+    await vi.waitFor(() => expect(mockSendReminder).toHaveBeenCalledOnce())
+  })
+
+  it('does not create a consultation or reminder when the return grant is refused', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockConsumeReturnGrantAndCreateAppointment.mockRejectedValueOnce(new MockReturnEligibilityError())
+    mockQuoteActiveOfferBySelection.mockResolvedValueOnce({
+      offer: {
+        id: 'eligible-return', unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo',
+        serviceId: 'follow-up', unitName: 'UC Unidade Centro Lisboa', specialtyName: 'Dermatologia',
+        professionalName: 'Dr Miguel Azevedo', serviceName: 'retorno', priceCents: 0,
+        eligibilityRequired: true, returnEligibilityRole: 'eligible_return',
+      },
+      insurer: null, privatePriceCents: 0, coverageCents: 0, patientPriceCents: 0,
+    })
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Retorno Recusado', data: '2026-07-08', hora: '10:00', telefone: '+351912000000', serviceId: 'follow-up',
+    })) as { error: string }
+    expect(result.error).toBe('ELIGIBILITY_REQUIRED')
+    expect(mockCreateAppointment).not.toHaveBeenCalled()
+    expect(mockSendReminder).not.toHaveBeenCalled()
+  })
+
+  it('persists the insurance quote snapshot from the active offer', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-insurance', shortCode: 'appt-insurance' })
+    mockQuoteActiveOfferBySelection.mockResolvedValueOnce({
+      offer: {
+        id: 'uc-dermatology-miguel-first', unitId: 'uc', specialtyId: 'dermatology',
+        professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
+        unitName: 'UC Unidade Centro Lisboa', specialtyName: 'Dermatologia',
+        professionalName: 'Dr Miguel Azevedo', serviceName: 'primeira consulta',
+        priceCents: 9500, eligibilityRequired: false,
+      },
+      insurer: { insurerId: 'vida-plena-premium', insurerName: 'VidaPlena Premium', coveragePercent: 70 },
+      privatePriceCents: 9500, coverageCents: 6650, patientPriceCents: 2850,
+    })
+
+    await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Seguro Parceiro', data: '2026-07-08', hora: '10:00', insurerId: 'vida-plena-premium',
+    }))
+
+    expect(mockCreateAppointment).toHaveBeenCalledWith(expect.objectContaining({
+      offerId: 'uc-dermatology-miguel-first',
+      commercialSnapshot: expect.objectContaining({
+        privatePriceCents: 9500, coveragePercent: 70, coverageCents: 6650,
+        patientCopaymentCents: 2850, currency: 'EUR', regime: 'partner_insurance',
+      }),
+    }))
+  })
+
+  it('returns an error when the slot is already booked', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(true)
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Pedro',
+      data: '2026-07-06',
+      hora: '09:00',
+    })) as { error: string }
+    expect(result.error).toContain('reservado')
+  })
+
+  it('returns the same functional booking error when the slot conflicts during create', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockRejectedValueOnce(
+      new MockAppointmentSlotConflictError(TENANT, 'slot-2026-07-06-0900'),
+    )
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Pedro',
+      data: '2026-07-06',
+      hora: '09:00',
+    })) as { error: string }
+
+    expect(result.error).toBe('Horário 09:00 em 2026-07-06 já está reservado.')
+  })
+
+  it('returns an error for a non-existent time slot', async () => {
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Pedro',
+      data: '2026-07-06',
+      hora: '13:00', // not a valid slot time
+    })) as { error: string }
+    expect(result.error).toContain('não existe')
+  })
+
+  it('returns an error when required params are missing', async () => {
+    const result = await agendaTool.handler(call('reservar_consulta', { paciente: 'Ana' })) as { error: string }
+    expect(result.error).toBeTruthy()
+  })
+
+  it('uses the catalog unit display name when persisting the appointment', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-unit-01', shortCode: 'appt-unit-01' })
+
+    await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Margarida',
+      data: '2026-07-08',
+      hora: '09:00',
+      unidade: 'Unidade Central',
+    }))
+
+    expect(mockCreateAppointment).toHaveBeenCalledWith(
+      expect.objectContaining({ unidade: 'UC Unidade Centro Lisboa' }),
+    )
+  })
+
+  it('persists the catalog unit display name when no legacy unidade is supplied', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-no-unit', shortCode: 'appt-no-unit' })
+
+    await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Bernardo',
+      data: '2026-07-08',
+      hora: '09:30',
+    }))
+
+    const callArg = mockCreateAppointment.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(callArg).toBeDefined()
+    expect(callArg['unidade']).toBe('UC Unidade Centro Lisboa')
+  })
+
+  it('mensagem returned includes the consultaId prominently', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-id-visible', shortCode: 'appt-id-visible' })
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Leonor',
+      data: '2026-07-09',
+      hora: '10:00',
+      unidade: 'Unidade Norte',
+    })) as { consultaId: string; mensagem: string }
+
+    expect(result.consultaId).toBe('appt-id-visible')
+    expect(result.mensagem).toContain('appt-id-visible')
+    expect(result.mensagem).toContain('Unidade Norte')
+  })
+
+  it('returns structured "detalhes" alongside "mensagem" so the final text can be localized (BUG-FIX 2026-07-24)', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-id-detalhes', shortCode: 'appt-id-detalhes' })
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Leonor',
+      data: '2026-07-09',
+      hora: '10:00',
+      unidade: 'Unidade Norte',
+    })) as { detalhes: { consultaId: string; paciente: string; data: string; hora: string; unidade?: string } }
+
+    expect(result.detalhes).toEqual({
+      consultaId: 'appt-id-detalhes',
+      paciente: 'Leonor',
+      data: '2026-07-09',
+      hora: '10:00',
+      unidade: 'Unidade Norte',
+    })
+  })
+
+  it('omits "unidade" from "detalhes" when no unidade was provided', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-id-sem-unidade', shortCode: 'appt-id-sem-unidade' })
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Bernardo',
+      data: '2026-07-09',
+      hora: '11:00',
+    })) as { detalhes: { unidade?: string } }
+
+    expect(result.detalhes.unidade).toBeUndefined()
+  })
+
+  it('persists appointment journey state after a successful booking', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockIsOtpVerified.mockResolvedValue(true)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-journey-1', shortCode: 'appt-journey-1' })
+
+    await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Helena',
+      data: '2026-07-10',
+      hora: '09:00',
+      telefone: '+351912345678',
+      especialidade: 'cardiologia',
+    }, SESSION))
+
+    expect(mockUpdateSessionJourney).toHaveBeenCalledWith(
+      SESSION,
+      TENANT,
+      undefined,
+      expect.objectContaining({
+        currentStage: 'appointment_reserved',
+        normalizedPhone: '351912345678',
+        isPhoneVerified: true,
+        specialty: 'cardiologia',
+        appointmentReservedAt: expect.any(Date),
+      }),
+    )
+  })
+
+  it('uses the persisted verified phone from the session when telefone is omitted', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockGetVerifiedPhoneForSession.mockResolvedValueOnce('+351912345678')
+    mockIsOtpVerified.mockResolvedValueOnce(true)
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 12, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-session-phone', shortCode: 'appt-session-phone' })
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Ines',
+      data: '2026-07-11',
+      hora: '10:30',
+    }, SESSION)) as { sucesso: boolean; consultaId: string }
+
+    expect(result.sucesso).toBe(true)
+    expect(mockGetVerifiedPhoneForSession).toHaveBeenCalledWith(TENANT, SESSION)
+    expect(mockCreateAppointment).toHaveBeenCalledWith(
+      expect.objectContaining({ telefone: '+351912345678' }),
+    )
+  })
+
+  it('blocks consultar_minhas_consultas when OTP is enabled and verification is not persisted', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockIsOtpVerified.mockResolvedValueOnce(false)
+
+    const result = await agendaTool.handler(call('consultar_minhas_consultas', {
+      paciente: 'Ana',
+      telefone: '+351912000000',
+    }, SESSION)) as { error: string; mensagem: string }
+
+    expect(result.error).toBe('OTP_REQUIRED')
+    expect(result.mensagem).toContain('enviar_otp')
+  })
+})
+
+describe('cancelar_consulta', () => {
+  it('cancels the appointment and returns success', async () => {
+    mockCancelAppointment.mockResolvedValueOnce({ paciente: 'Maria', date: '2026-07-06', time: '09:00' })
+    mockGetNextInQueue.mockResolvedValueOnce(null)
+
+    const result = await agendaTool.handler(call('cancelar_consulta', { consultaId: 'appt-abc' })) as { sucesso: boolean }
+    expect(result.sucesso).toBe(true)
+  })
+
+  it('notifies the next waitlist patient on cancellation', async () => {
+    mockCancelAppointment.mockResolvedValueOnce({ paciente: 'Maria', date: '2026-07-06', time: '09:00' })
+    mockGetNextInQueue.mockResolvedValueOnce({ id: 'wl-1', paciente: 'Fila', telefone: '+351900000001', status: 'waiting', createdAt: new Date() })
+
+    await agendaTool.handler(call('cancelar_consulta', { consultaId: 'appt-abc' }))
+
+    await vi.waitFor(() => expect(mockSendWaitlistNotification).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(mockMarkNotified).toHaveBeenCalledWith('wl-1'))
+  })
+
+  it('uses the eligible waitlist selection when cancelling a canonical appointment', async () => {
+    const offer = {
+      offerId: 'uc-dermatology-miguel-first', unitId: 'uc', specialtyId: 'dermatology',
+      professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
+    }
+    mockCancelAppointment.mockResolvedValueOnce({ paciente: 'Maria', date: '2026-07-06', time: '09:00', offer })
+    mockGetNextEligibleInQueue.mockResolvedValueOnce(null)
+
+    await agendaTool.handler(call('cancelar_consulta', { consultaId: 'appt-canonical' }))
+
+    expect(mockGetNextEligibleInQueue).toHaveBeenCalledWith(TENANT, offer, '2026-07-06')
+    expect(mockGetNextInQueue).not.toHaveBeenCalled()
+  })
+
+  it('uses the canonical offer when cancelling by patient, date and time', async () => {
+    const offer = {
+      offerId: 'uc-dermatology-miguel-first', unitId: 'uc', specialtyId: 'dermatology',
+      professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
+    }
+    mockCancelAppointmentByDetails.mockResolvedValueOnce({
+      id: 'appt-details', paciente: 'Maria', date: '2026-07-06', time: '09:00', offer,
+    })
+    mockGetNextEligibleInQueue.mockResolvedValueOnce(null)
+
+    await agendaTool.handler(call('cancelar_consulta', {
+      paciente: 'Maria', data: '2026-07-06', hora: '09:00',
+    }))
+
+    expect(mockGetNextEligibleInQueue).toHaveBeenCalledWith(TENANT, offer, '2026-07-06')
+    expect(mockGetNextInQueue).not.toHaveBeenCalled()
+  })
+
+  it('returns an error when the appointment is not found', async () => {
+    mockCancelAppointment.mockResolvedValueOnce(null)
+    const result = await agendaTool.handler(call('cancelar_consulta', { consultaId: 'missing' })) as { error: string }
+    expect(result.error).toContain('não encontrada')
+  })
+
+  it('returns an error when consultaId param is missing', async () => {
+    const result = await agendaTool.handler(call('cancelar_consulta', {})) as { error: string }
+    expect(result.error).toBeTruthy()
+  })
+})
+
+describe('avaliar_risco_no_show', () => {
+  it('returns the risk assessment from scorePatient', async () => {
+    mockScorePatient.mockResolvedValueOnce({ score: 75, risk: 'high', factors: ['factor1'] })
+    const result = await agendaTool.handler(call('avaliar_risco_no_show', {
+      paciente: 'Carlos',
+      data: '2026-07-06',
+      hora: '08:00',
+    })) as { paciente: string; score: number; risco: string; fatores: string[] }
+    expect(result.score).toBe(75)
+    expect(result.risco).toBe('Alto')
+    expect(result.paciente).toBe('Carlos')
+  })
+
+  it('returns an error when required params are missing', async () => {
+    const result = await agendaTool.handler(call('avaliar_risco_no_show', { paciente: 'X' })) as { error: string }
+    expect(result.error).toBeTruthy()
+  })
+})
+
+describe('entrar_na_fila', () => {
+  it('exposes the canonical offer identifiers in its public schema', () => {
+    const contract = agendaTool.functions.find((tool) => tool.name === 'entrar_na_fila')
+
+    expect(contract?.parameters.required).toEqual(expect.arrayContaining([
+      'unitId', 'specialtyId', 'professionalId', 'serviceId',
+    ]))
+    expect(contract?.parameters.properties).toEqual(expect.objectContaining({
+      unitId: expect.any(Object),
+      specialtyId: expect.any(Object),
+      professionalId: expect.any(Object),
+      serviceId: expect.any(Object),
+    }))
+  })
+
+  it('adds the patient to the waitlist and returns the queue ID', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockAddToWaitlist.mockResolvedValueOnce('wl-99')
+    const result = await agendaTool.handler(call('entrar_na_fila', {
+      paciente: 'Luisa',
+      telefone: '+351900000001',
+    }, SESSION)) as { sucesso: boolean; filaId: string }
+    expect(result.sucesso).toBe(true)
+    expect(result.filaId).toBe('wl-99')
+  })
+
+  it('returns OTP_REQUIRED and does not persist when the phone is not verified', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockIsOtpVerified.mockResolvedValueOnce(false)
+
+    const result = await agendaTool.handler(call('entrar_na_fila', {
+      paciente: 'Luisa',
+      telefone: '+351900000001',
+    }, SESSION)) as { error: string }
+
+    expect(result.error).toBe('OTP_REQUIRED')
+    expect(mockAddToWaitlist).not.toHaveBeenCalled()
+  })
+
+  it('blocks a phone different from the one verified for the session', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockIsOtpVerified.mockResolvedValueOnce(false)
+
+    const result = await agendaTool.handler(call('entrar_na_fila', {
+      paciente: 'Luisa',
+      telefone: '+351900000001',
+    }, SESSION)) as { error: string }
+
+    expect(result.error).toBe('OTP_REQUIRED')
+    expect(mockIsOtpVerified).toHaveBeenCalledWith(TENANT, SESSION, '+351900000001', '351')
+    expect(mockAddToWaitlist).not.toHaveBeenCalled()
+  })
+
+  it('returns an error when required params are missing', async () => {
+    const result = await agendaTool.handler(call('entrar_na_fila', { paciente: 'X' })) as { error: string }
+    expect(result.error).toBeTruthy()
+  })
+
+  it('SEC-001: returns generic OTP_REQUIRED — never the catalog error — for an unverified caller, regardless of combination validity', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockIsOtpVerified.mockResolvedValueOnce(false)
+    // Even though the combination is invalid, an unverified caller must never learn that —
+    // the OTP gate must short-circuit before the catalog is ever queried.
+    mockQuoteActiveOfferBySelection.mockResolvedValueOnce(null)
+
+    const result = await agendaTool.handler(call('entrar_na_fila', {
+      paciente: 'Luisa',
+      telefone: '+351900000001',
+    }, SESSION)) as { error: string }
+
+    expect(result.error).toBe('OTP_REQUIRED')
+    expect(mockQuoteActiveOfferBySelection).not.toHaveBeenCalled()
+    expect(mockAddToWaitlist).not.toHaveBeenCalled()
+  })
+
+  it('rejects a combination without an active catalog offer after OTP verification (residual validation)', async () => {
+    mockEnv.OTP_ENABLED = true
+    // isOtpVerified defaults to true in beforeEach — identity already verified for this session.
+    mockQuoteActiveOfferBySelection.mockResolvedValueOnce(null)
+
+    const result = await agendaTool.handler(call('entrar_na_fila', {
+      paciente: 'Luisa',
+      telefone: '+351900000001',
+    }, SESSION)) as { error: string }
+
+    expect(result.error).toContain('oferta ativa')
+    expect(mockIsOtpVerified).toHaveBeenCalled()
+    expect(mockAddToWaitlist).not.toHaveBeenCalled()
+  })
+
+  it('does not duplicate an existing active waitlist entry for the same phone and offer', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockFindActiveWaitlistEntriesForOffer.mockResolvedValueOnce([
+      { id: 'wl-existing', paciente: 'Luisa', telefone: '+351900000001', status: 'waiting', createdAt: new Date('2026-07-01T00:00:00Z') },
+    ])
+
+    const result = await agendaTool.handler(call('entrar_na_fila', {
+      paciente: 'Luisa',
+      telefone: '+351900000001',
+    }, SESSION)) as { sucesso: boolean; filaId: string; jaNaFila: boolean }
+
+    expect(result).toMatchObject({ sucesso: true, filaId: 'wl-existing', jaNaFila: true })
+    expect(mockAddToWaitlist).not.toHaveBeenCalled()
+    expect(mockFindActiveWaitlistEntriesForOffer).toHaveBeenCalledWith(
+      TENANT,
+      expect.objectContaining({ unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo', serviceId: 'first-consultation' }),
+      '+351900000001',
+    )
+  })
+})
+
+describe('consultar_minha_fila', () => {
+  it('returns an error when required params are missing', async () => {
+    const result = await agendaTool.handler(call('consultar_minha_fila', { paciente: 'Luisa' })) as { error: string }
+    expect(result.error).toBeTruthy()
+    expect(mockGetActiveWaitlistEntriesByPhone).not.toHaveBeenCalled()
+  })
+
+  it('returns OTP_REQUIRED and does not query the waitlist when the phone is not verified', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockIsOtpVerified.mockResolvedValueOnce(false)
+
+    const result = await agendaTool.handler(call('consultar_minha_fila', {
+      paciente: 'Ricardo Leandro',
+      telefone: '912091197',
+    }, SESSION)) as { error: string }
+
+    expect(result.error).toBe('OTP_REQUIRED')
+    expect(mockGetActiveWaitlistEntriesByPhone).not.toHaveBeenCalled()
+  })
+
+  it('reports naFila:false when there are no active entries for the resolved phone', async () => {
+    mockGetActiveWaitlistEntriesByPhone.mockResolvedValueOnce([])
+
+    const result = await agendaTool.handler(call('consultar_minha_fila', {
+      paciente: 'Luisa',
+      telefone: '+351900000001',
+    }, SESSION)) as { naFila: boolean }
+
+    expect(result.naFila).toBe(false)
+  })
+
+  it('reports the active entries with filaId when found', async () => {
+    mockGetActiveWaitlistEntriesByPhone.mockResolvedValueOnce([
+      { id: 'wl-1', paciente: 'Luisa', telefone: '+351900000001', status: 'waiting', createdAt: new Date('2026-07-01T00:00:00Z'), specialtyId: 'dermatology' },
+    ])
+
+    const result = await agendaTool.handler(call('consultar_minha_fila', {
+      paciente: 'Luisa',
+      telefone: '+351900000001',
+    }, SESSION)) as { naFila: boolean; entradas: Array<{ filaId: string }> }
+
+    expect(result.naFila).toBe(true)
+    expect(result.entradas).toEqual([expect.objectContaining({ filaId: 'wl-1' })])
+  })
+
+  // REGRESSION — incident report: an OTP-verified user (real chat transcript, phone
+  // "912091197", no country code) received "não há entradas ativas" even though they
+  // were genuinely registered. Root cause: the raw, non-canonicalized phone argument was
+  // used to query the waitlist instead of the OTP-gate-resolved E.164 phone, so a bare
+  // local number ("512091197" normalized to "912091197") never matched an entry stored
+  // as "+351912091197" (e.g. created earlier via entrar_na_fila with the full number).
+  it('BUG-FIX: queries the waitlist using the canonical E.164 phone, not the raw bare-digits argument', async () => {
+    mockEnv.OTP_ENABLED = false // bypass mode still must canonicalize before querying
+
+    await agendaTool.handler(call('consultar_minha_fila', {
+      paciente: 'Ricardo Leandro',
+      telefone: '912091197', // bare local number, no country code — as typed by the user
+    }, SESSION))
+
+    expect(mockGetActiveWaitlistEntriesByPhone).toHaveBeenCalledWith(TENANT, '+351912091197')
+  })
+})
+
+describe('calcular_data', () => {
+  it('amanhã returns tomorrow date', async () => {
+    const result = await agendaTool.handler(call('calcular_data', { referencia: 'amanhã' })) as { data: string; dia_semana: string }
+    const tomorrow = new Date()
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1)
+    expect(result.data).toBe(tomorrow.toISOString().slice(0, 10))
+    expect(result.dia_semana).toBeTruthy()
+  })
+
+  it('quarta-feira returns next Wednesday (never today)', async () => {
+    const result = await agendaTool.handler(call('calcular_data', { referencia: 'quarta-feira' })) as { data: string; dia_semana: string; dia_semana_numero: number }
+    expect(result.dia_semana_numero).toBe(3) // 3 = Wednesday
+    expect(result.dia_semana).toBe('quarta-feira')
+    // Must be a future date (not today)
+    const today = new Date().toISOString().slice(0, 10)
+    expect(result.data > today).toBe(true)
+  })
+
+  it('sábado returns next Saturday', async () => {
+    const result = await agendaTool.handler(call('calcular_data', { referencia: 'sábado' })) as { data: string; dia_semana_numero: number }
+    expect(result.dia_semana_numero).toBe(6) // 6 = Saturday
+  })
+
+  it('segunda returns next Monday', async () => {
+    const result = await agendaTool.handler(call('calcular_data', { referencia: 'segunda' })) as { data: string; dia_semana_numero: number }
+    expect(result.dia_semana_numero).toBe(1) // 1 = Monday
+  })
+
+  it('YYYY-MM-DD pass-through returns the same date', async () => {
+    const result = await agendaTool.handler(call('calcular_data', { referencia: '2026-12-25' })) as { data: string }
+    expect(result.data).toBe('2026-12-25')
+  })
+
+  it('returns error when referencia is missing', async () => {
+    const result = await agendaTool.handler(call('calcular_data', {})) as { error: string }
+    expect(result.error).toBeTruthy()
+  })
+
+  it('próxima semana returns the date 7 days from today', async () => {
+    const result = await agendaTool.handler(call('calcular_data', { referencia: 'próxima semana' })) as { data: string }
+    const expected = new Date()
+    expected.setUTCDate(expected.getUTCDate() + 7)
+    expect(result.data).toBe(expected.toISOString().slice(0, 10))
+  })
+
+  it('proxima semana (no accent) also resolves to +7 days', async () => {
+    const result = await agendaTool.handler(call('calcular_data', { referencia: 'proxima semana' })) as { data: string }
+    const expected = new Date()
+    expected.setUTCDate(expected.getUTCDate() + 7)
+    expect(result.data).toBe(expected.toISOString().slice(0, 10))
+  })
+})
+
+const CATALOG_FIXTURE = {
+  tenantSlug: TENANT,
+  units: [
+    { id: 'uc', name: 'UC Unidade Centro', active: true },
+    { id: 'un', name: 'UN Unidade Norte', active: true },
+  ],
+  specialties: [
+    { id: 'dermatology', name: 'Dermatologia', active: true },
+    { id: 'psychology', name: 'Psicologia', active: true },
+  ],
+  professionals: [
+    { id: 'miguel-azevedo', name: 'Dr Miguel Azevedo', specialtyId: 'dermatology', unitIds: ['uc'], active: true },
+    { id: 'sofia-matos', name: 'Dra Sofia Matos', specialtyId: 'dermatology', unitIds: ['uc'], active: true },
+  ],
+  services: [
+    { id: 'first-consultation', name: 'primeira consulta', active: true },
+  ],
+  offers: [
+    {
+      id: 'uc-dermatology-miguel-first', unitId: 'uc', specialtyId: 'dermatology',
+      professionalId: 'miguel-azevedo', serviceId: 'first-consultation', priceCents: 9500,
+      eligibilityRequired: false, returnEligibilityRole: 'none', active: true,
+    },
+    {
+      id: 'uc-dermatology-sofia-first', unitId: 'uc', specialtyId: 'dermatology',
+      professionalId: 'sofia-matos', serviceId: 'first-consultation', priceCents: 8000,
+      eligibilityRequired: false, returnEligibilityRole: 'none', active: true,
+    },
+  ],
+  insuranceCoverages: [],
+}
+
+describe('listar_opcoes_agenda', () => {
+  it('returns catalogoDisponivel:false when the tenant has no catalog configured', async () => {
+    mockGetOperationalCatalog.mockResolvedValueOnce(null)
+
+    const result = await agendaTool.handler(call('listar_opcoes_agenda', {})) as { catalogoDisponivel: boolean; mensagem: string }
+
+    expect(result.catalogoDisponivel).toBe(false)
+    expect(result.mensagem).toBeTruthy()
+  })
+
+  it('returns only unidades and especialidades when called without filters (no full-dump)', async () => {
+    mockGetOperationalCatalog.mockResolvedValueOnce(CATALOG_FIXTURE)
+
+    const result = await agendaTool.handler(call('listar_opcoes_agenda', {})) as {
+      catalogoDisponivel: boolean
+      unidades: unknown[]
+      especialidades: unknown[]
+      profissionais?: unknown[]
+      servicos?: unknown[]
+      ofertas?: unknown[]
+    }
+
+    expect(result.catalogoDisponivel).toBe(true)
+    expect(result.unidades).toHaveLength(2)
+    expect(result.especialidades).toHaveLength(2)
+    expect(result.profissionais).toBeUndefined()
+    expect(result.servicos).toBeUndefined()
+    expect(result.ofertas).toBeUndefined()
+  })
+
+  it('returns ambiguous:true with candidates when a filter matches more than one active entity', async () => {
+    mockGetOperationalCatalog.mockResolvedValueOnce(CATALOG_FIXTURE)
+
+    const result = await agendaTool.handler(call('listar_opcoes_agenda', { unidade: 'unidade' })) as {
+      ambiguous: boolean
+      candidatosAmbiguos: { tipo: string; opcoes: unknown[] }[]
+    }
+
+    expect(result.ambiguous).toBe(true)
+    expect(result.candidatosAmbiguos[0]?.tipo).toBe('unidade')
+    expect(result.candidatosAmbiguos[0]?.opcoes).toHaveLength(2)
+  })
+
+  it('returns profissionais, servicos and ofertas with canonical IDs once unidade+especialidade resolve unambiguously', async () => {
+    mockGetOperationalCatalog.mockResolvedValueOnce(CATALOG_FIXTURE)
+
+    const result = await agendaTool.handler(call('listar_opcoes_agenda', {
+      unidade: 'uc', especialidade: 'dermatology',
+    })) as {
+      catalogoDisponivel: boolean
+      profissionais: { id: string; name: string }[]
+      servicos: { id: string; name: string }[]
+      ofertas: { unitId: string; specialtyId: string; professionalId: string; serviceId: string }[]
+    }
+
+    expect(result.catalogoDisponivel).toBe(true)
+    expect(result.profissionais).toHaveLength(2)
+    expect(result.servicos).toHaveLength(1)
+    expect(result.ofertas).toHaveLength(2)
+    expect(result.ofertas[0]).toMatchObject({
+      unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
+    })
+  })
+
+  it('instructs asking the patient AND falling back to the first professional when no preference exists, when more than one active professional matches', async () => {
+    mockGetOperationalCatalog.mockResolvedValueOnce(CATALOG_FIXTURE)
+
+    const result = await agendaTool.handler(call('listar_opcoes_agenda', {
+      unidade: 'uc', especialidade: 'dermatology',
+    })) as { mensagem: string }
+
+    expect(result.mensagem).toContain('apresenta os nomes')
+    expect(result.mensagem).toContain('não tiver preferência')
+    expect(result.mensagem).toContain('escolhe automaticamente o primeiro profissional')
+  })
+
+  it('does not include the multi-professional fallback note when the profissional filter resolves to exactly one', async () => {
+    mockGetOperationalCatalog.mockResolvedValueOnce(CATALOG_FIXTURE)
+
+    const result = await agendaTool.handler(call('listar_opcoes_agenda', {
+      unidade: 'uc', especialidade: 'dermatology', profissional: 'sofia',
+    })) as { mensagem: string; profissionais: unknown[] }
+
+    expect(result.profissionais).toHaveLength(1)
+    expect(result.mensagem).not.toContain('escolhe automaticamente o primeiro profissional')
+  })
+
+  it('excludes from servicos a service active in the global catalog but without any active offer for the resolved unidade+especialidade', async () => {
+    const catalogWithUnrelatedService = {
+      ...CATALOG_FIXTURE,
+      services: [
+        ...CATALOG_FIXTURE.services,
+        { id: 'unrelated-service', name: 'serviço sem oferta', active: true },
+      ],
+    }
+    mockGetOperationalCatalog.mockResolvedValueOnce(catalogWithUnrelatedService)
+
+    const result = await agendaTool.handler(call('listar_opcoes_agenda', {
+      unidade: 'uc', especialidade: 'dermatology',
+    })) as { servicos: { id: string; name: string }[] }
+
+    expect(result.servicos).toHaveLength(1)
+    expect(result.servicos.map((s) => s.id)).not.toContain('unrelated-service')
+    // Not removed from the global catalog — only filtered out of this response.
+    expect(catalogWithUnrelatedService.services.some((s) => s.id === 'unrelated-service')).toBe(true)
+  })
+
+  it('rejects non-string filter values via Zod validation', async () => {
+    const result = await agendaTool.handler(call('listar_opcoes_agenda', { unidade: 123 })) as { error: string }
+    expect(result.error).toBeTruthy()
+  })
+})
+
+describe('unknown function', () => {
+  it('returns an error for an unknown function name', async () => {
+    const result = await agendaTool.handler(call('funcao_inexistente')) as { error: string }
+    expect(result.error).toContain('Função desconhecida')
+  })
+})
+
+describe('enviar_otp', () => {
+  it('delegates to otp.service.sendOtp and returns result', async () => {
+    mockSendOtp.mockResolvedValueOnce({ sucesso: true, mensagem: 'Código enviado', canal: 'bypass' })
+    const result = await agendaTool.handler(call('enviar_otp', { telefone: '+351919919919' })) as { sucesso: boolean; canal: string }
+    expect(result.sucesso).toBe(true)
+    expect(mockSendOtp).toHaveBeenCalledWith('+351919919919', '351')
+  })
+
+  it('returns an error when telefone param is missing', async () => {
+    const result = await agendaTool.handler(call('enviar_otp', {})) as { error: string }
+    expect(result.error).toBeTruthy()
+  })
+
+  it('ANTI-LOOP: returns already_verified without sending SMS when session is already verified (OTP_ENABLED=true)', async () => {
+    // This test validates the core anti-loop fix:
+    // When the LLM calls enviar_otp and verificar_otp in the same tool_calls array,
+    // enviar_otp detects the session is verified and returns without sending SMS.
+    mockEnv.OTP_ENABLED = true
+    mockIsOtpVerified.mockReturnValueOnce(true) // session already verified
+
+    const result = await agendaTool.handler(
+      call('enviar_otp', { telefone: '+351912091197' }, SESSION),
+    ) as { sucesso: boolean; already_verified: boolean; mensagem: string }
+
+    // Must NOT send a new SMS
+    expect(mockSendOtp).not.toHaveBeenCalled()
+    // Must return already_verified flag
+    expect(result.sucesso).toBe(true)
+    expect(result.already_verified).toBe(true)
+    // Message guides LLM to proceed with booking
+    expect(result.mensagem).toMatch(/reservar_consulta/i)
+  })
+
+  it('passes tenant phoneCountryCode to sendOtp when configured', async () => {
+    mockSendOtp.mockResolvedValueOnce({ sucesso: true, mensagem: 'OK', canal: 'bypass' })
+
+    const callWithUKCountryCode = {
+      function: 'enviar_otp',
+      arguments: { telefone: '07911123456' },
+      tenantSlug: 'test',
+      tenantConfig: { phoneCountryCode: '44' } as unknown as import('../../shared/types').TenantConfig,
+      sessionId: 'sess-uk-test',
+    }
+
+    await agendaTool.handler(callWithUKCountryCode)
+    expect(mockSendOtp).toHaveBeenCalledWith('07911123456', '44')
+  })
+
+  it('falls back to 351 when tenant has no phoneCountryCode', async () => {
+    mockSendOtp.mockResolvedValueOnce({ sucesso: true, mensagem: 'OK', canal: 'bypass' })
+
+    const callWithoutCountryCode = {
+      function: 'enviar_otp',
+      arguments: { telefone: '912091197' },
+      tenantSlug: 'test',
+      tenantConfig: {} as import('../../shared/types').TenantConfig,
+      sessionId: 'sess-pt-fallback',
+    }
+
+    await agendaTool.handler(callWithoutCountryCode)
+    expect(mockSendOtp).toHaveBeenCalledWith('912091197', '351')
+  })
+
+  it('persists otp pending state when sending otp', async () => {
+    mockSendOtp.mockResolvedValueOnce({ sucesso: true, mensagem: 'ok', canal: 'sms' })
+
+    await agendaTool.handler(call('enviar_otp', { telefone: '+351 912 000 000' }, SESSION))
+
+    expect(mockUpdateSessionJourney).toHaveBeenCalledWith(
+      SESSION,
+      TENANT,
+      undefined,
+      expect.objectContaining({
+        currentStage: 'otp_pending',
+        normalizedPhone: '351912000000',
+        isPhoneVerified: false,
+        otpSentAt: expect.any(Date),
+      }),
+    )
+  })
+})
+
+describe('verificar_otp', () => {
+  it('delegates to otp.service.verifyOtp and returns valido:true', async () => {
+    mockVerifyOtp.mockResolvedValueOnce({ valido: true })
+    const result = await agendaTool.handler(
+      call('verificar_otp', { telefone: '+351919919919', codigo: '123456' }, SESSION),
+    ) as { valido: boolean }
+    expect(result.valido).toBe(true)
+    expect(mockVerifyOtp).toHaveBeenCalledWith('+351919919919', '123456', TENANT, SESSION, '351')
+  })
+
+  it('returns valido:false when code is wrong', async () => {
+    mockVerifyOtp.mockResolvedValueOnce({ valido: false, motivo: 'Código inválido ou expirado.' })
+    const result = await agendaTool.handler(
+      call('verificar_otp', { telefone: '+351919919919', codigo: '000000' }, SESSION),
+    ) as { valido: boolean; motivo: string }
+    expect(result.valido).toBe(false)
+    expect(result.motivo).toBeTruthy()
+  })
+
+  it('returns an error when required params are missing', async () => {
+    const result = await agendaTool.handler(call('verificar_otp', { telefone: '+351919919919' })) as { error: string }
+    expect(result.error).toBeTruthy()
+  })
+
+  it('persists otp verified state after successful verification', async () => {
+    mockVerifyOtp.mockResolvedValueOnce({ valido: true })
+
+    const result = await agendaTool.handler(
+      call('verificar_otp', { telefone: '+351919919919', codigo: '123456' }, SESSION),
+    ) as { valido: boolean }
+
+    expect(result.valido).toBe(true)
+    expect(mockUpdateSessionJourney).toHaveBeenCalledWith(
+      SESSION,
+      TENANT,
+      undefined,
+      expect.objectContaining({
+        currentStage: 'otp_verified',
+        normalizedPhone: '351919919919',
+        isPhoneVerified: true,
+        otpVerifiedAt: expect.any(Date),
+      }),
+    )
+  })
+})
+
+describe('consultar_minhas_consultas', () => {
+  it('returns OTP_REQUIRED when OTP not verified', async () => {
+    mockIsOtpVerified.mockReturnValueOnce(false)
+    const result = await agendaTool.handler(
+      call('consultar_minhas_consultas', { paciente: 'Luiz', telefone: '+351919919919' }, SESSION),
+    ) as { error: string }
+    expect(result.error).toBe('OTP_REQUIRED')
+  })
+
+  it('returns novo_paciente:true when no appointments found', async () => {
+    mockIsOtpVerified.mockReturnValueOnce(true)
+    mockGetAppointmentsByPhone.mockResolvedValueOnce([])
+    mockGetPatientProfile.mockResolvedValueOnce(null)
+    const result = await agendaTool.handler(
+      call('consultar_minhas_consultas', { paciente: 'Novo', telefone: '+351919919919' }, SESSION),
+    ) as { novo_paciente: boolean; consultas: unknown[] }
+    expect(result.novo_paciente).toBe(true)
+    expect(result.consultas).toHaveLength(0)
+  })
+
+  it('returns consultas when appointments found', async () => {
+    mockIsOtpVerified.mockReturnValueOnce(true)
+    mockGetAppointmentsByPhone.mockResolvedValueOnce([
+      { _id: { toString: () => 'appt-1' }, date: '2026-07-10', time: '09:00', status: 'active' },
+    ])
+    mockGetPatientProfile.mockResolvedValueOnce(null)
+    const result = await agendaTool.handler(
+      call('consultar_minhas_consultas', { paciente: 'Luiz', telefone: '+351919919919' }, SESSION),
+    ) as { total: number; consultas: { id: string; estado: string }[] }
+    expect(result.total).toBe(1)
+    expect(result.consultas[0]?.estado).toBe('Agendada')
+  })
+
+  it('includes perfil when patient profile exists', async () => {
+    mockIsOtpVerified.mockReturnValueOnce(true)
+    mockGetAppointmentsByPhone.mockResolvedValueOnce([])
+    mockGetPatientProfile.mockResolvedValueOnce({
+      nome: 'Luiz',
+      unidadeHabitual: 'Unidade Central — Lisboa',
+      especialidadesFrequentes: ['Otorrinolaringologia'],
+      totalConsultas: 2,
+    })
+    const result = await agendaTool.handler(
+      call('consultar_minhas_consultas', { paciente: 'Luiz', telefone: '+351919919919' }, SESSION),
+    ) as { novo_paciente: boolean; perfil: { unidadeHabitual: string } }
+    expect(result.perfil).toBeDefined()
+    expect(result.perfil.unidadeHabitual).toBe('Unidade Central — Lisboa')
+  })
+
+  it('identifies the patient by phone, not by name — returns full history even when the name differs from previous bookings', async () => {
+    mockIsOtpVerified.mockReturnValueOnce(true)
+    mockGetAppointmentsByPhone.mockResolvedValueOnce([
+      { _id: { toString: () => 'appt-old' }, paciente: 'Luiz Antonio', date: '2026-06-01', time: '09:00', status: 'attended' },
+      { _id: { toString: () => 'appt-new' }, paciente: 'Luiz', date: '2026-07-10', time: '10:00', status: 'active' },
+    ])
+    mockGetPatientProfile.mockResolvedValueOnce(null)
+    const result = await agendaTool.handler(
+      call('consultar_minhas_consultas', { paciente: 'Luiz', telefone: '+351919919919' }, SESSION),
+    ) as { total: number }
+    expect(result.total).toBe(2)
+    expect(mockGetAppointmentsByPhone).toHaveBeenCalledWith('+351919919919', TENANT, expect.any(Object))
+    expect(mockGetAppointmentsByPatient).not.toHaveBeenCalled()
+  })
+
+  it('returns an error when required params are missing', async () => {
+    const result = await agendaTool.handler(call('consultar_minhas_consultas', { paciente: 'X' })) as { error: string }
+    expect(result.error).toBeTruthy()
+  })
+})
+
+// ─── OTP gate — reservar_consulta ─────────────────────────────────────────────
+// These tests simulate OTP_ENABLED=true to validate the booking gate.
+// They reproduce the loop scenario and verify the correct fix.
+
+describe('reservar_consulta — OTP gate (OTP_ENABLED=true)', () => {
+  const SLOT_DATE = '2026-07-13' // Monday
+  const SLOT_TIME = '09:00'
+  const PHONE = '+351912091197'
+
+  beforeEach(() => {
+    mockEnv.OTP_ENABLED = true
+    mockIsSlotBooked.mockResolvedValue(false)
+    mockScorePatient.mockResolvedValue({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValue({ id: 'appt-otp-001', shortCode: 'appt-otp-001' })
+  })
+
+  it('blocks booking and returns OTP_REQUIRED when telefone is missing and session has no verified phone', async () => {
+    mockIsOtpVerified.mockReturnValue(false)
+    mockGetVerifiedPhoneForSession.mockReturnValue(null)
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Jorge Mafra',
+      data: SLOT_DATE,
+      hora: SLOT_TIME,
+      // telefone omitted intentionally
+    }, SESSION)) as { error: string }
+
+    expect(result.error).toBe('OTP_REQUIRED')
+    expect(mockCreateAppointment).not.toHaveBeenCalled()
+  })
+
+  it('blocks booking and returns OTP_REQUIRED when telefone provided but OTP not verified', async () => {
+    mockIsOtpVerified.mockReturnValue(false)
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Jorge Mafra',
+      data: SLOT_DATE,
+      hora: SLOT_TIME,
+      telefone: PHONE,
+    }, SESSION)) as { error: string }
+
+    expect(result.error).toBe('OTP_REQUIRED')
+    expect(mockCreateAppointment).not.toHaveBeenCalled()
+  })
+
+  it('OTP_REQUIRED error message instructs to use verificar_otp, NOT enviar_otp', async () => {
+    // Validates the anti-loop message — the LLM must not call enviar_otp again
+    mockIsOtpVerified.mockReturnValue(false)
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Jorge Mafra',
+      data: SLOT_DATE,
+      hora: SLOT_TIME,
+      telefone: PHONE,
+    }, SESSION)) as { error: string; mensagem: string }
+
+    expect(result.error).toBe('OTP_REQUIRED')
+    // Must mention verificar_otp (confirm code), not send a new one
+    expect(result.mensagem).toMatch(/verificar_otp/i)
+    // Must NOT mention enviar_otp (would cause the loop)
+    expect(result.mensagem).not.toMatch(/enviar_otp/i)
+  })
+
+  it('SEC-001: returns generic OTP_REQUIRED — never the catalog error — for an unverified caller, regardless of combination validity', async () => {
+    mockIsOtpVerified.mockReturnValue(false)
+    // Even though the combination is invalid, an unverified caller must never learn that —
+    // the OTP gate must short-circuit before the catalog is ever queried.
+    mockQuoteActiveOfferBySelection.mockResolvedValueOnce(null)
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Jorge Mafra',
+      data: SLOT_DATE,
+      hora: SLOT_TIME,
+      telefone: PHONE,
+    }, SESSION)) as { error: string }
+
+    expect(result.error).toBe('OTP_REQUIRED')
+    expect(mockQuoteActiveOfferBySelection).not.toHaveBeenCalled()
+    expect(mockCreateAppointment).not.toHaveBeenCalled()
+  })
+
+  it('allows booking when telefone is provided and OTP is verified', async () => {
+    mockIsOtpVerified.mockReturnValue(true)
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Jorge Mafra',
+      data: SLOT_DATE,
+      hora: SLOT_TIME,
+      telefone: PHONE,
+    }, SESSION)) as { sucesso: boolean; consultaId: string }
+
+    expect(result.sucesso).toBe(true)
+    expect(result.consultaId).toBe('appt-otp-001')
+    expect(mockCreateAppointment).toHaveBeenCalledOnce()
+  })
+
+  it('uses session fallback phone when LLM omits telefone but session is verified (anti-loop fix)', async () => {
+    // Simulates the verified session after verificar_otp succeeds
+    mockGetVerifiedPhoneForSession.mockReturnValue(PHONE) // session has verified phone
+    mockIsOtpVerified.mockReturnValue(true)               // and it's marked verified
+
+    const result = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Jorge Mafra',
+      data: SLOT_DATE,
+      hora: SLOT_TIME,
+      // telefone intentionally omitted — LLM forgot to pass it
+    }, SESSION)) as { sucesso: boolean; consultaId: string }
+
+    // Booking must succeed — session fallback recovers the phone
+    expect(result.sucesso).toBe(true)
+    expect(result.consultaId).toBe('appt-otp-001')
+    expect(mockCreateAppointment).toHaveBeenCalledOnce()
+    // Appointment must use the phone from session
+    expect(mockCreateAppointment).toHaveBeenCalledWith(
+      expect.objectContaining({ telefone: PHONE }),
+    )
+  })
+
+  it('anti-loop: verificar_otp success followed by reservar_consulta succeeds in same session', async () => {
+    // This test reproduces the exact sequence that caused the SMS loop
+    // Step 1: verificar_otp is called and marks the session verified
+    mockVerifyOtp.mockResolvedValueOnce({ valido: true })
+    const verifyResult = await agendaTool.handler(
+      call('verificar_otp', { telefone: PHONE, codigo: '123456' }, SESSION),
+    ) as { valido: boolean }
+    expect(verifyResult.valido).toBe(true)
+
+    // Step 2: reservar_consulta is called with same sessionId
+    // The real OTP service would now have the session marked verified.
+    // In tests, we simulate this by having isOtpVerified return true.
+    mockIsOtpVerified.mockReturnValue(true)
+
+    const bookResult = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Jorge Mafra',
+      data: SLOT_DATE,
+      hora: SLOT_TIME,
+      telefone: PHONE,
+    }, SESSION)) as { sucesso: boolean; consultaId: string }
+
+    // Booking must succeed — no OTP_REQUIRED loop
+    expect(bookResult.sucesso).toBe(true)
+    expect(bookResult.consultaId).toBe('appt-otp-001')
+  })
+})

@@ -1,0 +1,1805 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grupo Saúde Plus — Guia de Formação Interno</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --background:       #ffffff;
+      --foreground:       #111111;
+      --muted:            #f5f5f5;
+      --muted-foreground: #737373;
+      --border:           #e5e5e5;
+      --primary:          #1a1a1a;
+      --primary-fg:       #fafafa;
+      --radius:           0.625rem;
+      --accent:           #f5f5f5;
+      --accent-fg:        #111111;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-size: 0.875rem;
+      line-height: 1.625;
+      color: var(--foreground);
+      background: var(--muted);
+    }
+
+    /* ── PAGE WRAPPER ── */
+    .page-wrapper { min-height: 100vh; background: var(--muted); }
+
+    /* ── PAGE HEADER ── */
+    .page-header {
+      background: var(--background);
+      border-bottom: 1px solid var(--border);
+      padding: 2.5rem 1.5rem 2rem;
+    }
+    .page-header-inner { max-width: 42rem; margin: 0 auto; }
+    .page-badge {
+      display: inline-block;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0.2rem 0.7rem;
+      margin-bottom: 0.75rem;
+      letter-spacing: 0.02em;
+    }
+    .page-title {
+      font-size: 1.875rem;
+      font-weight: 700;
+      line-height: 1.2;
+      color: var(--foreground);
+      margin-bottom: 0.5rem;
+    }
+    .page-description {
+      font-size: 0.9375rem;
+      color: var(--muted-foreground);
+      line-height: 1.6;
+    }
+    .page-meta {
+      display: flex;
+      gap: 1.5rem;
+      flex-wrap: wrap;
+      margin-top: 1rem;
+      font-size: 0.75rem;
+      color: var(--muted-foreground);
+    }
+
+    /* ── PAGE NAV ── */
+    .page-nav {
+      background: var(--background);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .page-nav-inner {
+      max-width: 42rem;
+      margin: 0 auto;
+      padding: 0 1.5rem;
+      display: flex;
+      gap: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .page-nav-inner::-webkit-scrollbar { display: none; }
+    .nav-link {
+      display: inline-block;
+      padding: 0.75rem 1rem;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      text-decoration: none;
+      border-bottom: 2px solid transparent;
+      white-space: nowrap;
+      transition: color 150ms, border-color 150ms;
+    }
+    .nav-link:hover {
+      color: var(--foreground);
+      border-bottom-color: var(--border);
+    }
+
+    /* ── CONTAINER ── */
+    .container {
+      max-width: 42rem;
+      margin: 0 auto;
+      padding: 2rem 1.5rem 4rem;
+    }
+
+    /* ── CONTENT SECTION ── */
+    .content-section {
+      background: var(--background);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.5rem;
+      margin-bottom: 1rem;
+    }
+
+    /* ── SECTION HEADINGS ── */
+    .section-label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted-foreground);
+      margin-bottom: 0.375rem;
+    }
+    .section-title {
+      font-size: 1.25rem;
+      font-weight: 600;
+      color: var(--foreground);
+      margin-bottom: 0.25rem;
+    }
+    .section-description {
+      font-size: 0.875rem;
+      color: var(--muted-foreground);
+      margin-bottom: 1.25rem;
+      line-height: 1.6;
+    }
+    .subsection-title {
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--foreground);
+      margin: 1.5rem 0 0.5rem;
+    }
+
+    /* ── TEXT ── */
+    p { margin-bottom: 0.75rem; font-size: 0.875rem; line-height: 1.65; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { padding-left: 1.25rem; margin-bottom: 0.75rem; }
+    li { margin-bottom: 0.3rem; font-size: 0.875rem; line-height: 1.6; }
+    strong { font-weight: 600; }
+    em { font-style: italic; }
+    hr { border: none; border-top: 1px solid var(--border); margin: 1.25rem 0; }
+
+    /* ── CALLOUTS ── */
+    .callout {
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--foreground);
+      border-radius: var(--radius);
+      padding: 0.875rem 1rem;
+      margin: 0.75rem 0;
+      font-size: 0.875rem;
+      background: var(--background);
+    }
+    .callout-title {
+      font-weight: 600;
+      font-size: 0.8125rem;
+      color: var(--foreground);
+      margin-bottom: 0.25rem;
+      display: flex;
+      align-items: center;
+      gap: 0.375rem;
+    }
+    .callout p {
+      color: var(--muted-foreground);
+      margin: 0;
+      line-height: 1.6;
+      font-size: 0.875rem;
+    }
+    .callout p strong { color: var(--foreground); }
+    .callout.info  { border-left-color: #3b82f6; }
+    .callout.info .callout-title { color: #1d4ed8; }
+    .callout.warn  { border-left-color: #f59e0b; }
+    .callout.warn .callout-title { color: #b45309; }
+    .callout.note  { border-left-color: var(--foreground); }
+    .callout.success { border-left-color: #22c55e; }
+    .callout.success .callout-title { color: #15803d; }
+
+    /* ── STEPS ── */
+    .steps {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      margin: 1rem 0;
+    }
+    .step-item {
+      display: flex;
+      gap: 1rem;
+      padding: 1rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      align-items: flex-start;
+    }
+    .step-item:last-child { border-bottom: none; }
+    .step-number {
+      flex-shrink: 0;
+      width: 24px;
+      height: 24px;
+      background: var(--foreground);
+      color: var(--primary-fg);
+      border-radius: 50%;
+      font-size: 0.75rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 1px;
+    }
+    .step-content { flex: 1; font-size: 0.875rem; line-height: 1.6; color: var(--foreground); }
+
+    /* ── TABLES ── */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.875rem;
+      margin: 0.75rem 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    thead { background: var(--muted); }
+    th {
+      padding: 0.625rem 0.875rem;
+      text-align: left;
+      font-weight: 600;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted-foreground);
+      border-bottom: 1px solid var(--border);
+    }
+    td {
+      padding: 0.625rem 0.875rem;
+      border-bottom: 1px solid var(--border);
+      color: var(--foreground);
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+    tbody tr:hover td { background: var(--muted); }
+
+    /* ── BADGES ── */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      font-size: 0.75rem;
+      font-weight: 500;
+      padding: 0.15rem 0.6rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--muted);
+      color: var(--muted-foreground);
+      white-space: nowrap;
+    }
+    .badge.active   { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
+    .badge.pending  { background: #fff7ed; border-color: #fed7aa; color: #b45309; }
+    .badge.neutral  { background: var(--muted); color: var(--foreground); border-color: var(--border); }
+    .badge.yes      { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
+    .badge.optional { background: #fff7ed; border-color: #fed7aa; color: #b45309; }
+    .badge.no       { background: var(--muted); color: var(--muted-foreground); border-color: var(--border); }
+    .badge.risk-low  { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
+    .badge.risk-mid  { background: #fff7ed; border-color: #fed7aa; color: #b45309; }
+    .badge.risk-high { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+
+    /* ── ACCORDION ── */
+    .accordion-item { border-bottom: 1px solid var(--border); }
+    .accordion-item:first-child { border-top: 1px solid var(--border); }
+    .accordion-trigger {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      padding: 1rem 0;
+      background: transparent;
+      border: none;
+      cursor: pointer;
+      text-align: left;
+      font-family: inherit;
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--foreground);
+      gap: 1rem;
+      transition: color 150ms;
+    }
+    .accordion-trigger:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .accordion-trigger .chevron {
+      flex-shrink: 0;
+      width: 16px;
+      height: 16px;
+      transition: transform 250ms ease;
+    }
+    .accordion-item.open .chevron { transform: rotate(180deg); }
+    .accordion-content {
+      display: none;
+      padding-bottom: 1rem;
+      font-size: 0.875rem;
+      color: var(--muted-foreground);
+      line-height: 1.7;
+    }
+    .accordion-item.open .accordion-content { display: block; }
+
+    /* ── TAB NAV ── */
+    .tab-nav {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 1.25rem;
+      gap: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .tab-nav::-webkit-scrollbar { display: none; }
+    .tab-btn {
+      padding: 0.5rem 1rem;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      white-space: nowrap;
+      font-family: inherit;
+      transition: color 150ms, border-color 150ms;
+      margin-bottom: -1px;
+    }
+    .tab-btn.active { color: var(--foreground); border-bottom-color: var(--foreground); }
+    .tab-btn:hover:not(.active) { color: var(--foreground); }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* ── CHAT BUBBLES ── */
+    .chat-demo {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem;
+      margin: 0.75rem 0;
+    }
+    .chat-demo-title {
+      font-size: 0.6875rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--muted-foreground);
+      margin-bottom: 0.75rem;
+    }
+    .chat-bubble {
+      display: flex;
+      gap: 0.5rem;
+      margin-bottom: 0.625rem;
+      align-items: flex-start;
+    }
+    .chat-bubble:last-child { margin-bottom: 0; }
+    .chat-bubble.user { flex-direction: row-reverse; }
+    .bubble-avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.6875rem;
+      font-weight: 700;
+      margin-top: 1px;
+    }
+    .bubble-avatar.user-av { background: var(--foreground); color: var(--primary-fg); }
+    .bubble-avatar.ana-av  { background: var(--border); color: var(--foreground); }
+    .bubble-body { flex: 1; }
+    .bubble-label {
+      font-size: 0.6875rem;
+      font-weight: 600;
+      color: var(--muted-foreground);
+      margin-bottom: 0.2rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .chat-bubble.user .bubble-label { text-align: right; }
+    .bubble-text {
+      font-size: 0.875rem;
+      line-height: 1.55;
+      color: var(--foreground);
+      background: var(--background);
+      border: 1px solid var(--border);
+      border-radius: 0.5rem;
+      padding: 0.5rem 0.75rem;
+      display: inline-block;
+      max-width: 90%;
+    }
+    .chat-bubble.user .bubble-text {
+      background: var(--foreground);
+      color: var(--primary-fg);
+      border-color: transparent;
+    }
+
+    /* ── CAPABILITIES GRID ── */
+    .cap-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.75rem;
+      margin: 1rem 0;
+    }
+    .cap-col {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem 1.25rem;
+      background: var(--background);
+    }
+    .cap-col.yes { border-left: 3px solid #22c55e; }
+    .cap-col.no  { border-left: 3px solid #ef4444; }
+    .cap-col-title {
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted-foreground);
+      margin-bottom: 0.5rem;
+    }
+    .cap-col ul { padding-left: 1.1rem; margin: 0; }
+    .cap-col li { font-size: 0.8125rem; margin-bottom: 0.3rem; }
+
+    /* ── FEATURE GRID ── */
+    .feature-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 0.75rem;
+      margin: 1rem 0;
+    }
+    .feature-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem;
+      background: var(--background);
+    }
+    .feature-card-title {
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--foreground);
+      margin-bottom: 0.25rem;
+    }
+    .feature-card-desc {
+      font-size: 0.8125rem;
+      color: var(--muted-foreground);
+      line-height: 1.5;
+    }
+
+    /* ── URL DISPLAY ── */
+    .url-display {
+      background: var(--foreground);
+      color: var(--primary-fg);
+      border-radius: var(--radius);
+      padding: 0.625rem 1rem;
+      font-family: 'Courier New', monospace;
+      font-size: 0.8125rem;
+      margin: 0.625rem 0;
+      display: flex;
+      align-items: center;
+      gap: 0.625rem;
+      letter-spacing: 0.01em;
+    }
+    .url-tag {
+      background: #2a2a2a;
+      color: #c8c8c8;
+      font-family: 'Inter', sans-serif;
+      font-size: 0.625rem;
+      font-weight: 700;
+      padding: 0.125rem 0.4rem;
+      border-radius: 3px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      flex-shrink: 0;
+    }
+
+    /* ── CONTACT GRID ── */
+    .contact-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 0.75rem;
+      margin: 1rem 0;
+    }
+    .contact-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem 1.25rem;
+      background: var(--background);
+    }
+    .contact-label {
+      font-size: 0.6875rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--muted-foreground);
+      margin-bottom: 0.2rem;
+    }
+    .contact-value {
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--foreground);
+    }
+    .contact-detail {
+      font-size: 0.75rem;
+      color: var(--muted-foreground);
+      margin-top: 0.1rem;
+    }
+
+    /* ── PAGE FOOTER ── */
+    .page-footer {
+      border-top: 1px solid var(--border);
+      background: var(--background);
+      padding: 1.5rem;
+      margin-top: 2rem;
+      text-align: center;
+    }
+    .footer-text {
+      font-size: 0.75rem;
+      color: var(--muted-foreground);
+    }
+
+    /* ── RESPONSIVE ── */
+    @media (max-width: 600px) {
+      .cap-grid { grid-template-columns: 1fr; }
+      .page-title { font-size: 1.5rem; }
+      .nav-link { padding: 0.75rem 0.625rem; font-size: 0.75rem; }
+    }
+  </style>
+</head>
+<body>
+<div class="page-wrapper">
+
+  <!-- ── PAGE HEADER ── -->
+  <div class="page-header">
+    <div class="page-header-inner">
+      <span class="page-badge">Uso Interno — Formação</span>
+      <h1 class="page-title">Assistente Virtual Ana &amp; Painel Admin</h1>
+      <p class="page-description">Guia de formação interno para recepcionistas, gestores, marketing e direcção clínica do Grupo Saúde Plus</p>
+      <div class="page-meta">
+        <span>14 de Julho de 2026</span>
+        <span>Grupo Saúde Plus</span>
+        <span>Uso interno — não partilhar externamente</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── STICKY NAV ── -->
+  <nav class="page-nav" aria-label="Navegação do documento">
+    <div class="page-nav-inner">
+      <a href="#intro" class="nav-link">Introdução</a>
+      <a href="#ana" class="nav-link">A Ana</a>
+      <a href="#exemplos" class="nav-link">Conversas</a>
+      <a href="#admin-acesso" class="nav-link">Acesso Admin</a>
+      <a href="#admin-painel" class="nav-link">Painel Admin</a>
+      <a href="#boas-praticas" class="nav-link">Boas Práticas</a>
+      <a href="#faq" class="nav-link">FAQ</a>
+      <a href="#suporte" class="nav-link">Suporte</a>
+    </div>
+  </nav>
+
+  <!-- ── MAIN CONTENT ── -->
+  <div class="container">
+
+    <!-- ══════════════════════════════════
+         1. INTRODUÇÃO
+    ══════════════════════════════════ -->
+    <section id="intro" class="content-section">
+      <div class="section-label">Introdução</div>
+      <h2 class="section-title">Bem-vindos à Formação</h2>
+
+      <p>
+        Este guia foi criado para ajudar os colaboradores do Grupo Saúde Plus a tirar o máximo partido do
+        <strong>Assistente Virtual Ana</strong> e do <strong>Painel de Administração</strong>. Não é preciso ter
+        qualquer conhecimento técnico — se sabe usar um computador e um smartphone, vai conseguir trabalhar
+        com estas ferramentas sem dificuldade.
+      </p>
+
+      <h3 class="subsection-title">Quem deve ler este guia</h3>
+      <div class="feature-grid">
+        <div class="feature-card">
+          <div class="feature-card-title">Recepcionistas e Assistentes Administrativos</div>
+          <div class="feature-card-desc">Para entender o que a Ana faz, como responder quando os utentes têm dúvidas sobre o chat, e como consultar as marcações no painel.</div>
+        </div>
+        <div class="feature-card">
+          <div class="feature-card-title">Gestores de Clínica e Coordenadores</div>
+          <div class="feature-card-desc">Para monitorizar a actividade diária, gerir as listas de espera, e acompanhar as métricas de utilização.</div>
+        </div>
+        <div class="feature-card">
+          <div class="feature-card-title">Responsáveis de Marketing e Comunicação</div>
+          <div class="feature-card-desc">Para promover o canal de chat junto dos utentes e usar os dados de analytics para avaliar o impacto.</div>
+        </div>
+        <div class="feature-card">
+          <div class="feature-card-title">Directores Clínicos</div>
+          <div class="feature-card-desc">Para supervisionar a informação que a Ana transmite aos utentes e garantir que está clinicamente correcta.</div>
+        </div>
+      </div>
+
+      <h3 class="subsection-title">O que vai aprender</h3>
+      <ul>
+        <li>O que é a Ana e qual o seu papel no Grupo Saúde Plus</li>
+        <li>Como funciona o chat do ponto de vista do utente (e o que pode e não pode fazer)</li>
+        <li>Como aceder ao Painel Admin e o que encontrar em cada separador</li>
+        <li>Como interpretar o Score de Risco de Falta e o que fazer com essa informação</li>
+        <li>Como actualizar preços, adicionar documentos e gerir a base de conhecimento da Ana</li>
+        <li>Boas práticas para promover o canal e manter a Ana actualizada</li>
+      </ul>
+
+      <div class="callout info" style="margin-top: 1rem;">
+        <div class="callout-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+          Sugestão
+        </div>
+        <p>Na primeira leitura, percorra o guia do início ao fim para ter uma visão completa. Nas sessões seguintes, use a barra de navegação no topo para saltar directamente para a secção que precisa.</p>
+      </div>
+    </section>
+
+
+    <!-- ══════════════════════════════════
+         2. A ANA — VISÃO GERAL
+    ══════════════════════════════════ -->
+    <section id="ana" class="content-section">
+      <div class="section-label">Assistente Virtual</div>
+      <h2 class="section-title">A Ana — Visão Geral</h2>
+
+      <h3 class="subsection-title">O que é a Ana?</h3>
+      <p>
+        A Ana é o assistente virtual do Grupo Saúde Plus. Está disponível 24 horas por dia, 7 dias por semana,
+        no chat do site da clínica. Qualquer utente pode falar com ela a qualquer hora — mesmo às 3 da manhã,
+        mesmo ao fim de semana.
+      </p>
+      <p>
+        A Ana não é um menu de opções. É um assistente de conversação: o utente escreve o que quer, em
+        linguagem natural, e a Ana responde de forma útil e personalizada — como se fosse uma recepcionista
+        muito bem informada.
+      </p>
+
+      <h3 class="subsection-title">Como os utentes acedem ao chat</h3>
+      <p>O chat está disponível no seguinte endereço:</p>
+      <div class="url-display">
+        <span class="url-tag">Chat</span>
+        demo.quantumtechwld.com/cmp
+      </div>
+      <p>
+        Este endereço pode ser partilhado em redes sociais, assinatura de email, folhetos e no site da clínica.
+        Os utentes não precisam de criar conta nem de fazer login — basta abrir o endereço e começar a escrever.
+      </p>
+
+      <h3 class="subsection-title">O papel da Ana no dia-a-dia da clínica</h3>
+      <p>
+        Pense na Ana como um primeiro ponto de contacto disponível a toda a hora. Ela trata das perguntas
+        mais frequentes — horários, moradas, especialidades, preços, seguros — e permite aos utentes marcar
+        e cancelar consultas sem precisar de ligar para a central de marcações.
+      </p>
+      <p>
+        Isso liberta a equipa de recepção para se concentrar nos utentes presencialmente e nas chamadas que
+        realmente exigem atenção humana.
+      </p>
+
+      <hr>
+
+      <h3 class="subsection-title">O que a Ana faz e o que não faz</h3>
+      <div class="cap-grid">
+        <div class="cap-col yes">
+          <div class="cap-col-title">O que a Ana faz</div>
+          <ul>
+            <li>Responder em <strong>português e inglês</strong> (detecta a língua automaticamente)</li>
+            <li>Informar sobre as <strong>4 unidades</strong>: moradas, horários e contactos</li>
+            <li>Apresentar as <strong>mais de 35 especialidades</strong> disponíveis</li>
+            <li>Informar sobre <strong>preços</strong> por especialidade (particular, ADSE, seguro)</li>
+            <li>Listar os <strong>seguros e subsistemas</strong> aceites</li>
+            <li><strong>Marcar consultas</strong> com verificação de identidade por SMS</li>
+            <li><strong>Cancelar consultas</strong> com verificação de identidade por SMS</li>
+            <li>Inscrever utentes na <strong>lista de espera</strong> quando não há disponibilidade</li>
+            <li>Verificar <strong>slots disponíveis</strong> por especialidade, unidade e data</li>
+          </ul>
+        </div>
+        <div class="cap-col no">
+          <div class="cap-col-title">O que a Ana não faz</div>
+          <ul>
+            <li>Dar <strong>diagnósticos médicos</strong> ou interpretações clínicas</li>
+            <li>Interpretar <strong>resultados de exames</strong></li>
+            <li>Responder sobre temas fora do âmbito da clínica (política, desporto, etc.)</li>
+            <li>Aceder ao <strong>sistema de gestão clínica</strong> interno (processo clínico, HIS)</li>
+            <li>Responder em caso de <strong>emergência</strong> — remete sempre para o 112</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="callout warn">
+        <div class="callout-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>
+          Importante para a equipa
+        </div>
+        <p>Quando um utente ligar a dizer "a Ana disse que tenho X doença" — isso nunca acontece. A Ana não emite diagnósticos. Se houver essa queixa, peça ao utente para mostrar a conversa — provavelmente houve uma confusão de interpretação.</p>
+      </div>
+    </section>
+
+
+    <!-- ══════════════════════════════════
+         3. EXEMPLOS DE CONVERSAS REAIS
+    ══════════════════════════════════ -->
+    <section id="exemplos" class="content-section">
+      <div class="section-label">Exemplos</div>
+      <h2 class="section-title">Exemplos de Conversas Reais</h2>
+      <p class="section-description">Situações típicas do dia-a-dia, baseadas em conversas reais, para que a equipa perceba como a Ana responde e o que pode esperar.</p>
+
+      <!-- EXEMPLO 1 -->
+      <h3 class="subsection-title">Exemplo 1 — Pedido de informação sobre uma especialidade</h3>
+      <p>Um utente quer saber mais sobre a Dermatologia antes de marcar consulta.</p>
+
+      <div class="chat-demo">
+        <div class="chat-demo-title">Conversa</div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">Olá, têm consultas de dermatologia?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Olá! Sim, o Grupo Saúde Plus disponibiliza consultas de Dermatologia nas nossas quatro unidades: Lisboa, Porto, Setúbal e Cascais. Os nossos especialistas tratam de um vasto conjunto de condições — desde acne e manchas até rastreios de cancro de pele e cirurgia dermatológica. Posso ajudá-lo/a a marcar uma consulta ou prefere saber primeiro os preços e horários disponíveis?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">Qual o preço para particular, sem seguro?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Para consulta de Dermatologia em regime particular, o preço é aproximadamente <strong>€65</strong>. Recomendo confirmar este valor directamente na clínica antes da consulta, pois pode variar conforme a unidade e o médico. Pretende marcar uma consulta?</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout info">
+        <div class="callout-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+          Nota para a equipa
+        </div>
+        <p>A Ana informa sempre que os preços devem ser confirmados na clínica — desta forma evitamos criar expectativas erradas caso hajam actualizações de tabela.</p>
+      </div>
+
+      <!-- EXEMPLO 2 -->
+      <h3 class="subsection-title">Exemplo 2 — Marcação de consulta com verificação por SMS</h3>
+      <p>
+        Este é o fluxo mais importante. O utente quer marcar uma consulta de Cardiologia na unidade de Lisboa.
+        Note a verificação por SMS — é um passo obrigatório para proteger os dados do utente.
+      </p>
+
+      <div class="chat-demo">
+        <div class="chat-demo-title">Conversa — Marcação com Verificação por SMS</div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">Quero marcar uma consulta de cardiologia em Lisboa.</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Com todo o gosto! Para prosseguir, preciso de verificar a sua identidade. Pode indicar-me o seu <strong>nome completo</strong> e o seu <strong>número de telemóvel</strong> (com indicativo, ex: +351 912 345 678)?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">Maria João Ferreira, +351 912 345 678</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Obrigada, Maria João! Enviei um código de verificação de 6 dígitos para o +351 912 345 678. Por favor, introduza-o aqui para confirmar a sua identidade.</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">483921</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Identidade confirmada. A <strong>Unidade Central de Lisboa</strong> fica na Av. da República, 45 — 1050-187 Lisboa. O horário é Segunda a Sexta das 08h às 20h e Sábado das 09h às 14h. Que data prefere para a consulta?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">Na próxima semana, de manhã.</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Tenho os seguintes slots disponíveis para Cardiologia na próxima semana de manhã:<br><br>· Segunda-feira, 21 Jul — 09h00<br>· Terça-feira, 22 Jul — 10h30<br>· Quarta-feira, 23 Jul — 08h30<br><br>Qual prefere?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">Terça às 10h30.</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text"><strong>Consulta marcada com sucesso!</strong><br><br>Terça-feira, 22 de Julho às 10h30<br>Unidade Central — Av. da República, 45, Lisboa<br>Cardiologia<br>Referência: #MRK-20260722-1045<br><br>Vai receber um SMS de confirmação em breve. Se precisar de cancelar, pode fazê-lo aqui mesmo. Até terça-feira!</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout success">
+        <div class="callout-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          SMS de confirmação automático
+        </div>
+        <p>O SMS de confirmação é enviado automaticamente após a marcação. O utente recebe sempre a data, hora, unidade e referência da consulta.</p>
+      </div>
+
+      <!-- EXEMPLO 3 -->
+      <h3 class="subsection-title">Exemplo 3 — Cancelamento de consulta</h3>
+      <p>O utente quer cancelar a consulta que marcou anteriormente. O processo é semelhante ao da marcação — exige verificação por SMS.</p>
+
+      <div class="chat-demo">
+        <div class="chat-demo-title">Conversa — Cancelamento</div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">Preciso de cancelar a minha consulta de terça.</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Claro. Para cancelar uma consulta, preciso de verificar a sua identidade. Pode indicar o seu <strong>número de telemóvel</strong> registado?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">+351 912 345 678</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Enviei um código de verificação para esse número. Por favor, introduza-o aqui.</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">651204</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Identidade confirmada. Encontrei a seguinte consulta associada ao seu número:<br><br>Terça-feira, 22 de Julho às 10h30 — Cardiologia (Unidade Central, Lisboa)<br><br>Confirma o cancelamento desta consulta?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">Sim, cancela por favor.</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Consulta cancelada. Vai receber um SMS de confirmação do cancelamento. Se quiser reagendar noutra data, estou aqui para ajudar. Cuide-se!</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- EXEMPLO 4 -->
+      <h3 class="subsection-title">Exemplo 4 — Pergunta sobre preços e seguros</h3>
+      <p>Um utente quer saber se o seu seguro tem protocolo e qual o preço para consulta de Ortopedia.</p>
+
+      <div class="chat-demo">
+        <div class="chat-demo-title">Conversa — Preços e Seguros</div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">Tenho o seguro Médis, têm protocolo?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Sim! O Grupo Saúde Plus tem protocolo com o <strong>Médis</strong>. Outros seguros e subsistemas aceites incluem: Fidelidade/Multicare, AdvanceCare, GNB Seguros, Allianz, AXA, Tranquilidade, ADSE, IASFA, SAD (PSP e GNR) e SAMS, entre outros. Para confirmar a cobertura específica do seu plano, recomendo contactar o call center: <strong>958 300 000</strong> (Seg-Sex 08h30–20h, Sáb 09h–13h).</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">E qual o preço de uma consulta de ortopedia para particular?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Para consulta de Ortopedia em regime particular, o preço indicativo é de <strong>€70</strong>. Por favor confirme este valor na clínica ou pelo call center — os preços exactos podem variar. Posso ajudá-lo/a a marcar uma consulta?</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- EXEMPLO 5 -->
+      <h3 class="subsection-title">Exemplo 5 — Pergunta fora do âmbito</h3>
+      <p>Um utente faz uma pergunta que a Ana não pode responder. Veja como ela lida com a situação de forma profissional, sem inventar respostas.</p>
+
+      <div class="chat-demo">
+        <div class="chat-demo-title">Conversa — Pergunta fora do âmbito</div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">Os meus análises deram o valor de colesterol de 220. Isso é mau?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text">Compreendo a preocupação, mas não estou em posição de interpretar resultados de análises — essa avaliação deve ser feita pelo seu médico, que conhece o seu historial clínico completo. Para marcar uma consulta de Medicina Geral e Familiar ou Cardiologia onde possa discutir estes valores com um especialista, estou aqui para ajudar. Quer que agende?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble user">
+          <div class="bubble-avatar user-av">U</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Utente</div>
+            <div class="bubble-text">Tenho uma dor no peito muito forte, o que faço?</div>
+          </div>
+        </div>
+
+        <div class="chat-bubble">
+          <div class="bubble-avatar ana-av">A</div>
+          <div class="bubble-body">
+            <div class="bubble-label">Ana</div>
+            <div class="bubble-text"><strong>Em caso de emergência, ligue imediatamente para o 112.</strong> A dor no peito pode ser um sinal de situação urgente que requer avaliação médica imediata. Não espere — ligue para o 112 agora. Se não for emergência, estou disponível para marcar uma consulta de Cardiologia o mais brevemente possível.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout warn">
+        <div class="callout-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>
+          A Ana nunca inventa respostas médicas
+        </div>
+        <p>Quando não tem informação fiável ou a questão requer avaliação clínica, a Ana é explícita sobre os seus limites e redireciona para os canais adequados. Esta é uma medida de segurança intencional.</p>
+      </div>
+    </section>
+
+
+    <!-- ══════════════════════════════════
+         4. ACESSO AO PAINEL ADMIN
+    ══════════════════════════════════ -->
+    <section id="admin-acesso" class="content-section">
+      <div class="section-label">Acesso</div>
+      <h2 class="section-title">Acesso ao Painel Admin</h2>
+
+      <h3 class="subsection-title">URL do Painel Admin</h3>
+      <div class="url-display">
+        <span class="url-tag">Admin</span>
+        demo.quantumtechwld.com/cmp/admin
+      </div>
+      <p>Abra este endereço em qualquer navegador moderno (Chrome, Edge, Firefox, Safari). Não é necessário instalar nenhuma aplicação.</p>
+
+      <h3 class="subsection-title">Como fazer login</h3>
+      <div class="steps">
+        <div class="step-item">
+          <div class="step-number">1</div>
+          <div class="step-content">Abra o endereço do painel admin no seu navegador.</div>
+        </div>
+        <div class="step-item">
+          <div class="step-number">2</div>
+          <div class="step-content">Será apresentada uma caixa de login. Introduza a <strong>password de administrador</strong> da vossa clínica. Esta password é partilhada pela equipa de gestão — foi fornecida aquando da configuração do sistema.</div>
+        </div>
+        <div class="step-item">
+          <div class="step-number">3</div>
+          <div class="step-content">Após o login, acede ao painel completo. A sessão mantém-se activa durante a visita. Se fechar o navegador, precisará de introduzir a password novamente da próxima vez.</div>
+        </div>
+      </div>
+
+      <div class="callout info">
+        <div class="callout-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+          Não tem a password?
+        </div>
+        <p>Contacte o responsável técnico da vossa clínica ou o suporte do sistema. Os dados de acesso nunca são partilhados por email ou chat — apenas em canais seguros.</p>
+      </div>
+
+      <h3 class="subsection-title">Quem deve ter acesso</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Perfil</th>
+            <th>Acesso</th>
+            <th>Motivo</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Gestor de clínica / Coordenador</td>
+            <td><span class="badge yes">Sim</span></td>
+            <td>Monitorização diária, gestão de espera, alertas de risco</td>
+          </tr>
+          <tr>
+            <td>Responsável de marketing</td>
+            <td><span class="badge yes">Sim</span></td>
+            <td>Analytics de utilização, feedback dos utentes</td>
+          </tr>
+          <tr>
+            <td>Director clínico</td>
+            <td><span class="badge yes">Sim</span></td>
+            <td>Supervisão de conteúdo, aprovação de base de conhecimento</td>
+          </tr>
+          <tr>
+            <td>Recepcionista</td>
+            <td><span class="badge optional">Opcional</span></td>
+            <td>Útil para consultar marcações feitas pelo chat; decidir com o gestor</td>
+          </tr>
+          <tr>
+            <td>Equipa médica em geral</td>
+            <td><span class="badge no">Não necessário</span></td>
+            <td>O painel não contém processo clínico; acesso não é necessário</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3 class="subsection-title">Segurança da sessão</h3>
+      <ul>
+        <li>Não partilhe a password com pessoas fora do grupo autorizado.</li>
+        <li>Se suspeitar que a password foi comprometida, contacte o suporte imediatamente para a repor.</li>
+        <li>Não utilize o painel admin em computadores públicos ou redes Wi-Fi abertas.</li>
+        <li>Feche sempre o separador quando terminar — especialmente em computadores partilhados.</li>
+      </ul>
+
+      <div class="callout warn">
+        <div class="callout-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>
+          Nunca partilhe a password
+        </div>
+        <p>Nunca partilhe a password por email, WhatsApp ou qualquer mensagem. Se precisar de dar acesso a um novo colega, contacte o suporte para que seja configurado de forma segura.</p>
+      </div>
+    </section>
+
+
+    <!-- ══════════════════════════════════
+         5. O PAINEL ADMIN — TABS
+    ══════════════════════════════════ -->
+    <section id="admin-painel" class="content-section">
+      <div class="section-label">Painel de Administração</div>
+      <h2 class="section-title">O Painel Admin</h2>
+      <p class="section-description">O painel está organizado em cinco separadores. Cada um dá acesso a uma área de gestão distinta.</p>
+
+      <div data-tabs>
+        <div class="tab-nav">
+          <button class="tab-btn active" data-tab="consultas">Consultas</button>
+          <button class="tab-btn" data-tab="espera">Lista de Espera</button>
+          <button class="tab-btn" data-tab="analytics">Analytics</button>
+          <button class="tab-btn" data-tab="feedback">Feedback</button>
+          <button class="tab-btn" data-tab="conhecimento">Base de Conhecimento</button>
+        </div>
+
+        <!-- TAB: CONSULTAS -->
+        <div class="tab-panel active" data-panel="consultas">
+          <p>
+            Este é provavelmente o separador que a equipa vai usar com mais frequência. Aqui vê todas as consultas
+            marcadas através do assistente Ana, com a possibilidade de filtrar por data, especialidade e unidade.
+          </p>
+
+          <h3 class="subsection-title">O que significa cada coluna</h3>
+          <table>
+            <thead>
+              <tr><th>Coluna</th><th>O que significa</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Nome</strong></td><td>Nome completo do utente tal como fornecido no chat</td></tr>
+              <tr><td><strong>Telefone</strong></td><td>Número de telemóvel verificado por OTP (confirma identidade)</td></tr>
+              <tr><td><strong>Especialidade</strong></td><td>A especialidade médica escolhida pelo utente</td></tr>
+              <tr><td><strong>Data / Hora</strong></td><td>Data e hora da consulta marcada</td></tr>
+              <tr><td><strong>Unidade</strong></td><td>A unidade clínica escolhida (Lisboa, Porto, Setúbal ou Cascais)</td></tr>
+              <tr><td><strong>Estado</strong></td><td>Agendada / Confirmada / Cancelada / Faltou</td></tr>
+              <tr>
+                <td><strong>Risco</strong></td>
+                <td>Score de probabilidade de falta — <span class="badge risk-low">Baixo</span> <span class="badge risk-mid">Médio</span> <span class="badge risk-high">Alto</span></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <h3 class="subsection-title">Como registar que um utente compareceu</h3>
+          <div class="steps">
+            <div class="step-item">
+              <div class="step-number">1</div>
+              <div class="step-content">Localize a consulta na lista — pode filtrar por data para facilitar.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">2</div>
+              <div class="step-content">Clique na linha da consulta para abrir os detalhes.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">3</div>
+              <div class="step-content">Altere o estado para <strong>"Confirmada"</strong> (utente compareceu) ou <strong>"Faltou"</strong> (não apareceu). Este registo alimenta o Score de Risco de futuras marcações.</div>
+            </div>
+          </div>
+
+          <h3 class="subsection-title">O Score de Risco de Falta — o que é e o que fazer</h3>
+          <p>
+            O sistema calcula automaticamente a probabilidade de cada utente faltar à sua consulta, com base em
+            factores como o historial de faltas anteriores, a antecedência da marcação, o tipo de especialidade
+            e o dia e hora da semana.
+          </p>
+          <table>
+            <thead>
+              <tr><th>Score</th><th>O que significa</th><th>Acção recomendada</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="badge risk-low">Risco Baixo</span></td>
+                <td>Utente com bom historial, marcação próxima</td>
+                <td>Nenhuma acção especial necessária</td>
+              </tr>
+              <tr>
+                <td><span class="badge risk-mid">Risco Médio</span></td>
+                <td>Alguma incerteza — pode ou não comparecer</td>
+                <td>Considerar enviar SMS de lembrete no dia anterior</td>
+              </tr>
+              <tr>
+                <td><span class="badge risk-high">Risco Alto</span></td>
+                <td>Probabilidade elevada de falta</td>
+                <td><strong>Contactar por telefone</strong> para confirmar presença</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="callout info">
+            <div class="callout-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+              Exemplo prático
+            </div>
+            <p>Na manhã de terça-feira, o gestor abre o painel e filtra as consultas do dia. Identifica dois utentes com <span class="badge risk-high">Risco Alto</span>. Liga-lhes antes das 10h para confirmar a presença. Um confirma; o outro cancela e pede para remarcar. A vaga fica disponível para um utente da lista de espera — reduzindo o desperdício de slot.</p>
+          </div>
+
+          <h3 class="subsection-title">Como filtrar por período</h3>
+          <p>
+            No topo da lista encontra os filtros de data (de / até), unidade e especialidade. Use-os para ver,
+            por exemplo, todas as consultas da próxima semana na Unidade Norte, ou todas as consultas de
+            Dermatologia do mês.
+          </p>
+        </div>
+
+        <!-- TAB: LISTA DE ESPERA -->
+        <div class="tab-panel" data-panel="espera">
+          <p>
+            Quando um utente fala com a Ana e não existe disponibilidade para a especialidade e data pretendidas,
+            a Ana pergunta se quer ficar em lista de espera. Se o utente aceitar, o seu nome, telefone e
+            preferências ficam registados neste separador.
+          </p>
+
+          <h3 class="subsection-title">Como a equipa deve actuar</h3>
+          <div class="steps">
+            <div class="step-item">
+              <div class="step-number">1</div>
+              <div class="step-content"><strong>Verificar regularmente</strong> — idealmente uma vez por dia. Sempre que houver um cancelamento ou uma nova vaga, verificar se existe alguém na lista de espera com o perfil correspondente.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">2</div>
+              <div class="step-content"><strong>Contactar o utente</strong> — ligar para o número de telemóvel registado e informar que existe uma vaga disponível para a especialidade e unidade pretendidas.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">3</div>
+              <div class="step-content"><strong>Confirmar a marcação</strong> — se o utente aceitar, registar a consulta normalmente no sistema. Marcar o registo da lista de espera como "Concluído" para não contactar novamente.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">4</div>
+              <div class="step-content">Se o utente já não precisar da vaga, marcar como "Cancelado" para manter a lista limpa.</div>
+            </div>
+          </div>
+
+          <div class="callout success">
+            <div class="callout-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+              Bom hábito
+            </div>
+            <p>Trate a lista de espera como uma fila de oportunidades. Cada vaga que surge pode ser preenchida imediatamente, reduzindo a taxa de slots não utilizados.</p>
+          </div>
+        </div>
+
+        <!-- TAB: ANALYTICS -->
+        <div class="tab-panel" data-panel="analytics">
+          <p>
+            O separador Analytics mostra um conjunto de métricas sobre o comportamento dos utentes no chat.
+            Não é necessário ser analista de dados para usar esta informação — os principais números são
+            apresentados de forma visual e clara.
+          </p>
+
+          <h3 class="subsection-title">Que informação encontra aqui</h3>
+          <table>
+            <thead>
+              <tr><th>Métrica</th><th>O que significa / Como usar</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Conversas iniciadas</strong></td><td>Total de sessões de chat abertas no período. Mede o volume de procura do canal.</td></tr>
+              <tr><td><strong>Marcações realizadas</strong></td><td>Quantas consultas foram efectivamente marcadas através do chat. Indicador de conversão.</td></tr>
+              <tr><td><strong>Taxa de conversão</strong></td><td>Percentagem de conversas que resultou numa marcação. Quanto maior, melhor o desempenho do canal.</td></tr>
+              <tr><td><strong>Tópicos mais perguntados</strong></td><td>Que assuntos os utentes perguntam com mais frequência. Útil para priorizar actualizações de conteúdo.</td></tr>
+              <tr><td><strong>Especialidades mais procuradas</strong></td><td>Quais as especialidades com mais pedidos — útil para alocação de agenda.</td></tr>
+              <tr><td><strong>Pico de utilização</strong></td><td>Horas do dia e dias da semana com mais actividade — útil para campanhas de comunicação.</td></tr>
+            </tbody>
+          </table>
+
+          <h3 class="subsection-title">Como usar estes dados na prática</h3>
+          <ul>
+            <li>Se a taxa de conversão for baixa, pode significar que os utentes não encontram o que procuram — rever a base de conhecimento.</li>
+            <li>Se uma especialidade tem muitas pesquisas mas poucas marcações, pode ser um problema de preço ou disponibilidade — investigar.</li>
+            <li>Os picos de utilização indicam quando os utentes estão mais activos — ideal para comunicações nas redes sociais.</li>
+          </ul>
+        </div>
+
+        <!-- TAB: FEEDBACK -->
+        <div class="tab-panel" data-panel="feedback">
+          <p>
+            No final de algumas interacções, a Ana pede ao utente que avalie a resposta recebida. Este feedback
+            é recolhido aqui e constitui um instrumento valioso para melhorar continuamente a qualidade das respostas.
+          </p>
+
+          <h3 class="subsection-title">O que é um "gap de conhecimento"</h3>
+          <p>
+            Um <strong>gap de conhecimento</strong> é uma situação em que a Ana não conseguiu dar uma boa resposta
+            porque a informação necessária não estava na base de conhecimento — ou estava incorrecta ou desactualizada.
+            O sistema detecta estes casos automaticamente quando os utentes dão feedback negativo sobre respostas
+            relacionadas com o mesmo tema repetidamente.
+          </p>
+
+          <div class="callout info">
+            <div class="callout-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+              Exemplo real
+            </div>
+            <p>Vários utentes perguntam sobre "Consulta de Nutrição" e dão feedback negativo. Ao analisar as conversas, percebe-se que a Ana não tinha informação sobre a nova especialidade de Nutrição que foi adicionada à Unidade Central em Março. Solução: adicionar um documento com essa informação na Base de Conhecimento.</p>
+          </div>
+
+          <h3 class="subsection-title">O que deve fazer a equipa quando há muitos feedbacks negativos sobre o mesmo tema</h3>
+          <div class="steps">
+            <div class="step-item">
+              <div class="step-number">1</div>
+              <div class="step-content"><strong>Identificar o padrão</strong> — Veja quais os temas ou especialidades com mais avaliações negativas agrupadas.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">2</div>
+              <div class="step-content"><strong>Ler as conversas</strong> — Clique numa avaliação negativa para ver o diálogo completo e perceber exactamente onde a Ana falhou.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">3</div>
+              <div class="step-content"><strong>Preparar o conteúdo correcto</strong> — Escrever a informação correcta: pode ser um preço actualizado, uma nova especialidade, uma mudança de horário, etc.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">4</div>
+              <div class="step-content"><strong>Actualizar a Base de Conhecimento</strong> — Ir ao separador "Base de Conhecimento" e adicionar ou editar o documento relevante.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">5</div>
+              <div class="step-content"><strong>Verificar nas semanas seguintes</strong> — Confirmar que os feedbacks negativos sobre esse tema diminuíram após a actualização.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: BASE DE CONHECIMENTO -->
+        <div class="tab-panel" data-panel="conhecimento">
+          <p>
+            A base de conhecimento é o conjunto de documentos que a Ana usa como fonte de informação quando
+            responde aos utentes. Tudo o que a Ana sabe — preços, horários, especialidades, seguros, preparações
+            para exames — vem daqui.
+          </p>
+          <p>
+            <strong>A Ana é tão boa quanto a sua base de conhecimento.</strong> Informação desactualizada ou em falta
+            traduz-se em respostas incorrectas ou incompletas.
+          </p>
+
+          <h3 class="subsection-title">Como actualizar os preços de uma especialidade</h3>
+          <div class="steps">
+            <div class="step-item">
+              <div class="step-number">1</div>
+              <div class="step-content">No separador "Base de Conhecimento", encontre o documento que contém os preços — normalmente chamado algo como "Tabela de Preços" ou "Preços por Especialidade".</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">2</div>
+              <div class="step-content">Clique em <strong>Editar</strong> e localize a especialidade cujo preço mudou.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">3</div>
+              <div class="step-content">Altere o valor e guarde. O sistema vai criar um <strong>rascunho</strong> com as alterações — o documento anterior continua activo até o rascunho ser aprovado.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">4</div>
+              <div class="step-content">Um responsável com permissões de aprovação (Gestor ou Director) <strong>aprova o rascunho</strong>. A partir desse momento, a Ana começa a usar a informação actualizada.</div>
+            </div>
+          </div>
+
+          <div class="callout warn">
+            <div class="callout-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>
+              Não aprovado = não activo
+            </div>
+            <p>Se alterar um preço mas não aprovar o rascunho, a Ana continua a dar o preço antigo. Verifique sempre se os rascunhos pendentes foram aprovados.</p>
+          </div>
+
+          <h3 class="subsection-title">Como adicionar um novo documento</h3>
+          <p>
+            Pode adicionar novos documentos quando a clínica lança uma nova especialidade, uma nova campanha,
+            novas preparações para exames, ou qualquer informação que os utentes perguntam frequentemente.
+          </p>
+          <div class="steps">
+            <div class="step-item">
+              <div class="step-number">1</div>
+              <div class="step-content">Clique em <strong>"Adicionar Documento"</strong> no canto superior direito do separador.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">2</div>
+              <div class="step-content">Dê um <strong>nome claro e descritivo</strong> ao documento (ex: "Especialidade de Nutrição — Unidade Central"). Isto ajuda a identificá-lo mais tarde.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">3</div>
+              <div class="step-content">Escreva o conteúdo em linguagem natural — como se estivesse a explicar a um colega. Não precisa de seguir um formato especial.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">4</div>
+              <div class="step-content">Guarde e aguarde <strong>aprovação</strong> por um responsável autorizado.</div>
+            </div>
+            <div class="step-item">
+              <div class="step-number">5</div>
+              <div class="step-content">Após aprovação, o documento fica <strong>activo</strong> e a Ana começa a usar essa informação imediatamente.</div>
+            </div>
+          </div>
+
+          <h3 class="subsection-title">O que acontece quando aprova ou rejeita um rascunho</h3>
+          <table>
+            <thead>
+              <tr><th>Acção</th><th>O que acontece</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Aprovar</strong></td>
+                <td>O rascunho torna-se o documento activo. A Ana passa a usar a nova versão a partir do próximo pedido.</td>
+              </tr>
+              <tr>
+                <td><strong>Rejeitar</strong></td>
+                <td>O rascunho é descartado. O documento activo não é alterado. Quem criou o rascunho deve rever o conteúdo e submeter novamente.</td>
+              </tr>
+              <tr>
+                <td><strong>Editar antes de aprovar</strong></td>
+                <td>Pode fazer correcções no rascunho antes de o aprovar — útil para corrigir gralhas ou completar informação em falta.</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="callout info">
+            <div class="callout-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+              Bom hábito
+            </div>
+            <p>Defina uma pessoa responsável pela aprovação de rascunhos em cada clínica — normalmente o gestor ou director clínico. Rascunhos não aprovados acumulam e criam confusão.</p>
+          </div>
+        </div>
+
+      </div><!-- end data-tabs -->
+    </section>
+
+
+    <!-- ══════════════════════════════════
+         6. BOAS PRÁTICAS
+    ══════════════════════════════════ -->
+    <section id="boas-praticas" class="content-section">
+      <div class="section-label">Boas Práticas</div>
+      <h2 class="section-title">Boas Práticas e Dicas</h2>
+
+      <h3 class="subsection-title">Como treinar os utentes a usar o chat</h3>
+      <ul>
+        <li><strong>Na recepção</strong> — Quando um utente ligar para marcar consulta, informe-o que existe um chat disponível 24h: <em>"Sabia que pode marcar online a qualquer hora pelo nosso assistente? É em demo.quantumtechwld.com/cmp"</em></li>
+        <li><strong>Em espera telefónica</strong> — Considere incluir mensagem de voz a mencionar o canal de chat.</li>
+        <li><strong>Nos panfletos e ecrãs da recepção</strong> — Apresente o QR code que aponta para o chat.</li>
+        <li><strong>Para utentes menos familiarizados com tecnologia</strong> — Uma recepcionista pode mostrar pessoalmente como funciona a primeira vez, usando o chat numa tablet ou computador da recepção.</li>
+        <li><strong>Mensagens longas</strong> — O chat aceita até 4000 caracteres por mensagem. Para questões muito detalhadas, incentive o utente a dividir em várias mensagens mais curtas.</li>
+      </ul>
+
+      <h3 class="subsection-title">O que comunicar nas redes sociais para promover o canal</h3>
+      <ul>
+        <li>Destaque a disponibilidade 24h/7 — <em>"Marque consulta a qualquer hora, mesmo à meia-noite!"</em></li>
+        <li>Enfatize a simplicidade — <em>"Sem filas de espera ao telefone. Basta escrever o que precisa."</em></li>
+        <li>Partilhe o link directamente nas publicações com call-to-action claro.</li>
+        <li>Evite prometer o que a Ana não faz — não mencionar diagnósticos, resultados ou acesso ao processo clínico.</li>
+      </ul>
+
+      <h3 class="subsection-title">Como usar o sistema de feedback para melhorar a Ana</h3>
+      <ul>
+        <li>Reveja o separador Feedback <strong>pelo menos uma vez por semana</strong>.</li>
+        <li>Agrupe os feedbacks negativos por tema — um padrão repetido é sinal de um gap real na base de conhecimento.</li>
+        <li>Não corrija apenas o sintoma — perceba porquê a Ana não sabia. Falta de documento? Informação desactualizada? Texto ambíguo?</li>
+        <li>Após actualizar a base de conhecimento, registe internamente o que foi alterado e quando.</li>
+      </ul>
+
+      <h3 class="subsection-title">Periodicidade recomendada para rever a base de conhecimento</h3>
+      <table>
+        <thead>
+          <tr><th>Acção</th><th>Frequência</th><th>Responsável sugerido</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Verificar feedback e gaps</td><td>Semanal</td><td>Gestor de clínica</td></tr>
+          <tr><td>Actualizar preços e tabelas</td><td>Sempre que houver mudança de tabela</td><td>Gestor / Responsável administrativo</td></tr>
+          <tr><td>Rever horários e unidades</td><td>Sempre que houver alteração</td><td>Gestor de clínica</td></tr>
+          <tr><td>Revisão geral do conteúdo</td><td>Trimestral</td><td>Director clínico + Gestor</td></tr>
+          <tr><td>Aprovar rascunhos pendentes</td><td>Máximo 48h após submissão</td><td>Director clínico ou Gestor</td></tr>
+        </tbody>
+      </table>
+
+      <div class="callout success">
+        <div class="callout-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+          Regra de ouro
+        </div>
+        <p>Qualquer mudança na clínica que afecte os utentes (horário, preço, nova especialidade, novo médico) deve ser reflectida na base de conhecimento da Ana na mesma semana.</p>
+      </div>
+    </section>
+
+
+    <!-- ══════════════════════════════════
+         7. FAQ — ACCORDION SHADCN MINIMAL
+    ══════════════════════════════════ -->
+    <section id="faq" class="content-section">
+      <div class="section-label">FAQ</div>
+      <h2 class="section-title">Perguntas Frequentes da Equipa</h2>
+      <p class="section-description">As dúvidas mais comuns que surgem durante as sessões de formação — com respostas directas.</p>
+
+      <div class="accordion">
+
+        <div class="accordion-item">
+          <button class="accordion-trigger">
+            O que faço se um utente ligar a dizer que a Ana errou?
+            <svg class="chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="accordion-content">
+            Primeiro, peça ao utente para lhe mostrar ou descrever a resposta que recebeu — há frequentemente
+            uma diferença entre o que a Ana disse e o que o utente interpretou. Se houver de facto um erro real
+            (preço errado, horário desactualizado, informação incorrecta), agradeça ao utente pelo aviso, corrija
+            a informação na Base de Conhecimento e, se necessário, entre em contacto com o suporte técnico.
+            Nunca desvalorize a queixa — é um feedback valioso.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-trigger">
+            Posso ver no Admin o historial de conversas dos utentes?
+            <svg class="chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="accordion-content">
+            O painel Admin não apresenta o conteúdo integral das conversas por motivos de privacidade — os dados das
+            conversas pertencem aos utentes. O que pode ver são as marcações realizadas, o feedback dado, e os gaps
+            de conhecimento detectados. Se precisar de rever uma conversa específica para tratar de uma reclamação,
+            contacte o suporte técnico.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-trigger">
+            E se a Ana der informação errada sobre preços?
+            <svg class="chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="accordion-content">
+            A Ana recomenda sempre que os utentes confirmem os preços exactos directamente na clínica ou pelo
+            call center — por isso há sempre uma salvaguarda. Dito isto, o objectivo é que os preços na base de
+            conhecimento estejam sempre actualizados. Se encontrar um erro de preço, corrija imediatamente no
+            separador "Base de Conhecimento" e aprove o rascunho. Se já foram dados preços errados a utentes,
+            o gestor de clínica deve ser informado para gerir a situação caso a caso.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-trigger">
+            A Ana funciona em inglês?
+            <svg class="chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="accordion-content">
+            Sim. A Ana detecta automaticamente o idioma utilizado pelo utente e responde no mesmo idioma.
+            Se um utente escrever em inglês, a Ana responde em inglês. A base de conhecimento está em português,
+            mas a Ana é capaz de traduzir e adaptar as respostas com fluidez para utentes estrangeiros.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-trigger">
+            Quanto tempo demora a Ana a responder?
+            <svg class="chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="accordion-content">
+            Normalmente menos de 5 segundos. Em horários de muita utilização pode demorar um pouco mais,
+            mas raramente ultrapassa os 15 segundos. Se um utente reportar que a Ana está "muito lenta" ou
+            "não responde", peça-lhe para actualizar a página e tentar novamente. Se o problema persistir,
+            contacte o suporte.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-trigger">
+            Quem tem acesso ao Painel Admin?
+            <svg class="chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="accordion-content">
+            Apenas os colaboradores com acesso autorizado pela gestão da clínica. O acesso é partilhado
+            através da password de administrador — que deve ser guardada em local seguro e nunca partilhada
+            por canais abertos como email ou WhatsApp. Se precisar de revogar o acesso a alguém ou de alterar
+            a password, contacte o suporte técnico.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-trigger">
+            Um utente diz que nunca recebeu o SMS com o código de verificação. O que fazer?
+            <svg class="chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="accordion-content">
+            Há algumas situações comuns: (1) o utente introduziu um número errado — peça-lhe para verificar;
+            (2) o SMS foi para a pasta de spam da operadora — raro, mas possível; (3) pode existir um atraso
+            de alguns minutos em horas de pico. A Ana oferece sempre a opção de reenviar o código. Se o
+            problema for recorrente para o mesmo utente, contacte o suporte técnico com o número em causa.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-trigger">
+            A Ana pode marcar consultas para amanhã de manhã, às 23h da noite?
+            <svg class="chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="accordion-content">
+            Sim — essa é uma das grandes vantagens do canal. A Ana está disponível 24/7 e pode mostrar
+            disponibilidade e concluir uma marcação a qualquer hora. O utente fica com a confirmação imediata
+            por SMS e a marcação aparece no painel Admin no dia seguinte quando a equipa chegar.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-trigger">
+            O que acontece quando não há disponibilidade para uma especialidade?
+            <svg class="chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="accordion-content">
+            A Ana informa o utente que não há slots disponíveis para a data e unidade pretendidas e oferece
+            duas alternativas: (1) verificar noutras datas ou unidades, ou (2) inscrever-se na lista de espera.
+            Se o utente optar pela lista de espera, o registo fica disponível no separador "Lista de Espera"
+            do painel Admin para a equipa acompanhar.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-trigger">
+            Posso usar o painel Admin no telemóvel?
+            <svg class="chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="accordion-content">
+            Sim, o painel é responsivo e funciona em dispositivos móveis. Para uma experiência mais confortável,
+            especialmente para gerir a base de conhecimento ou analisar analytics, recomenda-se o uso de
+            computador ou tablet.
+          </div>
+        </div>
+
+        <div class="accordion-item">
+          <button class="accordion-trigger">
+            O sistema é seguro? Os dados dos utentes estão protegidos?
+            <svg class="chevron" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div class="accordion-content">
+            Sim. O sistema passou por uma auditoria de segurança completa em Julho de 2026, com 16 vulnerabilidades
+            identificadas e resolvidas. Os dados estão protegidos por encriptação TLS 1.3, autenticação JWT,
+            verificação de identidade por OTP e conformidade com o RGPD.
+          </div>
+        </div>
+
+      </div><!-- end accordion -->
+    </section>
+
+
+    <!-- ══════════════════════════════════
+         8. CONTACTOS E SUPORTE
+    ══════════════════════════════════ -->
+    <section id="suporte" class="content-section">
+      <div class="section-label">Suporte</div>
+      <h2 class="section-title">Contactos e Suporte</h2>
+
+      <h3 class="subsection-title">Contactos da clínica para os utentes</h3>
+      <div class="contact-grid">
+        <div class="contact-card">
+          <div class="contact-label">Central de marcações</div>
+          <div class="contact-value">958 300 000</div>
+          <div class="contact-detail">Seg-Sex 08h30–20h · Sáb 09h–13h</div>
+        </div>
+        <div class="contact-card">
+          <div class="contact-label">Email geral</div>
+          <div class="contact-value">contacto@clinica.pt</div>
+          <div class="contact-detail">Para questões não urgentes</div>
+        </div>
+        <div class="contact-card">
+          <div class="contact-label">Marcação online</div>
+          <div class="contact-value">clinica.pt/marcacao</div>
+          <div class="contact-detail">Alternativa ao chat para marcação</div>
+        </div>
+        <div class="contact-card">
+          <div class="contact-label">Resultados de análises</div>
+          <div class="contact-value">resultados.clinica.pt</div>
+          <div class="contact-detail">Portal de resultados online</div>
+        </div>
+      </div>
+
+      <h3 class="subsection-title">Unidades e horários</h3>
+      <table>
+        <thead>
+          <tr><th>Unidade</th><th>Cidade</th><th>Morada</th><th>Horário</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Central</strong></td>
+            <td>Lisboa</td>
+            <td>Av. da República, 45 — 1050-187</td>
+            <td>Seg-Sex 08h–20h · Sáb 09h–14h</td>
+          </tr>
+          <tr>
+            <td><strong>Norte</strong></td>
+            <td>Porto</td>
+            <td>Rua de Santa Catarina, 210 — 4000-447</td>
+            <td>Seg-Sex 08h–19h · Sáb 09h–13h</td>
+          </tr>
+          <tr>
+            <td><strong>Sul</strong></td>
+            <td>Setúbal</td>
+            <td>Praça do Bocage, 8 — 2900-311</td>
+            <td>Seg-Sex 08h30–18h30</td>
+          </tr>
+          <tr>
+            <td><strong>Oeste</strong></td>
+            <td>Cascais</td>
+            <td>Av. Marginal, 155 — 2750-341</td>
+            <td>Seg-Sex 09h–18h · Sáb 09h–13h</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3 class="subsection-title">Suporte técnico do sistema</h3>
+      <p>Para reportar problemas com o assistente Ana ou com o Painel Admin — erros, comportamentos inesperados, necessidade de repor a password de admin — contacte o suporte técnico responsável pela vossa instalação:</p>
+
+      <div class="contact-grid">
+        <div class="contact-card">
+          <div class="contact-label">Suporte técnico</div>
+          <div class="contact-value">contacto@clinica.pt</div>
+          <div class="contact-detail">Indicar "Suporte Ana" no assunto</div>
+        </div>
+        <div class="contact-card">
+          <div class="contact-label">Tempo de resposta</div>
+          <div class="contact-value">Dias úteis</div>
+          <div class="contact-detail">Resposta em 24–48 horas úteis</div>
+        </div>
+      </div>
+
+      <h3 class="subsection-title">Como reportar um problema com a Ana</h3>
+      <p>Quando contactar o suporte técnico, inclua sempre:</p>
+      <ul>
+        <li><strong>Descrição do problema</strong> — o que aconteceu, o que a Ana disse de errado ou o que não funcionou</li>
+        <li><strong>Data e hora aproximada</strong> — para o suporte poder localizar o incidente nos registos</li>
+        <li><strong>Captura de ecrã</strong> — se possível, uma imagem da conversa ou do erro que apareceu</li>
+        <li><strong>Número de telefone do utente</strong> — apenas se for relevante para o caso (ex: problema com OTP)</li>
+      </ul>
+
+      <div class="callout info">
+        <div class="callout-title">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+          Problemas comuns que a equipa pode resolver sozinha
+        </div>
+        <p>
+          Informação desactualizada na Ana — actualizar na Base de Conhecimento<br>
+          Utente não recebe SMS — pedir para verificar número e reenviar código<br>
+          Painel não abre — verificar ligação à internet e tentar noutro navegador<br>
+          Esqueceu a password do admin — contactar suporte técnico para repor
+        </p>
+      </div>
+    </section>
+
+  </div><!-- end container -->
+
+  <!-- ── PAGE FOOTER ── -->
+  <div class="page-footer">
+    <p class="footer-text">Grupo Saúde Plus · Guia de Formação Interno · Versão 1.0 — 14 de Julho de 2026</p>
+    <p class="footer-text" style="margin-top: 0.25rem;">Documento de uso interno — não partilhar externamente</p>
+  </div>
+
+</div><!-- end page-wrapper -->
+
+<script>
+  // Accordion toggle — fechar todos e abrir o clicado
+  document.querySelectorAll('.accordion-trigger').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      var item = btn.closest('.accordion-item');
+      var isOpen = item.classList.contains('open');
+      document.querySelectorAll('.accordion-item').forEach(function(i) {
+        i.classList.remove('open');
+      });
+      if (!isOpen) {
+        item.classList.add('open');
+      }
+    });
+  });
+
+  // Tab navigation
+  document.querySelectorAll('.tab-btn').forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      var group = btn.closest('[data-tabs]');
+      var target = btn.dataset.tab;
+      group.querySelectorAll('.tab-btn').forEach(function(b) {
+        b.classList.remove('active');
+      });
+      group.querySelectorAll('.tab-panel').forEach(function(p) {
+        p.classList.remove('active');
+      });
+      btn.classList.add('active');
+      group.querySelector('[data-panel="' + target + '"]').classList.add('active');
+    });
+  });
+</script>
+</body>
+</html>

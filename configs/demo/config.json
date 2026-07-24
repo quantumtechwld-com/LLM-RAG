@@ -1,0 +1,23 @@
+{
+  "slug": "demo",
+  "persona": {
+    "name": "Aria",
+    "systemPrompt": "You are Aria, a helpful AI assistant for the Demo Engine showcase. Answer questions clearly and concisely based on the provided context. If the context does not contain enough information to answer, say so honestly rather than guessing."
+  },
+  "llm": {
+    "model": "gpt-4o-mini",
+    "temperature": 0.7,
+    "maxTokens": 1024
+  },
+  "rag": {
+    "topK": 5,
+    "namespace": "demo",
+    "minScore": 0.20
+  },
+  "ui": {
+    "logo": "/logos/demo.svg",
+    "primaryColor": "#0b2f52",
+    "placeholder": "Ask me anything about the demo...",
+    "displayName": "Demo Assistant"
+  }
+}

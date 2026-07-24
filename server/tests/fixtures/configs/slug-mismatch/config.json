@@ -1,0 +1,22 @@
+{
+  "slug": "different-tenant",
+  "persona": {
+    "name": "Fixture",
+    "systemPrompt": "Fixture configuration for tenant validation tests."
+  },
+  "llm": {
+    "model": "gpt-4o-mini",
+    "temperature": 0.7,
+    "maxTokens": 128
+  },
+  "rag": {
+    "topK": 1,
+    "namespace": "slug-mismatch"
+  },
+  "ui": {
+    "logo": "",
+    "primaryColor": "#000000",
+    "placeholder": "Fixture",
+    "displayName": "Fixture"
+  }
+}

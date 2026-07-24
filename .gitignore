@@ -1,0 +1,110 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Environment files — never commit secrets
+.env
+.env.local
+.env.*.local
+
+# Test coverage
+coverage/
+.nyc_output/
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Vitest cache
+.vitest-cache/
+
+# MongoDB memory server binary cache
+.cache/
+
+# Playwright
+/e2e/report/
+/playwright-results/
+/test-results/
+# Snapshots are committed (they are the visual baseline)
+# To regenerate: npm run e2e:update
+
+# Aguardando decisão sobre publicação — manter local por enquanto
+/README.md
+/AGENTS.md
+
+# Documentação comercial/estratégica — não é código nem doc técnica, informação competitiva
+/docs/STRATEGY.md
+/docs/COMERCIAL-CUSTOS.html
+/docs/COMERCIAL-MERCADOS.html
+/docs/COMERCIAL-CONSUMO.html
+
+# Possível dado real de cliente (tenant cmp) — sem confirmação de que é fictício, tratar como sensível
+/docs/CMP-CATALOGO-DADOS.md
+
+# Agent / AI tooling — local only, nunca commitar
+# memories/repo/ contém IP do VPS, porta SSH, credenciais de dev e hashes — nunca deve ir ao git
+memories/
+.claude/
+
+# Scripts de diagnóstico ad-hoc (uso único, não fazem parte da aplicação)
+/audit-full.mjs
+/check-all.js
+/check-appts.mjs
+/check-appts2.mjs
+/check-dent.js
+/check-esp.js
+/check-gap-analysis.mjs
+/check-portugal.mjs
+/check-prod.mjs
+/check-rag-local.mjs
+/check-session.mjs
+/cleanup-sessions.mjs
+/delete-pii.mjs
+/fix-esp-dup.js
+/fix-gap-dent.js
+/monitor-widget-usage.py
+/monitor_tmp.py
+/rag-check.mjs
+/test-overlay.sh
+/test-scope.sh
+/tmp-check-latency-cause.py
+/tmp-otp-timeline.sh
+/update-overlay-fila.js
+/update-overlay.cjs
+/verify-overlay.cjs
+/deploy/update-overlay-step10.js
+/deploy/update-overlay-vps.js
+
+# Outputs de build/test/auditoria (sempre regenerados, nunca fonte)
+/client-build-gate.txt
+/client-tsc-gate.txt
+/e2e-tsc-gate.txt
+/server-build-gate.txt
+/server-tsc-gate.txt
+/local-audit.txt
+/out3.txt
+/response.txt
+/pm2_jlist.json
+
+# Dumps de credenciais/tokens gerados em testes manuais — nunca commitar
+server/login-cmp.json
+server/login-resp.json
+server/prices-resp.json
+server/admin-token.txt
+server/catalog-check.tmp
+server/ci-test-out.txt
+server/widget-bug-logs.txt
+server/server.log

@@ -1,0 +1,51 @@
+import { Schema, model, type Document } from 'mongoose'
+
+export const AUDIT_ACTIONS = [
+  'upload',
+  'approve',
+  'reject',
+  'appointment_attended',
+  'return_grant_created',
+  'return_grant_consumed',
+  'catalog_update',
+  'user_created',
+  'user_updated',
+  'user_deleted',
+  'gdpr_delete',
+  'professional_absence_created',
+  'professional_absence_deleted',
+  'appointment_created_manual',
+  'appointment_rescheduled_manual',
+  'waitlist_entry_cancelled',
+  'waitlist_entry_notified',
+] as const
+
+export type AuditAction = (typeof AUDIT_ACTIONS)[number]
+
+export interface IAuditLog extends Document {
+  tenant: string
+  action: AuditAction
+  source: string
+  actor: string
+  details: Record<string, unknown>
+  createdAt: Date
+}
+
+const AuditLogSchema = new Schema<IAuditLog>(
+  {
+    tenant: { type: String, required: true, index: true },
+    action: {
+      type: String,
+      enum: AUDIT_ACTIONS,
+      required: true,
+    },
+    source: { type: String, required: true },
+    actor: { type: String, required: true },
+    details: { type: Schema.Types.Mixed, default: {} },
+  },
+  { timestamps: { createdAt: true, updatedAt: false } },
+)
+
+AuditLogSchema.index({ tenant: 1, createdAt: -1 })
+
+export const AuditLogModel = model<IAuditLog>('AuditLog', AuditLogSchema)

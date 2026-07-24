@@ -1,0 +1,341 @@
+# demo-engine — Context Package
+
+> **Última actualização:** 2026-07-22 | Mantido por: `@knowledge-manager`
+> Este ficheiro é o **ponto de entrada de contexto** para todos os agentes e engenheiros.
+> A contagem de testes abaixo é a **fonte canónica** do projecto — outros documentos (`START-HERE.md`, `FEATURES.md`, `TESTING.md`, `DEPLOYMENT.md`, `STABILIZATION-GAPS.md`) devem referenciar este ficheiro em vez de repetir o número, para evitar desactualização espalhada.
+
+---
+
+## O que é este projecto
+
+Motor de chat multi-tenant com RAG (Retrieval-Augmented Generation), agendamento de consultas via LLM, verificação de identidade por OTP, lembretes SMS proactivos e painel admin. Desenhado para funcionar como plataforma de saúde digital para múltiplos tenants (clínicas, consultórios).
+
+**Tenant actual em produção:** Grupo Saúde Plus (`cmp`) — demo.quantumtechwld.com
+
+---
+
+## Stack Tecnológica
+
+| Camada | Tecnologia | Versão |
+|---|---|---|
+| Runtime | Node.js | 20 LTS |
+| Linguagem | TypeScript | strict mode |
+| Framework API | Express | 4 |
+| Base de dados | MongoDB + Mongoose | local (Atlas Vector Search futuro) |
+| Frontend | React | 18 |
+| Build tool | Vite | 6.4.3 |
+| CSS | Tailwind CSS | v4 |
+| UI Components | Shadcn/UI | base-nova (canary) |
+| Logs | Pino | — |
+| Validação | Zod | todos os endpoints |
+| Auth | JWT por tenant | roles hierárquicos |
+| Testes server | Vitest + supertest + mongodb-memory-server | — |
+| Testes E2E | Playwright | structural + smoke |
+| Language detection | franc-min | offline, 0ms latência |
+| Deploy | PM2 + Nginx | VPS HostGator |
+| LLM | GPT-4o-mini (padrão) / GPT-4o (tenant `cmp`) | via OpenAI API |
+| SMS/OTP | Twilio (SMS + Verify) | — |
+
+---
+
+## Princípio Arquitectural CRÍTICO
+
+> **Tudo é engine-level.** Nunca hardcodar `tenantSlug` no código.
+
+Cada feature funciona para qualquer tenant. A configuração específica de cada tenant vive em `configs/<slug>/config.json`. O código nunca deve ter `'cmp'` ou qualquer outro slug hardcoded.
+
+---
+
+## Arquitectura do Sistema
+
+```
+configs/<slug>/config.json
+         │
+         ▼
+   Chat Request (SSE)
+         │
+         ▼
+   Triage Agent ──── Intent Classification
+         │
+         ├── FAQ Agent ──────── RAG (chunks + embeddings)
+         ├── Scheduling Agent ── MongoDB (appointments)
+         └── Complaint Agent ─── escalation
+         │
+         ▼
+   Proactive Agent (PM2 cron 18h UTC)
+         │
+         ▼
+   Twilio SMS (lembretes 24h antes)
+```
+
+**Layers:** `Route → Service → Repository → Model`
+**Regra:** Cada camada só conhece a imediatamente abaixo. Nunca Model directamente de Route.
+
+---
+
+## Regras Não Negociáveis
+
+```
+✗ Sem any TypeScript sem justificação explícita
+✗ Sem console.log — usar pino logger
+✗ Sem secrets hardcoded — sempre via env.ts + variáveis de ambiente
+✗ Sem lógica de negócio em routes — usar services/repositories
+✗ Sem N+1 queries — usar aggregation pipelines ou Map
+✗ Sem window.confirm() — usar Shadcn AlertDialog
+✗ Sem tenantSlug hardcoded — sempre como parâmetro
+✓ requireRole() obrigatório em todos os endpoints protegidos
+✓ Zod obrigatório em todos os endpoints com input
+✓ asyncRoute wrapper em todos os handlers assíncronos
+```
+
+---
+
+## Postura de Segurança
+
+**Vaga de segurança e deploy concluídos em 2026-07-14.** Auditoria adicional e hardening em
+**2026-07-22 (SEC-019)**: fact-check objectivo de um relatório externo sobre o widget JS não
+encontrou vulnerabilidades reais além de um bug cosmético de encoding (charset em falta no
+`widget.js`, corrigido no nginx); auditoria de RCE/injecção não encontrou vectores (`eval`,
+`child_process`, `$where`); `verifyOriginForPublicChat` alarga a verificação de `allowedOrigins`
+de `POST /chat/:tenant` e `POST /feedback/:tenant` (antes só na emissão do token público), com
+log estruturado (`event: 'origin.rejected'`) para observabilidade. Detalhe completo em
+`docs/SECURITY.md` (SEC-019) e `/memories/repo/demo-engine-roadmap.md`.
+
+5 camadas de defesa em profundidade:
+
+1. **Infra/Rede** — UFW + Nginx à frente do Node; edge com headers normalizados sem duplicação aparente; TLS 1.3, HSTS, `server_tokens off`
+2. **Express** — Helmet, CORS restrito, body limit 1MB, rate limiters dedicados (auth, chat e emissão de token público)
+3. **Auth** — JWT HS256 (15m access / 7d refresh para admin; 1h para token de chat público controlado), role preservado no refresh, tenants sem `secretHash` bloqueados em produção
+4. **Validação** — Zod em todos os endpoints; `role:'system'` rejeitado no chat; content max 4000 chars
+5. **Domínio** — Content scanner (12 padrões + normalização Unicode); scan activo em chat e feedback→RAG; audit log com actor real
+
+**SAST:** `npm audit` bloqueia em `high` (server e client); Semgrep a integrar.
+
+---
+
+## Stack de Testes (deve estar verde antes de qualquer commit)
+
+```bash
+cd server && npx vitest run          # gate pré-deploy 2026-07-22: 45 ficheiros, 772 testes, 0 falhas
+cd server && npx tsc --noEmit        # 0 erros
+cd client && npx tsc --noEmit        # 0 erros
+npx tsc --project tsconfig.e2e.json --noEmit  # 0 erros E2E
+cd client && npm run build           # EXIT:0, ~115 kB gzip
+```
+
+---
+
+## Autenticação e Autorização
+
+- **Mecanismo**: JWT por tenant, com dois perfis de acesso distintos
+- **Roles hierárquicos**: `tenant_editor` < `knowledge_manager` < `super_admin`
+- **OTP**: Twilio Verify para verificação de identidade em marcações de consulta (`OTP_ENABLED=true`)
+- **Chat protegido**: tenants com `secretHash` usam `POST /auth/login` ou auto-login com `?key=<secret>` para obter JWT de chat/admin conforme o caso
+- **Chat público controlado**: acesso público já não significa tenant totalmente público; quando `publicChat=true`, o cliente pede um JWT anónimo em `POST /api/auth/public-token/:tenant` e passa a operar com `scope: public_chat`, sem promoção administrativa
+- **Produção**: tenants sem `secretHash` não ficam expostos por omissão; o middleware bloqueia tenants não configurados para produção
+- **Admin**: continua dependente de roles e hashes próprios em `roleSecretHashes`; acesso público ao chat não concede `super_admin`
+- **Sessões**: histórico de chat e submissão de feedback estão ligados ao `actorKey` autenticado para impedir reutilização lateral de `sessionId`
+
+### Fluxos de acesso suportados
+
+1. **Tenant protegido**
+      - `secretHash` presente
+      - Chat/admin exigem JWT válido para o slug
+2. **Tenant com chat público controlado**
+      - `publicChat=true`
+      - Cliente obtém token anónimo via `POST /api/auth/public-token/:tenant`
+      - Token fica limitado a `scope: public_chat`, sem role administrativa
+3. **Tenant sem configuração de acesso para produção**
+      - Sem `secretHash`
+      - Em `NODE_ENV=production`, responde `503 NOT_CONFIGURED`
+
+---
+
+## Estrutura de Directórios
+
+```
+server/src/
+  routes/       ← Express routes + validação Zod
+  services/     ← lógica de negócio
+  repositories/ ← acesso a dados MongoDB
+  models/       ← schemas Mongoose
+  agents/       ← agentes LLM (triage, FAQ, scheduling, complaint, proactive)
+  core/         ← agent-router, triage, content-scanner
+  tools/        ← agenda.tool (tool calling do LLM)
+  scripts/      ← scripts de manutenção e ingestão
+
+client/src/
+  pages/        ← ChatPage, AdminPage
+  components/   ← UI + ui/ (Shadcn)
+  api/          ← http.ts, admin.ts, chat.ts, auth.ts
+  hooks/        ← useTenantTheme, etc.
+
+configs/<slug>/
+  config.json   ← configuração do tenant (NUNCA fazer upload do local para VPS)
+  docs/*.md     ← documentação RAG do tenant
+```
+
+---
+
+## Catálogo Operacional e Ferramentas de Agenda
+
+### Catálogo do tenant `cmp` (Grupo Saúde Plus) — estado 2026-07-17
+
+| Métrica | Valor |
+|---|---|
+| Profissionais | 41 (cobertura completa) |
+| Ofertas activas | 171 |
+| Especialidades cobertas | 41/41 |
+
+Fonte: `server/src/catalogs/cmp.catalog.ts`. MongoDB re-seedado com estes dados.
+
+### Agenda Tool — ferramentas disponíveis (`tools/agenda.tool.ts`)
+
+| Ferramenta | Descrição |
+|---|---|
+| `buscar_disponibilidade` | Slots disponíveis para uma data (dias úteis + sábado) |
+| `reservar_consulta` | Reserva slot, cria marcação, envia SMS de confirmação |
+| `cancelar_consulta` | Cancela marcação; notifica o próximo na lista de espera |
+| `avaliar_risco_no_show` | Score 0–100 por historial + factores temporais |
+| `entrar_na_fila` | Adiciona utente na fila FIFO com preferência de data |
+| `consultar_minhas_consultas` | Histórico de marcações do utente (requer OTP verificado) |
+| `enviar_otp` | Envia código de verificação por SMS (Twilio Verify) |
+| `verificar_otp` | Valida código e marca sessão como autenticada |
+| `consultar_minha_fila` | Busca entradas activas na lista de espera pelo telefone verificado (requer OTP) |
+| `cancelar_fila` | Cancela entrada na lista de espera pelo `filaId` |
+| `listar_opcoes_agenda` | Lista unidades onde uma especialidade tem profissionais activos |
+| `calcular_data` | Converte expressão de data em `YYYY-MM-DD` (suporta: “dia 20”, “20”, “20/07”, “20 de julho”, “próxima segunda”) |
+
+### Guardrail Operacional (`services/operational-catalog.service.ts`)
+
+Antes de qualquer chamada ao LLM, o guardrail classifica a mensagem e determina a fonte de contexto:
+
+| Situação | Comportamento |
+|---|---|
+| Especialidade encontrada com profissionais activos + unit/service resolvidos | `confirmed` — contexto canónico completo ao LLM |
+| Especialidade encontrada com profissionais, mas sem unit/service completos | `confirmed` — contexto parcial (preço, profissionais, unidades) ao LLM |
+| Especialidade encontrada, mas sem profissionais activos | `not-operational` — passa ao LLM via RAG |
+| Nenhum critério resolve | `not-operational` — nunca retorna fallback genérico directo |
+
+**`isReferencedWithAliases` activo:** normaliza sinónimos coloquiais — “cardiologista” → “Cardiologia”, “pediatra” → “Pediatria”.
+**`normalizeCatalogText`:** normaliza en dash (–) e em dash (—) para espaço (fix para nomes de unidades com travessão).
+
+---
+
+## Decisões Arquitecturais Chave (ADRs)
+
+| ADR | Decisão | Estado |
+|---|---|---|
+| [ADR-001](adr/001-mern-stack.md) | Stack MERN (MongoDB + Express + React + Node) | Accepted |
+| [ADR-002](adr/002-mongodb-vector-search.md) | MongoDB Vector Search (fallback in-memory) | Accepted |
+| [ADR-003](adr/003-multi-tenant-config.md) | Multi-tenant via config.json por slug | Accepted |
+| [ADR-004](adr/004-multilingual-language-lock.md) | Language Lock para consistência multilíngue (franc-min + topK:5 + session voting) | Accepted |
+| [ADR-005](adr/005-otp-twilio-verify.md) | OTP via Twilio Verify para marcações | Accepted |
+| [ADR-006](adr/006-gdpr-ttl-data-minimization.md) | GDPR: TTL sessions 90d, perfis 2 anos, sem especialidade em PatientProfile | Accepted |
+| [ADR-007](adr/007-proactive-agent-pm2-cron.md) | Proactive Agent: PM2 cron (não node-cron) para lembretes SMS | Accepted |
+| [ADR-008](adr/008-operational-catalog-guardrail.md) | Catálogo operacional multi-profissional (`cmp`: 41 prof. / 171 ofertas) + guardrail contextual | Accepted |
+| [ADR-009](adr/009-rag-catalog-knowledge-sources.md) | 6 fontes de conhecimento RAG/Catálogo + regra de fronteira (factos operacionais vs. conteúdo narrativo) | Accepted |
+| [ADR-010](adr/010-dashboard-architecture.md) | Dashboard admin padrão engine-level: Recharts + TanStack Table + sidebar + registo de widgets config-driven | Accepted |
+| [ADR-011](adr/011-google-calendar-per-professional.md) | Integração Google Calendar por profissional (OAuth2), best-effort, minimização GDPR no título do evento | Accepted |
+| [ADR-012](adr/012-payment-provider-adapter.md) | Módulo de pagamento engine-level via Payment Provider Adapter (multi-PSP, multi-país, refund-ready) | Proposed |
+
+---
+
+## GDPR e Dados Sensíveis
+
+- **Dados de saúde (Art. 9)**: especialidade médica removida de `PatientProfile` — nunca persistida
+- **Dados pessoais**: nome, telefone, histórico consultas — base legal: execução de contrato (Art. 6.1b)
+- **TTL**: sessões 90 dias, perfis 2 anos de inactividade
+- **Direito ao esquecimento**: `DELETE /admin/:tenant/gdpr/:telefone` → apaga tudo
+- **Consentimento**: banner obrigatório no chat antes da primeira mensagem
+- **Pendente**: notificar CNPD, nomear DPO
+
+---
+
+## Produção (VPS)
+
+| Item | Valor |
+|---|---|
+| VPS | HostGator, <VPS_IP> |
+| SSH | porta <VPS_SSH_PORT> (key-only) |
+| App dir | `/home/deploy/demo-engine/` |
+| Bind interno Node | `127.0.0.1:3001` atrás de Nginx |
+| URL chat | `https://demo.quantumtechwld.com/cmp?key=<chave>` |
+| URL admin | `https://demo.quantumtechwld.com/cmp/admin` |
+| Health check | `https://demo.quantumtechwld.com/api/health` |
+
+> ⚠️ **NUNCA** fazer upload de `configs/cmp/config.json` local para VPS — destrói `secretHash` e `roleSecretHashes`.
+
+### Estado operacional confirmado em 2026-07-17
+
+- Deploy de segurança concluído (2026-07-14) com sucesso
+- Catálogo cmp expandido para 41 profissionais / 171 ofertas / cobertura completa (2026-07-17)
+- Modelo LLM do tenant `cmp` actualizado para `gpt-4o`
+- Novas ferramentas de fila: `consultar_minha_fila`, `cancelar_fila`
+- Guardrail operacional com contexto parcial (não mais fallback genérico)
+- Node em produção bound a `127.0.0.1:3001`, exposto apenas via Nginx
+
+### Adições confirmadas entre 2026-07-17 e 2026-07-21
+
+- **Catálogo operacional editável via Admin (T1-02/T1-04, 2026-07-20)** — sub-tab "Catálogo" no
+  Admin permite activar/desactivar especialidades (`PATCH /knowledge/:tenant/catalog/specialties/:id`),
+  engine-level (funciona para qualquer tenant com catálogo persistido, sem hardcode de slug).
+  **Continua pendente**: um provisionador genérico de catálogo (criação/revisão/publicação de
+  novas ofertas) para tenants além do seed fictício `clinica-demo` — ver
+  [ENGINE.md](ENGINE.md#pendências-conhecidas) e [STABILIZATION-GAPS.md](STABILIZATION-GAPS.md).
+- **Widget embutido para sites externos ("Opção C", 2026-07-20)** — `client/widget/widget.ts`,
+  compilado por `npm run build:widget` para `client/dist-widget/widget.js`. **Artefacto
+  completamente separado** do build principal (`client/dist`, via `npm run build`) — um deploy do
+  widget nunca actualiza o cliente principal e vice-versa. Ver [WIDGET-INTEGRATION.html](WIDGET-INTEGRATION.html).
+- **SEC-018 (2026-07-20)** — content-scanner passou a detectar exfiltração via URL/imagem
+  embutida em conteúdo RAG (16 padrões totais, normalização Unicode). Ver
+  [SECURITY.md](SECURITY.md).
+- **Fix de sessão expirada no Admin (2026-07-21)** — evento `admin-session-expired` em
+  `client/src/api/http.ts` + listener em `AdminPage.tsx` substitui o erro cru `401` a meio das
+  tabelas por um aviso de sessão expirada com re-login. Ver `AGENTS.md` (Incidente 3) para a
+  armadilha de deploy (`scp` aninhado) descoberta ao corrigir isto.
+
+### Adições confirmadas em 2026-07-22
+
+- **Latência de chat no widget diagnosticada** — lentidão relatada com um único utilizador
+  root-caused a `RateLimitError` 429 da OpenAI contra `gpt-4o` (limite de 30 000 TPM do tenant
+  `cmp`), não a um bug do widget. Widget e SPA principal partilham o mesmo comportamento de
+  autenticação/CORS/erro — confirmado por leitura de código, não são diferenciadores.
+- **`config.agent.triageModel` (novo campo engine-level)** — permite escolher um modelo OpenAI
+  mais leve só para a chamada de triagem/classificação de intenção, independente de `llm.model`
+  (usado na resposta do especialista). Implementado em `shared/types.ts` (schema),
+  `server/src/services/tenant.service.ts` (validação Zod) e `agents/triage.agent.ts` (uso).
+  Retrocompatível — sem o campo, usa-se `llm.model` como antes. Activado em produção para `cmp`
+  com `"triageModel": "gpt-4o-mini"` (editado directamente no VPS, preservando `secretHash`).
+  Reduz consumo de TPM sem esperar por um aumento de tier da OpenAI.
+- **Prefetch de token no widget** — `client/widget/api.ts` exporta `prefetchToken()`, chamado a
+  partir de `widget.ts`'s `init()` em paralelo com `fetchTenantUi` (fire-and-forget, sem
+  `await`), escondendo a latência do round-trip de obtenção do JWT antes do primeiro envio de
+  mensagem.
+- **Fix do guard `looksLikeDataInput` em `POST /feedback/:tenant`** — investigação de produção
+  (Mongo + logs) confirmou feedback do widget a devolver `204` sem gravar documento. Causa: a
+  condição genérica `t.length < 10 || !/[a-zA-ZÀ-ú]{3}/.test(t)` descartava qualquer resposta
+  curta, mesmo com letras reais ("sim", "ok", "obrigado"). Substituída por
+  `t.length === 0 || !/[a-zA-ZÀ-ú]/.test(t)` — mantém a rejeição de telefone/data/hora e texto
+  sem letras, mas deixa de descartar feedback conversacional legítimo só por ser curto. 6 novos
+  testes em `server/tests/feedback.route.test.ts`.
+- Suite completa validada após os 3 fixes: 45 ficheiros, 770 testes, 0 falhas; `tsc --noEmit`
+  limpo em server e client. Deploy completo para produção (VPS) concluído no mesmo dia.
+
+---
+
+## Documentação de Referência
+
+| Documento | O que cobre |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Arquitectura detalhada, fluxos, componentes |
+| [DEVELOPMENT.md](DEVELOPMENT.md) | Setup local, comandos, dev workflow |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Deploy VPS, checklist, configuração Nginx/PM2 |
+| [TESTING.md](TESTING.md) | Estratégia de testes, Vitest, Playwright |
+| [SECURITY.md](SECURITY.md) | OWASP, GDPR, práticas de segurança |
+| [FEATURES.md](FEATURES.md) | Features implementadas com estado |
+| [TENANTS.md](TENANTS.md) | Como criar e configurar tenants |
+| [INGEST.md](INGEST.md) | Pipeline de ingestão RAG |
+| [agents/agent-registry.md](agents/agent-registry.md) | Catálogo de todos os agentes |
+| [START-HERE.md](START-HERE.md) | Onboarding — começar aqui |
+| [AGENTS.md](../AGENTS.md) | Operações VPS, deploy checklist, comandos |

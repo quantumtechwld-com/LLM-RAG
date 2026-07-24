@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demo Engine - Fluxo de Conhecimento do Tenant</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #dbe4ee;
+      --text: #0f172a;
+      --text-m: #475569;
+      --text-l: #64748b;
+      --accent: #0f766e;
+      --accent-soft: #ccfbf1;
+      --blue: #1d4ed8;
+      --blue-soft: #dbeafe;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --green: #166534;
+      --green-soft: #dcfce7;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 8px 24px rgba(15, 23, 42, 0.04);
+      --radius: 16px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      color: var(--text);
+      line-height: 1.65;
+      background:
+        radial-gradient(circle at top right, rgba(15, 118, 110, 0.08), transparent 24%),
+        linear-gradient(180deg, #f8fafc 0%, #eef6f5 100%);
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.95rem 1.4rem;
+      border-bottom: 1px solid rgba(219, 228, 238, 0.95);
+      background: rgba(248, 250, 252, 0.92);
+      backdrop-filter: blur(10px);
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      font-size: 0.95rem;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .brand-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--accent), var(--blue));
+      box-shadow: 0 0 0 6px rgba(15, 118, 110, 0.12);
+    }
+
+    .nav {
+      display: flex;
+      gap: 0.45rem;
+      overflow-x: auto;
+      scrollbar-width: thin;
+    }
+
+    .nav a {
+      white-space: nowrap;
+      padding: 0.5rem 0.82rem;
+      border-radius: 999px;
+      color: var(--text-m);
+      font-size: 0.85rem;
+      font-weight: 700;
+    }
+
+    .nav a:hover {
+      background: var(--surface);
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    main {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 2rem 1.4rem 4rem;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.9fr);
+      gap: 1.1rem;
+      padding: 1.45rem;
+      border: 1px solid rgba(15, 118, 110, 0.16);
+      border-radius: 24px;
+      background:
+        linear-gradient(135deg, rgba(15, 23, 42, 0.97), rgba(30, 41, 59, 0.94)),
+        linear-gradient(180deg, rgba(15, 118, 110, 0.18), rgba(29, 78, 216, 0.12));
+      color: #f8fafc;
+      box-shadow: var(--shadow);
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.38rem 0.72rem;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.28);
+      font-size: 0.77rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      margin-bottom: 0.95rem;
+    }
+
+    .hero h1 {
+      margin: 0 0 0.8rem;
+      font-size: clamp(2rem, 4vw, 3rem);
+      line-height: 1.08;
+      letter-spacing: -0.04em;
+    }
+
+    .hero p {
+      margin: 0 0 1rem;
+      max-width: 66ch;
+      color: rgba(226, 232, 240, 0.88);
+    }
+
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.36rem 0.68rem;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(15, 23, 42, 0.28);
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: #ffffff;
+    }
+
+    .hero-side {
+      display: grid;
+      gap: 0.9rem;
+      align-content: start;
+    }
+
+    .hero-panel,
+    .panel,
+    .card,
+    .flow-step,
+    .rule,
+    .summary-card {
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    .hero-panel {
+      padding: 1rem;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .hero-panel h2,
+    .hero-panel h3 {
+      margin: 0 0 0.45rem;
+      font-size: 0.98rem;
+      color: #f8fafc;
+    }
+
+    .hero-panel p,
+    .hero-panel li {
+      margin: 0;
+      font-size: 0.92rem;
+      color: rgba(226, 232, 240, 0.86);
+    }
+
+    .hero-panel ul {
+      margin: 0;
+      padding-left: 1rem;
+    }
+
+    section {
+      margin-top: 1.5rem;
+      scroll-margin-top: 5rem;
+    }
+
+    .section-head {
+      margin-bottom: 1rem;
+    }
+
+    .section-kicker {
+      margin-bottom: 0.38rem;
+      font-size: 0.78rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--accent);
+    }
+
+    .section-head h2 {
+      margin: 0 0 0.45rem;
+      font-size: clamp(1.55rem, 2.8vw, 2rem);
+      letter-spacing: -0.03em;
+    }
+
+    .section-head p {
+      margin: 0;
+      color: var(--text-m);
+      max-width: 72ch;
+    }
+
+    .panel {
+      padding: 1.15rem;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .meta-grid,
+    .card-grid,
+    .runtime-grid,
+    .summary-grid,
+    .rules-grid {
+      display: grid;
+      gap: 1rem;
+    }
+
+    .meta-grid,
+    .summary-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .card-grid,
+    .rules-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .runtime-grid {
+      grid-template-columns: minmax(0, 1.25fr) minmax(280px, 0.9fr);
+      align-items: start;
+    }
+
+    .meta-item,
+    .card,
+    .summary-card,
+    .rule {
+      padding: 1rem;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .meta-item h3,
+    .card h3,
+    .summary-card h3,
+    .rule h3,
+    .panel h3 {
+      margin: 0 0 0.45rem;
+      font-size: 1rem;
+      letter-spacing: -0.02em;
+    }
+
+    .meta-item p,
+    .card p,
+    .summary-card p,
+    .rule p,
+    .panel p,
+    .panel li {
+      margin: 0;
+      color: var(--text-m);
+      font-size: 0.95rem;
+    }
+
+    .panel ul,
+    .rule ul,
+    .summary-card ul {
+      margin: 0.55rem 0 0;
+      padding-left: 1rem;
+      color: var(--text-m);
+    }
+
+    .label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      margin-bottom: 0.7rem;
+      padding: 0.3rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .label-structured {
+      color: var(--green);
+      background: var(--green-soft);
+    }
+
+    .label-document {
+      color: var(--blue);
+      background: var(--blue-soft);
+    }
+
+    .label-warning {
+      color: var(--amber);
+      background: var(--amber-soft);
+    }
+
+    .flow {
+      display: grid;
+      gap: 0.8rem;
+    }
+
+    .flow-step {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 0.9rem;
+      padding: 1rem;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .flow-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 2rem;
+      height: 2rem;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.9rem;
+      font-weight: 800;
+    }
+
+    .flow-step h3 {
+      margin: 0 0 0.25rem;
+      font-size: 1rem;
+    }
+
+    .flow-step p {
+      margin: 0;
+      color: var(--text-m);
+      font-size: 0.95rem;
+    }
+
+    .callout {
+      padding: 1rem;
+      border: 1px solid rgba(180, 83, 9, 0.18);
+      border-radius: var(--radius);
+      background: linear-gradient(180deg, rgba(254, 243, 199, 0.85), rgba(255, 251, 235, 0.96));
+    }
+
+    .callout strong {
+      color: #92400e;
+    }
+
+    .refs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem;
+      margin-top: 0.9rem;
+    }
+
+    .refs a {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.45rem 0.72rem;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 0.86rem;
+      font-weight: 700;
+    }
+
+    .refs a:hover {
+      text-decoration: none;
+      border-color: rgba(15, 118, 110, 0.35);
+    }
+
+    footer {
+      margin-top: 1.8rem;
+      padding: 1.2rem 0 0;
+      border-top: 1px solid var(--border);
+      color: var(--text-l);
+      font-size: 0.9rem;
+    }
+
+    @media (max-width: 920px) {
+      .hero,
+      .runtime-grid,
+      .meta-grid,
+      .card-grid,
+      .summary-grid,
+      .rules-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .topbar {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+
+      main {
+        padding-left: 1rem;
+        padding-right: 1rem;
+      }
+
+      .hero {
+        padding: 1.15rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>Demo Engine · Fluxo de Conhecimento do Tenant</span>
+    </div>
+    <nav class="nav" aria-label="Navegação interna">
+      <a href="#fontes">Fontes</a>
+      <a href="#fluxo">Fluxo</a>
+      <a href="#runtime">Runtime</a>
+      <a href="#atualizacao">Atualizações</a>
+      <a href="#regras">Regras</a>
+      <a href="#resumo">Resumo</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" id="topo">
+      <div>
+        <div class="eyebrow">Documentação operacional</div>
+        <h1>Backend decide com dado estruturado. Documentos e RAG explicam e complementam.</h1>
+        <p>
+          Para o tenant crescer sem regressar sempre a correções estruturais, o sistema precisa de separar bem
+          a verdade operacional do material explicativo. O dado estruturado guia decisões de runtime. Os documentos
+          ajudam o assistente a responder melhor, mas não devem reescrever sozinhos o que a operação consegue cumprir.
+        </p>
+        <div class="chip-row">
+          <span class="chip">Fonte operacional explícita</span>
+          <span class="chip">Documentos para contexto</span>
+          <span class="chip">Atualização com validação</span>
+          <span class="chip">Escala com governança simples</span>
+        </div>
+      </div>
+      <div class="hero-side">
+        <div class="hero-panel">
+          <h2>Tese principal</h2>
+          <p>
+            Se um preço, unidade, especialidade ou regra precisa ser aplicado com consistência pelo backend,
+            ele não deve depender apenas de texto livre em documentos.
+          </p>
+        </div>
+        <div class="hero-panel">
+          <h3>O que este guia cobre</h3>
+          <ul>
+            <li>Separação entre fonte operacional e fonte explicativa</li>
+            <li>Fluxo correto de entrada, publicação, validação e consumo</li>
+            <li>Impacto de atualizar documentos no runtime</li>
+            <li>Regras mínimas para manter consistência conforme a base cresce</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="meta-grid">
+        <article class="meta-item">
+          <h3>O que já sabemos pelo projeto</h3>
+          <p>
+            Cada tenant combina configuração em configs, namespace RAG isolado e documentos em docs por slug.
+            Há também superfícies de admin para conhecimento e preços.
+          </p>
+        </article>
+        <article class="meta-item">
+          <h3>Problema que este documento evita</h3>
+          <p>
+            Quando a base cresce, usar documentos como fonte implícita para regras operacionais tende a gerar
+            divergência entre chat, agenda, waitlist e operação real.
+          </p>
+        </article>
+        <article class="meta-item">
+          <h3>Decisão de leitura</h3>
+          <p>
+            Este HTML resume a política operacional. Os detalhes de configuração e ingestão continuam nos guias
+            específicos já existentes do projeto.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section id="fontes">
+      <div class="section-head">
+        <div class="section-kicker">Duas fontes de verdade</div>
+        <h2>Nem todo conhecimento do tenant serve para decidir runtime</h2>
+        <p>
+          O sistema lida com dois tipos diferentes de informação. Misturar os papéis é o atalho que mais facilmente
+          cria inconsistência operacional.
+        </p>
+      </div>
+      <div class="card-grid">
+        <article class="card">
+          <div class="label label-structured">Dado estruturado</div>
+          <h3>Define o que o backend pode decidir e aplicar</h3>
+          <p>
+            Configurações, parâmetros operacionais e quaisquer entidades que precisem de comportamento determinístico
+            devem viver numa fonte explícita, validável e estável para o backend consumir diretamente.
+          </p>
+          <ul>
+            <li>Serve para decisões consistentes em chat, agenda, waitlist e admin</li>
+            <li>Permite validação antes de publicar</li>
+            <li>É o ponto correto para regras que não podem variar por interpretação textual</li>
+          </ul>
+        </article>
+        <article class="card">
+          <div class="label label-document">Documento explicativo</div>
+          <h3>Explica, contextualiza e complementa via RAG</h3>
+          <p>
+            Documentos do tenant ajudam o assistente a responder perguntas, recuperar contexto semântico e expor
+            políticas em linguagem natural. Eles ampliam cobertura informativa, mas não substituem a verdade operacional.
+          </p>
+          <ul>
+            <li>Bom para FAQs, descrições, políticas e explicações em linguagem natural</li>
+            <li>Ajuda o chat a responder melhor sem codificar novas regras</li>
+            <li>Atualização documental não deve, sozinha, mudar uma decisão operacional crítica</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section id="fluxo">
+      <div class="section-head">
+        <div class="section-kicker">Fluxo correto</div>
+        <h2>Entrada, publicação, validação e consumo devem seguir uma ordem simples</h2>
+        <p>
+          A regra prática é: primeiro estabilizar o dado operacional que o sistema precisa cumprir; depois publicar
+          documentação que explique esse mesmo dado para humanos e para o RAG.
+        </p>
+      </div>
+      <div class="runtime-grid">
+        <div class="flow">
+          <article class="flow-step">
+            <div class="flow-num">1</div>
+            <div>
+              <h3>Definir a informação operacional</h3>
+              <p>
+                Identificar o que precisa de consistência de runtime: valores configuráveis, capacidades, regras e listas
+                que não podem depender apenas de interpretação textual.
+              </p>
+            </div>
+          </article>
+          <article class="flow-step">
+            <div class="flow-num">2</div>
+            <div>
+              <h3>Registrar na fonte estruturada</h3>
+              <p>
+                Publicar primeiro na fonte estruturada usada pelo backend. Esse passo cria a versão operacional que pode
+                ser validada, testada e consumida por fluxos diferentes sem ambiguidade.
+              </p>
+            </div>
+          </article>
+          <article class="flow-step">
+            <div class="flow-num">3</div>
+            <div>
+              <h3>Atualizar o documento explicativo</h3>
+              <p>
+                Depois de a verdade operacional estar definida, refletir isso em documentos do tenant para FAQ, contexto,
+                instruções e material de apoio ao assistente.
+              </p>
+            </div>
+          </article>
+          <article class="flow-step">
+            <div class="flow-num">4</div>
+            <div>
+              <h3>Validar alinhamento</h3>
+              <p>
+                Conferir se documento e fonte estruturada dizem a mesma coisa, e se o runtime continua a consumir a fonte
+                correta para decidir comportamento operacional.
+              </p>
+            </div>
+          </article>
+          <article class="flow-step">
+            <div class="flow-num">5</div>
+            <div>
+              <h3>Republicar o conhecimento recuperável</h3>
+              <p>
+                Quando documentos mudam, reingerir o conteúdo recuperável do tenant para o namespace RAG sem assumir que
+                esse processo altera automaticamente a decisão operacional do backend.
+              </p>
+            </div>
+          </article>
+        </div>
+        <aside class="panel" aria-label="Nota sobre atalho a evitar">
+          <h3>Atalho a evitar</h3>
+          <p>
+            Corrigir apenas um documento para mudar o que o sistema “deveria fazer” parece rápido, mas costuma deslocar a
+            inconsistência para outro fluxo. O efeito comum é chat falar uma coisa e a operação cumprir outra.
+          </p>
+          <div class="refs">
+            <a href="TENANTS.md">Ver configuração por tenant</a>
+            <a href="INGEST.md">Ver ingestão de documentos</a>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="runtime">
+      <div class="section-head">
+        <div class="section-kicker">Consumo em runtime</div>
+        <h2>O runtime consome fontes diferentes para papéis diferentes</h2>
+        <p>
+          O projeto já deixa claro que tenant, config, autenticação e namespace RAG são separados. A leitura correta é
+          usar o dado estruturado para decidir e o conteúdo RAG para enriquecer a resposta informativa.
+        </p>
+      </div>
+      <div class="card-grid">
+        <article class="card">
+          <h3>O que o backend precisa decidir</h3>
+          <p>
+            Tudo o que afeta execução operacional deve vir de uma fonte estável e explícita. Isso reduz divergência entre
+            fluxos e deixa mais claro o que precisa de teste e observabilidade.
+          </p>
+        </article>
+        <article class="card">
+          <h3>O que o RAG deve complementar</h3>
+          <p>
+            O RAG recupera contexto textual relevante para explicar políticas, orientar o utilizador e melhorar a resposta,
+            especialmente em perguntas abertas onde semântica importa mais do que determinismo operacional.
+          </p>
+        </article>
+      </div>
+      <div class="callout" style="margin-top: 1rem;">
+        <strong>Mensagem central:</strong> atualizar o texto que o modelo consulta pode mudar a explicação que o chat dá,
+        mas não deve, sozinho, redefinir a verdade operacional que o backend aplica.
+      </div>
+    </section>
+
+    <section id="atualizacao">
+      <div class="section-head">
+        <div class="section-kicker">Quando os documentos atualizam</div>
+        <h2>Atualização documental melhora cobertura semântica, não substitui publicação operacional</h2>
+        <p>
+          O repositório já documenta a ingestão e reingestão de documentos do tenant. Esse fluxo é importante para o RAG,
+          mas deve ser entendido como publicação de conhecimento recuperável, não como troca automática da fonte oficial.
+        </p>
+      </div>
+      <div class="runtime-grid">
+        <div class="panel">
+          <h3>O que acontece quando um documento muda</h3>
+          <ul>
+            <li>O conteúdo explicativo disponível para recuperação semântica pode mudar</li>
+            <li>As respostas do chat podem ficar mais completas, específicas ou atualizadas</li>
+            <li>O namespace RAG do tenant pode precisar de nova ingestão para refletir o texto novo</li>
+            <li>A operação só deveria mudar se a fonte estruturada correspondente também for atualizada</li>
+          </ul>
+        </div>
+        <aside class="panel" aria-label="Nota sobre reingestão de documentos">
+          <h3>Leitura correta da reingestão</h3>
+          <p>
+            Reingestão é sincronização do conhecimento textual. Não é substituto para versionar, validar e publicar a
+            verdade operacional que outros componentes dependem para agir com consistência.
+          </p>
+          <div class="refs">
+            <a href="RUNTIME-FLOWS.md">Ver fluxos de runtime</a>
+            <a href="STABILIZATION-GAPS.md">Ver análise de gaps</a>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="regras">
+      <div class="section-head">
+        <div class="section-kicker">Regras de consistência</div>
+        <h2>Governança simples para a base continuar crescendo sem retrabalho estrutural</h2>
+        <p>
+          Estas regras são deliberadamente curtas. A ideia é reduzir ambiguidade operacional, não criar um processo pesado.
+        </p>
+      </div>
+      <div class="rules-grid">
+        <article class="rule">
+          <div class="label label-structured">Regra 1</div>
+          <h3>O que o backend executa deve existir em formato estruturado</h3>
+          <p>
+            Se a informação precisa dirigir comportamento de runtime, ela deve estar disponível para leitura estável pelo backend.
+          </p>
+        </article>
+        <article class="rule">
+          <div class="label label-document">Regra 2</div>
+          <h3>Documento não é substituto de publicação operacional</h3>
+          <p>
+            Atualizar markdown sem atualizar a fonte estruturada correspondente é aceitável para explicação, não para mudar regra operacional.
+          </p>
+        </article>
+        <article class="rule">
+          <div class="label label-warning">Regra 3</div>
+          <h3>Publicar em duas camadas quando a informação tem dois usos</h3>
+          <p>
+            Primeiro publicar a versão operacional. Depois publicar a versão textual que o RAG e os utilizadores precisam ler.
+          </p>
+        </article>
+        <article class="rule">
+          <div class="label label-structured">Regra 4</div>
+          <h3>Validar alinhamento sempre que houver mudança relevante</h3>
+          <p>
+            Mudanças em conteúdo, preços, regras ou cobertura do tenant pedem uma verificação explícita de alinhamento entre runtime e documentação.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section id="resumo">
+      <div class="section-head">
+        <div class="section-kicker">Resumo prático</div>
+        <h2>Como alimentar o sistema sem voltar a remendar a estrutura depois</h2>
+        <p>
+          Use este resumo como regra operacional curta para qualquer expansão futura da base de conhecimento do tenant.
+        </p>
+      </div>
+      <div class="summary-grid">
+        <article class="summary-card">
+          <h3>1. Decidir</h3>
+          <p>
+            Pergunte primeiro: esta informação é explicativa ou operacional? Se for operacional, ela precisa de uma fonte estruturada.
+          </p>
+        </article>
+        <article class="summary-card">
+          <h3>2. Publicar</h3>
+          <p>
+            Atualize a fonte estruturada usada pelo backend e só depois reflita o mesmo conteúdo nos documentos do tenant.
+          </p>
+        </article>
+        <article class="summary-card">
+          <h3>3. Validar</h3>
+          <p>
+            Reingira documentos quando necessário, mas confirme sempre que a mudança textual não está a substituir indevidamente a verdade operacional.
+          </p>
+        </article>
+      </div>
+      <div class="refs">
+        <a href="TENANTS.md">TENANTS.md</a>
+        <a href="INGEST.md">INGEST.md</a>
+        <a href="ENGINE.md">ENGINE.md</a>
+        <a href="RUNTIME-FLOWS.md">RUNTIME-FLOWS.md</a>
+      </div>
+    </section>
+
+    <footer>
+      Documento visual enxuto para alinhamento operacional. Para detalhes do projeto, usar os guias de configuração,
+      ingestão e runtime já existentes em docs.
+    </footer>
+  </main>
+</body>
+</html>

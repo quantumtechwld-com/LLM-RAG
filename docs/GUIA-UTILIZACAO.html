@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Grupo Saúde Plus — Guia de Utilização do Assistente e Painel Admin</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #f8fafc;
+      color: #1e293b;
+      line-height: 1.7;
+    }
+
+    header {
+      background: linear-gradient(135deg, #005b99 0%, #0284c7 100%);
+      color: white;
+      padding: 2.5rem 2rem;
+      text-align: center;
+    }
+    header h1 { font-size: 2rem; font-weight: 700; }
+    header p  { margin-top: .5rem; opacity: .85; font-size: 1rem; }
+
+    nav {
+      background: white;
+      border-bottom: 1px solid #e2e8f0;
+      padding: .75rem 2rem;
+      display: flex;
+      gap: 1.5rem;
+      flex-wrap: wrap;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    nav a {
+      text-decoration: none;
+      color: #0284c7;
+      font-size: .875rem;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    nav a:hover { text-decoration: underline; }
+
+    main { max-width: 900px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+
+    section {
+      background: white;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 2rem;
+      margin-bottom: 2rem;
+    }
+
+    h2 {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 1rem;
+      padding-bottom: .5rem;
+      border-bottom: 2px solid #e0f2fe;
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+    }
+
+    h3 {
+      font-size: 1rem;
+      font-weight: 600;
+      color: #1e40af;
+      margin: 1.5rem 0 .5rem;
+    }
+
+    p { margin-bottom: .75rem; }
+    p:last-child { margin-bottom: 0; }
+
+    ul, ol {
+      padding-left: 1.25rem;
+      margin-bottom: .75rem;
+    }
+    li { margin-bottom: .35rem; }
+
+    .tip {
+      background: #f0f9ff;
+      border-left: 4px solid #0284c7;
+      border-radius: 0 8px 8px 0;
+      padding: .75rem 1rem;
+      margin: 1rem 0;
+      font-size: .9rem;
+    }
+    .tip strong { color: #0369a1; }
+
+    .warning {
+      background: #fff7ed;
+      border-left: 4px solid #f97316;
+      border-radius: 0 8px 8px 0;
+      padding: .75rem 1rem;
+      margin: 1rem 0;
+      font-size: .9rem;
+    }
+    .warning strong { color: #c2410c; }
+
+    .success {
+      background: #f0fdf4;
+      border-left: 4px solid #22c55e;
+      border-radius: 0 8px 8px 0;
+      padding: .75rem 1rem;
+      margin: 1rem 0;
+      font-size: .9rem;
+    }
+    .success strong { color: #15803d; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: .9rem;
+      margin: 1rem 0;
+    }
+    th {
+      background: #f1f5f9;
+      padding: .6rem .75rem;
+      text-align: left;
+      font-weight: 600;
+      color: #475569;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    td {
+      padding: .6rem .75rem;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+
+    .badge {
+      display: inline-block;
+      padding: .15rem .5rem;
+      border-radius: 999px;
+      font-size: .75rem;
+      font-weight: 600;
+    }
+    .badge-blue   { background: #dbeafe; color: #1d4ed8; }
+    .badge-green  { background: #dcfce7; color: #15803d; }
+    .badge-orange { background: #ffedd5; color: #c2410c; }
+    .badge-gray   { background: #f1f5f9; color: #475569; }
+
+    .step {
+      display: flex;
+      gap: 1rem;
+      align-items: flex-start;
+      margin-bottom: .75rem;
+    }
+    .step-num {
+      min-width: 28px;
+      height: 28px;
+      background: #005b99;
+      color: #e0f2fe;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: .8rem;
+      font-weight: 700;
+      margin-top: .1rem;
+    }
+    .step-content { flex: 1; }
+
+    .tab-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+      gap: .75rem;
+      margin: 1rem 0;
+    }
+    .tab-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: .75rem 1rem;
+      font-size: .875rem;
+    }
+    .tab-card strong { display: block; color: #0f172a; margin-bottom: .2rem; }
+    .tab-card span { color: #64748b; font-size: .8rem; }
+
+    .divider { border: none; border-top: 1px solid #e2e8f0; margin: 1.5rem 0; }
+
+    footer {
+      text-align: center;
+      padding: 2rem;
+      font-size: .8rem;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Guia de Utilização — Assistente Virtual Ana &amp; Painel Admin</h1>
+  <p>Grupo Saúde Plus &nbsp;|&nbsp; Para utentes e gestores</p>
+</header>
+
+<nav>
+  <a href="#intro">Introdução</a>
+  <a href="#chat">Chat com a Ana</a>
+  <a href="#admin-acesso">Acesso ao Admin</a>
+  <a href="#admin-consultas">Consultas</a>
+  <a href="#admin-espera">Lista de Espera</a>
+  <a href="#admin-analytics">Analytics</a>
+  <a href="#admin-feedback">Feedback</a>
+  <a href="#admin-conhecimento">Base de Conhecimento</a>
+  <a href="#faq">Dúvidas Frequentes</a>
+</nav>
+
+<main>
+
+  <!-- ── INTRODUÇÃO ── -->
+  <section id="intro">
+    <h2>📋 O que é este sistema?</h2>
+    <p>
+      O sistema é composto por duas partes complementares:
+    </p>
+    <ul>
+      <li><strong>Assistente Virtual Ana</strong> — o chat disponível no site do Grupo Saúde Plus, onde qualquer utente pode conversar, obter informações e marcar consultas.</li>
+      <li><strong>Painel Admin</strong> — área reservada à equipa interna do Grupo Saúde Plus, onde os gestores acompanham consultas, analisam dados, gerem o feedback dos utentes e actualizam a informação disponibilizada pela Ana.</li>
+    </ul>
+    <div class="tip">
+      <strong>💡 Nota:</strong> A Ana aprende com a informação que os gestores introduzem. Quanto mais actualizada estiver a base de conhecimento, mais precisa e útil será a resposta aos utentes.
+    </div>
+  </section>
+
+  <!-- ── CHAT ── -->
+  <section id="chat">
+    <h2>💬 Como usar o Chat com a Ana</h2>
+
+    <h3>Para o utente — o que pode perguntar</h3>
+    <p>A Ana está preparada para responder a questões como:</p>
+    <ul>
+      <li>Moradas e horários das quatro unidades clínicas</li>
+      <li>Informações sobre especialidades médicas e serviços</li>
+      <li>Procedimentos de marcação de consultas e exames</li>
+      <li>Preços por especialidade (Particular, ADSE, Seguro)</li>
+      <li>Seguros e subsistemas aceites (ADSE, Médis, Fidelidade, etc.)</li>
+      <li>Preparação necessária para análises e exames de diagnóstico</li>
+      <li>Funcionamento da Consulta Aberta</li>
+      <li>Informações sobre laboratório e resultados online</li>
+    </ul>
+
+    <hr class="divider"/>
+
+    <h3>Marcar uma consulta através do chat</h3>
+    <p>A Ana solicita sempre <strong>nome completo e número de telemóvel</strong> antes de qualquer operação. A identidade é verificada por código OTP enviado por SMS antes de mostrar ou processar qualquer dado.</p>
+
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-content">Diga à Ana a especialidade pretendida. A Ana pede o seu <strong>nome completo</strong> e o seu <strong>número de telemóvel</strong> (com indicativo, ex: +351 912 345 678).</div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-content">
+        A Ana envia um <strong>código de verificação OTP</strong> por SMS para o número indicado via Twilio Verify. Deve introduzir o código de 6 dígitos recebido no chat para confirmar a identidade antes de prosseguir.
+        <ul style="margin-top:.4rem">
+          <li><strong>Código correcto:</strong> identidade confirmada, prossegue com a marcação.</li>
+          <li><strong>Código incorreto ou expirado:</strong> a Ana pede um novo código (pode reenviar).</li>
+          <li><strong>Primeira vez:</strong> regista os dados e prossegue normalmente após OTP válido.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-content">A Ana apresenta as <strong>quatro unidades disponíveis</strong> e pergunta qual prefere:
+        <ul style="margin-top:.4rem">
+          <li><strong>Unidade Central</strong> — Lisboa (Av. da República, 45)</li>
+          <li><strong>Unidade Norte</strong> — Porto (R. de Santa Catarina, 210)</li>
+          <li><strong>Unidade Sul</strong> — Setúbal (Praça do Bocage, 8)</li>
+          <li><strong>Unidade Oeste</strong> — Cascais (Av. Marginal, 155)</li>
+        </ul>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-content">Após escolher a unidade, a Ana confirma a <strong>morada completa e o horário de funcionamento</strong> dessa unidade.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">5</div>
+      <div class="step-content">Indique a data pretendida. A Ana apresenta os horários disponíveis.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">6</div>
+      <div class="step-content">Escolha o horário. A Ana confirma a marcação, apresenta o <strong>número de identificação da consulta</strong> e a unidade escolhida. Guarde o ID — serve para cancelar se necessário.</div>
+    </div>
+
+    <div class="warning">
+      <strong>⚠️ Verificação obrigatória:</strong> É sempre necessário validar a identidade por código OTP antes de qualquer operação com dados pessoais. Não é um erro — é uma proteção dos seus dados (RGPD Art. 5).
+    </div>
+
+    <hr class="divider"/>
+
+    <h3>Cancelar uma consulta</h3>
+    <p>O processo de cancelamento exige a mesma verificação de identidade.</p>
+
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-content">Diga <em>"Quero cancelar a minha consulta"</em>. A Ana pede o <strong>nome completo</strong> e o <strong>número de telemóvel</strong>.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-content">A Ana envia um código OTP por SMS para o número indicado. Após verificação, se os dados coincidem com uma consulta activa, o processo prossegue.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-content">Com identidade confirmada, a Ana lista as suas consultas activas para que escolha qual cancelar.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-content">Confirme a consulta a cancelar. A Ana processa o cancelamento e o horário fica disponível.</div>
+    </div>
+
+    <div class="tip">
+      <strong>💡 Cancelamento rápido:</strong> Se tiver o número de identificação da consulta, pode indicá-lo directamente para cancelar sem mais passos.
+    </div>
+
+    <hr class="divider"/>
+
+    <h3>Avaliar a resposta da Ana — Botões 👍 e 👎</h3>
+    <p>
+      Após cada resposta, aparecem dois botões de avaliação. Use-os para dar a sua opinião:
+    </p>
+    <table>
+      <tr>
+        <th>Botão</th>
+        <th>Quando usar</th>
+      </tr>
+      <tr>
+        <td><span class="badge badge-green">👍 Útil</span></td>
+        <td>A resposta foi clara, correcta e resolveu a sua dúvida.</td>
+      </tr>
+      <tr>
+        <td><span class="badge badge-orange">👎 Não útil</span></td>
+        <td>A resposta foi incompleta, errada ou não correspondeu ao que perguntou.</td>
+      </tr>
+    </table>
+    <p>Esta avaliação é anónima e ajuda a equipa do Grupo Saúde Plus a melhorar o assistente.</p>
+
+    <hr class="divider"/>
+
+    <h3>O que a Ana não faz</h3>
+    <div class="warning">
+      <strong>⚠️ Importante:</strong> A Ana <strong>não fornece diagnósticos médicos</strong> nem interpreta resultados de exames. Em situações de emergência, indica sempre o <strong>112</strong>. Para falar com um operador humano, diga "quero falar com uma pessoa".
+    </div>
+  </section>
+
+  <!-- ── ACESSO AO ADMIN ── -->
+  <section id="admin-acesso">
+    <h2>🔐 Acesso ao Painel Admin</h2>
+
+    <h3>Como entrar</h3>
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-content">Abra o endereço do painel no browser: <strong>demo.quantumtechwld.com/cmp/admin</strong></div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-content">Introduza o seu <strong>email registado</strong> e clique em "Enviar código". Vai receber um <strong>código de acesso</strong> nesse email — introduza-o no formulário para entrar.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-content">Após autenticar, verá o painel com os separadores (tabs) no topo.</div>
+    </div>
+
+    <div class="tip">
+      <strong>💡 Sessão:</strong> O acesso mantém-se activo durante a sessão do browser. Ao fechar o browser ou usar uma aba nova, é necessário autenticar de novo.
+    </div>
+
+    <div class="tip">
+      <strong>⏱️ Limite de pedidos de código:</strong> por segurança, só é possível pedir <strong>5 códigos de acesso a cada 15 minutos</strong>, por ligação de internet (endereço IP) — não por pessoa. Se várias pessoas da equipa usam o <strong>mesmo computador ou a mesma rede</strong> (ex.: wi-fi da clínica) para aceder ao painel de forma alternada, esse limite é <strong>partilhado entre todas elas</strong>. Se aparecer a mensagem "demasiados pedidos" ("Too many requests"), aguardem os 15 minutos completos antes de tentar novamente — pedir logo a seguir não ajuda e conta como mais uma tentativa.
+    </div>
+
+    <hr class="divider"/>
+
+    <h3>Os cinco separadores do Admin</h3>
+    <div class="tab-grid">
+      <div class="tab-card">
+        <strong>Consultas</strong>
+        <span>Ver e gerir todas as consultas agendadas</span>
+      </div>
+      <div class="tab-card">
+        <strong>Lista de Espera</strong>
+        <span>Utentes à espera de vaga</span>
+      </div>
+      <div class="tab-card">
+        <strong>Analytics</strong>
+        <span>Estatísticas de utilização</span>
+      </div>
+      <div class="tab-card">
+        <strong>Feedback</strong>
+        <span>Avaliações dos utentes ao chat</span>
+      </div>
+      <div class="tab-card">
+        <strong>Base de Conhecimento</strong>
+        <span>Informação que a Ana usa para responder</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── CONSULTAS ── -->
+  <section id="admin-consultas">
+    <h2>📅 Separador — Consultas</h2>
+    <p>Neste separador vê todas as consultas marcadas através do assistente. Pode filtrar por período e estado.</p>
+
+    <h3>Filtros disponíveis</h3>
+    <table>
+      <tr>
+        <th>Filtro</th>
+        <th>Para que serve</th>
+      </tr>
+      <tr>
+        <td><strong>De / Até</strong></td>
+        <td>Selecciona o intervalo de datas a visualizar. Por omissão mostra o dia actual.</td>
+      </tr>
+      <tr>
+        <td><strong>Status</strong></td>
+        <td>Filtra por: Todas, Agendada, Atendida, Falta, Cancelada.</td>
+      </tr>
+      <tr>
+        <td><strong>Actualizar</strong></td>
+        <td>Recarrega a lista com os filtros aplicados.</td>
+      </tr>
+    </table>
+
+    <h3>O que significa cada coluna</h3>
+    <table>
+      <tr>
+        <th>Coluna</th>
+        <th>Descrição</th>
+      </tr>
+      <tr>
+        <td>Paciente</td>
+        <td>Nome do utente que marcou.</td>
+      </tr>
+      <tr>
+        <td>Data / Hora</td>
+        <td>Data e hora da consulta agendada.</td>
+      </tr>
+      <tr>
+        <td>Telefone</td>
+        <td>Número fornecido pelo utente para contacto.</td>
+      </tr>
+      <tr>
+        <td>Status</td>
+        <td>Estado actual da consulta (ver tabela abaixo).</td>
+      </tr>
+      <tr>
+        <td>Risco</td>
+        <td>Indicador automático de probabilidade de falta (Alto / Médio). Passe o rato por cima para ver os factores.</td>
+      </tr>
+      <tr>
+        <td>Acções</td>
+        <td>Botões para actualizar o estado da consulta.</td>
+      </tr>
+    </table>
+
+    <h3>Estados de uma consulta</h3>
+    <table>
+      <tr>
+        <th>Estado</th>
+        <th>Significado</th>
+      </tr>
+      <tr>
+        <td><span class="badge badge-blue">Agendada</span></td>
+        <td>Consulta marcada, ainda por realizar.</td>
+      </tr>
+      <tr>
+        <td><span class="badge badge-green">Atendida</span></td>
+        <td>Utente compareceu e foi atendido.</td>
+      </tr>
+      <tr>
+        <td><span class="badge badge-orange">Falta</span></td>
+        <td>Utente não compareceu sem aviso.</td>
+      </tr>
+      <tr>
+        <td><span class="badge badge-gray">Cancelada</span></td>
+        <td>Consulta cancelada (pelo utente ou pela clínica).</td>
+      </tr>
+    </table>
+
+    <h3>Como registar o resultado de uma consulta</h3>
+    <p>Na coluna "Acções", para consultas com estado <strong>Agendada</strong>, estão disponíveis três botões:</p>
+    <ul>
+      <li><strong>Atendida</strong> — o utente compareceu.</li>
+      <li><strong>Falta</strong> — o utente não apareceu.</li>
+      <li><strong>Cancelar</strong> — a consulta foi cancelada.</li>
+    </ul>
+
+    <div class="tip">
+      <strong>💡 Risco de falta:</strong> O sistema calcula automaticamente a probabilidade de um utente faltar com base no histórico. Um badge <strong>Risco Alto</strong> ou <strong>Risco Médio</strong> aparece na coluna Risco — passe o rato por cima para ver os factores considerados. Use esta informação para contactar proactivamente o utente e confirmar a presença.
+    </div>
+  </section>
+
+  <!-- ── LISTA DE ESPERA ── -->
+  <section id="admin-espera">
+    <h2>⏳ Separador — Lista de Espera</h2>
+    <p>Mostra os utentes que pediram para ser contactados quando houver disponibilidade para uma determinada especialidade ou data.</p>
+
+    <h3>O que ver neste separador</h3>
+    <table>
+      <tr>
+        <th>Coluna</th>
+        <th>Descrição</th>
+      </tr>
+      <tr>
+        <td>Paciente</td>
+        <td>Nome do utente em lista de espera.</td>
+      </tr>
+      <tr>
+        <td>Telefone</td>
+        <td>Contacto para notificação quando houver vaga.</td>
+      </tr>
+      <tr>
+        <td>Data Pref.</td>
+        <td>Data preferida pelo utente (se indicada).</td>
+      </tr>
+      <tr>
+        <td>Status</td>
+        <td><span class="badge badge-orange">À espera</span> — aguarda vaga &nbsp;|&nbsp; <span class="badge badge-blue">Notificado</span> — foi contactado &nbsp;|&nbsp; <span class="badge badge-green">Marcado</span> — consulta confirmada.</td>
+      </tr>
+      <tr>
+        <td>Registado em</td>
+        <td>Data e hora em que o utente entrou na lista de espera.</td>
+      </tr>
+    </table>
+
+    <div class="tip">
+      <strong>💡 Fluxo recomendado:</strong> Quando surgir disponibilidade, contacte o utente pelo telefone indicado e proceda à marcação através do chat ou directamente no sistema. Após a marcação, o estado actualiza-se automaticamente para <strong>Marcado</strong>.
+    </div>
+  </section>
+
+  <!-- ── ANALYTICS ── -->
+  <section id="admin-analytics">
+    <h2>📊 Separador — Analytics</h2>
+    <p>Visão geral da actividade do assistente virtual. Útil para acompanhar a utilização e identificar picos de procura.</p>
+
+    <h3>Informações disponíveis</h3>
+    <table>
+      <tr>
+        <th>Indicador</th>
+        <th>O que mostra</th>
+      </tr>
+      <tr>
+        <td>Total de conversas</td>
+        <td>Número total de sessões de chat iniciadas.</td>
+      </tr>
+      <tr>
+        <td>Conversas dos últimos 7 dias</td>
+        <td>Gráfico de barras com o número de conversas por dia na última semana.</td>
+      </tr>
+      <tr>
+        <td>Consultas por estado</td>
+        <td>Distribuição de todas as consultas (Agendadas, Atendidas, Faltas, Canceladas).</td>
+      </tr>
+      <tr>
+        <td>Lista de espera</td>
+        <td>Total de utentes actualmente em espera.</td>
+      </tr>
+    </table>
+
+    <div class="tip">
+      <strong>💡 Dica de gestão:</strong> Um número elevado de faltas pode indicar que os utentes precisam de ser contactados por telefone antes da consulta. Um número reduzido de conversas pode indicar que o chat não está suficientemente visível no site.
+    </div>
+  </section>
+
+  <!-- ── FEEDBACK ── -->
+  <section id="admin-feedback">
+    <h2>💬 Separador — Feedback</h2>
+    <p>Recolha todas as avaliações 👍 e 👎 que os utentes deram às respostas da Ana. Permite identificar onde o assistente está a falhar e que informação precisa de ser melhorada.</p>
+
+    <h3>Como ler o feedback</h3>
+    <p>Cada cartão de feedback mostra:</p>
+    <ul>
+      <li>A <strong>pergunta</strong> que o utente fez.</li>
+      <li>A <strong>resposta</strong> que a Ana deu.</li>
+      <li>O <strong>botão</strong> que o utente carregou (👍 ou 👎).</li>
+      <li>A <strong>data e hora</strong> da interacção.</li>
+      <li>As <strong>Fontes RAG</strong> — os documentos da base de conhecimento que a Ana consultou para elaborar essa resposta (badges azuis com o nome do ficheiro). Se aparecer o badge vermelho <strong>"Sem contexto RAG"</strong>, significa que a Ana respondeu sem qualquer base de conhecimento — sinal forte de que falta documentação sobre esse tema.</li>
+    </ul>
+
+    <h3>Filtro "Só gaps de conhecimento"</h3>
+    <p>Activa o filtro para ver apenas os feedbacks negativos (👎) marcados como <em>gap</em>. Um gap é uma pergunta para a qual a Ana não soube responder adequadamente — e que, por isso, merece atenção prioritária.</p>
+
+    <h3>Marcar um gap de conhecimento</h3>
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-content">Identifique um feedback negativo (👎) onde a resposta da Ana foi claramente insuficiente ou errada. Preste atenção especial aos cartões com o badge <strong>"Sem contexto RAG"</strong> — indicam que a Ana não encontrou nenhum documento relevante para responder.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-content">Clique no botão <strong>"Marcar gap"</strong> nesse cartão.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-content">O cartão fica assinalado com o badge <strong>Gap ✓</strong>. Em simultâneo, o sistema cria automaticamente um rascunho de documento na aba <strong>Base de Conhecimento → Documentos</strong> com a pergunta e a resposta dada como contexto.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-content">Aceda à aba <strong>Base de Conhecimento → Rascunhos</strong> e localize o rascunho com o título <strong>"Gap: [pergunta]"</strong>. Edite-o com a resposta correcta e clique em <strong>Aprovar</strong>. O novo conhecimento fica imediatamente disponível para a Ana.</div>
+    </div>
+
+    <div class="success">
+      <strong>✅ Ciclo completo:</strong> Utente avalia negativamente → Admin marca gap → Sistema cria rascunho → Gestor de conhecimento enriquece e aprova → Ana responde melhor na próxima vez.
+    </div>
+
+    <div class="success">
+      <strong>✅ Boas práticas:</strong> Faça uma revisão semanal do feedback negativo, com foco nos cartões marcados como "Sem contexto RAG" — esses indicam lacunas estruturais na base de conhecimento. Cada gap resolvido melhora directamente a qualidade das respostas da Ana.
+    </div>
+  </section>
+
+  <!-- ── BASE DE CONHECIMENTO ── -->
+  <section id="admin-conhecimento">
+    <h2>📚 Separador — Base de Conhecimento</h2>
+    <p>
+      É aqui que a equipa mantém actualizada a informação que a Ana usa para responder aos utentes.
+      Este separador tem três secções: <strong>Tabela de Preços</strong>, <strong>Rascunhos</strong> e <strong>Fontes Activas</strong>.
+    </p>
+
+    <hr class="divider"/>
+
+    <h3>📋 Tabela de Preços</h3>
+    <p>Permite manter actualizada a tabela de preços por especialidade, que a Ana consulta quando um utente pergunta sobre valores.</p>
+
+    <h4 style="font-size:.9rem;font-weight:600;color:#374151;margin:.75rem 0 .35rem;">Como actualizar os preços</h4>
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-content">Clique em <strong>"+ Adicionar linha"</strong> para criar uma nova especialidade.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-content">Preencha os campos: <strong>Especialidade</strong>, <strong>Particular (€)</strong>, <strong>ADSE (€)</strong>, <strong>Seguro (€)</strong> e, opcionalmente, <strong>Notas</strong>.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-content">Para remover uma linha, clique no <strong>✕</strong> no final da linha.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-content">Quando terminar, clique em <strong>"Guardar"</strong>. O sistema actualiza automaticamente a informação disponível para o assistente.</div>
+    </div>
+
+    <div class="tip">
+      <strong>💡 Importante:</strong> Após guardar, a Ana começa a usar os novos preços imediatamente nas respostas seguintes. Não é necessário fazer mais nada.
+    </div>
+
+    <hr class="divider"/>
+
+    <h3>📄 Rascunhos</h3>
+    <p>
+      Permite submeter novos documentos de conteúdo — protocolos, procedimentos, informações sobre serviços — que a Ana passará a consultar nas respostas.
+      O processo tem duas fases: <strong>submissão</strong> e <strong>aprovação</strong> (pelo responsável de conhecimento).
+      Os rascunhos criados automaticamente a partir de gaps de conhecimento também aparecem aqui.
+    </p>
+
+    <h4 style="font-size:.9rem;font-weight:600;color:#374151;margin:.75rem 0 .35rem;">Fase 1 — Submeter um novo documento</h4>
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-content">Escreva um <strong>Título</strong> descritivo para o documento (ex: "Protocolo de Triagem 2025").</div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-content">Cole ou escreva o <strong>Conteúdo</strong> do documento na caixa de texto. Pode ser texto corrido, listas, tabelas — desde que seja texto.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-content">Clique em <strong>"Submeter para revisão"</strong>. O sistema analisa o conteúdo e confirma a submissão com o número de secções criadas.</div>
+    </div>
+
+    <div class="warning">
+      <strong>⚠️ Atenção:</strong> O documento submetido <strong>não fica disponível imediatamente</strong> para a Ana. Fica em estado de rascunho até ser aprovado pelo responsável de conhecimento.
+    </div>
+
+    <h4 style="font-size:.9rem;font-weight:600;color:#374151;margin:1.25rem 0 .35rem;">Fase 2 — Rever e aprovar (responsável de conhecimento)</h4>
+    <p>Na secção "Rascunhos pendentes de aprovação", cada documento submetido aparece com:</p>
+    <ul>
+      <li>O título e número de secções criadas.</li>
+      <li>Quem submeteu e quando.</li>
+      <li>Um campo de <strong>teste de perguntas</strong>.</li>
+    </ul>
+
+    <h4 style="font-size:.9rem;font-weight:600;color:#374151;margin:.75rem 0 .35rem;">Como testar antes de aprovar</h4>
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-content">No campo de texto do rascunho, escreva uma pergunta que um utente poderia colocar sobre o tema desse documento.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-content">Clique em <strong>"Testar"</strong> (ou prima Enter). O sistema mostra as secções do documento mais relevantes para essa pergunta, com uma pontuação de relevância.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-content">
+        Interprete a pontuação:
+        <ul style="margin-top:.35rem">
+          <li><span class="badge badge-green">Verde (≥ 70%)</span> — o conteúdo responde bem à pergunta.</li>
+          <li><span class="badge badge-orange">Amarelo (40–69%)</span> — resposta parcial; considere melhorar o documento.</li>
+          <li><span class="badge badge-gray">Cinzento (&lt; 40%)</span> — pouca relevância para essa pergunta.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-content">Se o conteúdo estiver correcto e completo, clique em <strong>"Aprovar"</strong>. A Ana passa a usar o documento imediatamente.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">5</div>
+      <div class="step-content">Se o conteúdo precisar de revisão, clique em <strong>"Rejeitar"</strong>. O documento é eliminado e o gestor que o submeteu terá de fazer uma nova versão.</div>
+    </div>
+
+    <div class="success">
+      <strong>✅ Boas práticas:</strong> Teste sempre com pelo menos 2 ou 3 perguntas diferentes antes de aprovar. Isso garante que o documento cobre os temas esperados e que a Ana irá usá-lo correctamente.
+    </div>
+
+    <hr class="divider"/>
+
+    <h3>🗂️ Fontes Activas</h3>
+    <p>
+      Lista todos os documentos actualmente publicados na base de conhecimento da Ana — incluindo os ficheiros ingeridos originalmente e os documentos aprovados pelos gestores.
+      Esta secção permite <strong>corrigir ou substituir</strong> qualquer fonte existente sem deixar informação contraditória no sistema.
+    </p>
+
+    <div class="tip">
+      <strong>💡 Quando usar:</strong> Sempre que uma fonte existente tiver informação desactualizada ou incorrecta — por exemplo, serviços que a clínica já não oferece, preços antigos em texto livre, ou procedimentos alterados.
+    </div>
+
+    <h4 style="font-size:.9rem;font-weight:600;color:#374151;margin:.75rem 0 .35rem;">Como substituir uma fonte</h4>
+    <div class="step">
+      <div class="step-num">1</div>
+      <div class="step-content">Localize a fonte que pretende corrigir na lista. Cada entrada mostra o nome, número de secções e uma prévia do conteúdo.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">2</div>
+      <div class="step-content">Clique em <strong>"Substituir"</strong>. Abre-se uma área de edição com um aviso a indicar quantas secções serão substituídas.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">3</div>
+      <div class="step-content">Cole o conteúdo corrigido na caixa de texto e clique em <strong>"Submeter substituição para revisão"</strong>.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">4</div>
+      <div class="step-content">O rascunho de substituição aparece automaticamente em <strong>Rascunhos</strong>. O responsável de conhecimento testa e aprova.</div>
+    </div>
+    <div class="step">
+      <div class="step-num">5</div>
+      <div class="step-content">Ao aprovar, o sistema <strong>elimina as secções antigas</strong> e publica as novas — sem sobreposição nem conflito de informação.</div>
+    </div>
+
+    <div class="warning">
+      <strong>⚠️ Importante:</strong> Não adicione um novo documento para corrigir outro já existente — isso cria informação contraditória e a Ana pode responder erradamente. Use sempre <strong>Fontes Activas → Substituir</strong> para correcções.
+    </div>
+  </section>
+
+  <!-- ── FAQ ── -->
+  <section id="faq">
+    <h2>❓ Dúvidas Frequentes</h2>
+
+    <h3>A Ana pode marcar consultas para qualquer especialidade?</h3>
+    <p>A Ana agenda consultas de acordo com a disponibilidade que existe no sistema. Se não houver horários disponíveis para uma especialidade, indica ao utente que deverá contactar o call center directamente (<strong>958 300 000</strong>).</p>
+
+    <h3>O que acontece se a identidade não for verificada?</h3>
+    <p>Se o nome e o número de telemóvel fornecidos não corresponderem ao registo, a Ana interrompe o processo e não mostra nem altera nenhum dado. O utente é encaminhado para o contacto directo com a clínica: <strong>958 300 000</strong>.</p>
+
+    <h3>O que acontece quando um utente marca pela primeira vez?</h3>
+    <p>A Ana identifica que é um novo utente, informa-o e recolhe o número de telemóvel. A partir desse momento, o utente fica registado no sistema com o histórico de consultas. Nas marcações seguintes, a Ana reconhece o nome e confirma o número já guardado — o utente apenas confirma ou corrige se mudou de número.</p>
+
+    <h3>E se o utente mudar de número de telemóvel?</h3>
+    <p>Por razões de segurança, se o número fornecido não coincidir com o registado, o sistema cria um novo registo independente. Para actualizar o número de contacto, o utente deverá contactar directamente a clínica pelo <strong>958 300 000</strong>.</p>
+
+    <h3>O utente não recebeu confirmação da marcação — o que aconteceu?</h3>
+    <p>A confirmação é apresentada no próprio chat, no final da conversa, com o número de identificação da consulta e a unidade clínica escolhida. Se o utente saiu do chat antes de a ver, pode confirmar ligando para o <strong>958 300 000</strong>.</p>
+
+    <h3>Posso ver no Admin uma consulta marcada há mais de 30 dias?</h3>
+    <p>Sim. Basta ajustar o filtro "De" para uma data mais antiga e clicar em "Actualizar".</p>
+
+    <h3>O que acontece se eu rejeitar um documento?</h3>
+    <p>O documento é eliminado permanentemente. O gestor que o submeteu terá de criar e submeter uma nova versão com as correcções necessárias.</p>
+
+    <h3>Posso actualizar um documento já aprovado?</h3>
+    <p>Sim. Aceda a <strong>Base de Conhecimento → Fontes Activas</strong>, localize o documento e clique em <strong>"Substituir"</strong>. Cole o conteúdo corrigido, submeta e aprove o rascunho resultante. As secções antigas são eliminadas automaticamente ao aprovar — sem conflito de informação.</p>
+
+    <h3>O que são os "gaps de conhecimento" no Feedback?</h3>
+    <p>São perguntas para as quais a Ana não soube responder bem. Ao marcar um feedback negativo como gap, assinala à equipa que esse tema precisa de ser reforçado na base de conhecimento — ou criando um novo documento, ou melhorando a tabela de preços.</p>
+
+    <h3>Com que frequência devo actualizar a Base de Conhecimento?</h3>
+    <p>Sempre que houver alterações de preços, horários, serviços ou procedimentos. Recomenda-se também uma revisão mensal dos feedbacks negativos para identificar temas em falta.</p>
+
+    <h3>A Ana responde em inglês?</h3>
+    <p>A Ana responde em português europeu. Se um utente escrever em inglês, a Ana pode responder em inglês, mas está optimizada para interacções em português.</p>
+  </section>
+
+</main>
+
+<footer>
+  Grupo Saúde Plus &nbsp;·&nbsp; Guia de Utilização do Assistente Virtual Ana e Painel Admin &nbsp;·&nbsp; Versão 2.1 — 14 de Julho de 2026
+</footer>
+
+</body>
+</html>

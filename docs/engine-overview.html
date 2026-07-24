@@ -1,0 +1,1208 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demo Engine — Visão Completa do Sistema</title>
+  <style>
+    :root {
+      --bg:          #f8fafc;
+      --surface:     #ffffff;
+      --surface-2:   #f1f5f9;
+      --border:      #e2e8f0;
+      --border-s:    #cbd5e1;
+      --text:        #0f172a;
+      --text-m:      #475569;
+      --text-l:      #94a3b8;
+      --accent:      #4f46e5;
+      --accent-l:    #e0e7ff;
+      --green:       #16a34a;
+      --green-l:     #dcfce7;
+      --amber:       #d97706;
+      --amber-l:     #fef3c7;
+      --red:         #dc2626;
+      --red-l:       #fee2e2;
+      --code-bg:     #1e293b;
+      --code-fg:     #e2e8f0;
+      --r:           10px;
+      --shadow:      0 1px 3px rgba(0,0,0,.08),0 1px 2px rgba(0,0,0,.05);
+      --shadow-m:    0 4px 12px rgba(0,0,0,.08);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      font-size: 15px;
+      line-height: 1.65;
+      color: var(--text);
+      background: var(--bg);
+    }
+
+    /* ── TOP NAV ──────────────────────────────────────────────────── */
+    .topnav {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(255,255,255,.96);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      height: 52px;
+      display: flex; align-items: center;
+      padding: 0 2rem;
+      gap: 0;
+    }
+    .topnav-brand {
+      display: flex; align-items: center; gap: .5rem;
+      font-weight: 700; font-size: 14px; margin-right: 1.5rem;
+      white-space: nowrap; text-decoration: none; color: var(--text);
+    }
+    .topnav-brand span {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: block;
+    }
+    .topnav a {
+      color: var(--text-m); text-decoration: none; font-size: 13px;
+      padding: 0 .75rem; height: 52px;
+      display: flex; align-items: center;
+      border-bottom: 2px solid transparent;
+      transition: color .15s, border-color .15s;
+      white-space: nowrap;
+    }
+    .topnav a:hover { color: var(--text); border-bottom-color: var(--border-s); }
+
+    /* ── LAYOUT ───────────────────────────────────────────────────── */
+    main { max-width: 1080px; margin: 0 auto; padding: 3.5rem 2rem 6rem; }
+
+    section { margin-bottom: 5rem; scroll-margin-top: 68px; }
+
+    .sec-label {
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: .1em; color: var(--accent); margin-bottom: .4rem;
+    }
+    h1 { font-size: 2.25rem; font-weight: 800; line-height: 1.15; margin-bottom: .75rem; }
+    h2 { font-size: 1.4rem; font-weight: 700; margin-bottom: 1rem; }
+    h3 { font-size: 1rem; font-weight: 600; margin-bottom: .6rem; }
+    p  { color: var(--text-m); margin-bottom: .75rem; max-width: 72ch; }
+
+    hr { border: none; border-top: 1px solid var(--border); margin: 2.5rem 0; }
+
+    /* ── BADGE ─────────────────────────────────────────────────────── */
+    .badge {
+      display: inline-flex; align-items: center; gap: .35rem;
+      padding: .2rem .65rem; border-radius: 999px;
+      font-size: 12px; font-weight: 600; white-space: nowrap;
+    }
+    .badge-ok     { background: var(--green-l); color: var(--green); }
+    .badge-defer  { background: var(--amber-l); color: var(--amber); }
+    .badge-accent { background: var(--accent-l); color: var(--accent); }
+    .badge-gray   { background: var(--surface-2); color: var(--text-m); }
+    .badge-row { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1.5rem; }
+
+    /* ── CARD / GRID ──────────────────────────────────────────────── */
+    .card {
+      background: var(--surface); border: 1.5px solid var(--border);
+      border-radius: var(--r); padding: 1.25rem; box-shadow: var(--shadow);
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 1rem; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4,1fr); gap: .75rem; }
+    .grid-auto { display: grid; grid-template-columns: repeat(auto-fill,minmax(200px,1fr)); gap: .75rem; }
+
+    /* ── CODE ─────────────────────────────────────────────────────── */
+    pre {
+      background: var(--code-bg); color: var(--code-fg);
+      border-radius: var(--r); padding: 1.1rem 1.25rem;
+      font-family: 'SF Mono','Fira Code','Cascadia Code',monospace;
+      font-size: 12.5px; line-height: 1.75; overflow-x: auto;
+    }
+    code {
+      font-family: 'SF Mono','Fira Code','Cascadia Code',monospace;
+      font-size: .85em;
+      background: var(--surface-2); border: 1px solid var(--border);
+      padding: .1em .4em; border-radius: 4px; color: var(--accent);
+    }
+    pre code { background: none; border: none; padding: 0; color: inherit; }
+
+    /* code syntax coloring */
+    .kw  { color: #c792ea; }
+    .str { color: #c3e88d; }
+    .cm  { color: #546e7a; font-style: italic; }
+    .k   { color: #82aaff; }
+    .v   { color: #f78c6c; }
+    .b   { color: #ff5370; }
+    .fn  { color: #ffcb6b; }
+
+    /* ── TABLE ─────────────────────────────────────────────────────── */
+    .table-wrap { border: 1.5px solid var(--border); border-radius: var(--r); overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th {
+      background: var(--surface-2); color: var(--text-m);
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: .05em; padding: .6rem 1rem; text-align: left;
+      border-bottom: 1.5px solid var(--border);
+    }
+    td { padding: .65rem 1rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--surface-2); }
+    td code { font-size: 12px; }
+
+    .method {
+      display: inline-block; padding: .15rem .5rem; border-radius: 4px;
+      font-size: 11px; font-weight: 700; font-family: monospace;
+    }
+    .GET  { background: #dcfce7; color: #166534; }
+    .POST { background: #dbeafe; color: #1e40af; }
+
+    /* ── ARCHITECTURE DIAGRAM ─────────────────────────────────────── */
+    .arch { display: flex; flex-direction: column; gap: 0; }
+
+    .arch-layer {
+      border: 1.5px solid; border-radius: 10px;
+      padding: .9rem 1.1rem; position: relative;
+    }
+    .arch-layer-lbl {
+      font-size: 10px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: .1em; margin-bottom: .5rem; display: flex;
+      align-items: center; justify-content: space-between;
+    }
+    .arch-items { display: flex; flex-wrap: wrap; gap: .35rem; }
+    .arch-item {
+      border: 1px solid; border-radius: 6px; padding: .2rem .55rem;
+      font-size: 11.5px; font-weight: 500;
+    }
+    .arch-arrow {
+      text-align: center; color: var(--text-l); font-size: 20px;
+      padding: .2rem 0; user-select: none;
+    }
+    .arch-row { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+
+    /* layer colors */
+    .lc { border-color:#a78bfa; background:#f5f3ff; }
+    .lc .arch-layer-lbl { color:#6d28d9; }
+    .lc .arch-item  { border-color:#c4b5fd; color:#6d28d9; background:rgba(255,255,255,.6); }
+
+    .lr { border-color:#6ee7b7; background:#f0fdf4; }
+    .lr .arch-layer-lbl { color:#059669; }
+    .lr .arch-item  { border-color:#a7f3d0; color:#047857; background:rgba(255,255,255,.6); }
+
+    .la { border-color:#fca5a5; background:#fff1f2; }
+    .la .arch-layer-lbl { color:#dc2626; }
+    .la .arch-item  { border-color:#fecaca; color:#b91c1c; background:rgba(255,255,255,.6); }
+
+    .ls { border-color:#93c5fd; background:#eff6ff; }
+    .ls .arch-layer-lbl { color:#2563eb; }
+    .ls .arch-item  { border-color:#bfdbfe; color:#1d4ed8; background:rgba(255,255,255,.6); }
+
+    .lp { border-color:#fde68a; background:#fffbeb; }
+    .lp .arch-layer-lbl { color:#d97706; }
+    .lp .arch-item  { border-color:#fcd34d; color:#b45309; background:rgba(255,255,255,.6); }
+
+    .lm { border-color:#d1d5db; background:#f9fafb; }
+    .lm .arch-layer-lbl { color:#4b5563; }
+    .lm .arch-item  { border-color:#e5e7eb; color:#374151; background:rgba(255,255,255,.6); }
+
+    .lo { border-color:#c4b5fd; background:#faf5ff; }
+    .lo .arch-layer-lbl { color:#7c3aed; }
+    .lo .arch-item  { border-color:#ddd6fe; color:#6d28d9; background:rgba(255,255,255,.6); }
+
+    /* ── FLOW STEPS ────────────────────────────────────────────────── */
+    .flow { display: flex; flex-direction: column; }
+    .flow-step { display: flex; gap: 1rem; }
+    .flow-col { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+    .flow-dot {
+      width: 28px; height: 28px; border-radius: 50%;
+      background: var(--accent); color: #fff;
+      font-size: 11px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .flow-dot.alt { background: #0d7a6b; }
+    .flow-line { width: 2px; background: var(--border); flex: 1; min-height: 20px; margin: 4px 0; }
+    .flow-body { padding-bottom: 1.5rem; flex: 1; min-width: 0; }
+    .flow-body h4 { font-size: 13.5px; font-weight: 600; margin-bottom: .2rem; }
+    .flow-body p { font-size: 13px; margin: 0; max-width: none; }
+    .flow-body code { font-size: 11.5px; }
+
+    /* ── TENANT CARD ───────────────────────────────────────────────── */
+    .tenant-card {
+      border: 1.5px solid var(--border); border-radius: var(--r); overflow: hidden;
+      background: var(--surface);
+    }
+    .tenant-hdr {
+      padding: 1rem 1.25rem; display: flex; align-items: center;
+      justify-content: space-between; border-bottom: 1.5px solid var(--border);
+    }
+    .tenant-hdr-left { display: flex; flex-direction: column; gap: .15rem; }
+    .tenant-name { font-size: 15px; font-weight: 700; }
+    .tenant-slug { font-family: monospace; font-size: 12px; color: var(--text-m); }
+    .tenant-body { padding: 1.1rem 1.25rem; }
+    .feat-row { display: flex; align-items: center; gap: .5rem; font-size: 13px; margin-bottom: .4rem; }
+    .feat-row:last-child { margin-bottom: 0; }
+    .dot-on  { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+    .dot-off { width: 7px; height: 7px; border-radius: 50%; background: var(--border-s); flex-shrink: 0; }
+    .feat-row.on  { color: var(--text); }
+    .feat-row.off { color: var(--text-l); }
+
+    /* ── INTENT CARDS ─────────────────────────────────────────────── */
+    .intent-card {
+      border: 1.5px solid var(--border); border-radius: 10px;
+      padding: 1rem; text-align: center; background: var(--surface);
+    }
+    .intent-icon { font-size: 1.6rem; margin-bottom: .4rem; }
+    .intent-name { font-size: 13px; font-weight: 700; margin-bottom: .2rem; }
+    .intent-desc { font-size: 12px; color: var(--text-m); line-height: 1.4; }
+    .intent-tag  {
+      margin-top: .5rem; display: inline-block;
+      font-size: 11px; font-weight: 600; padding: .1rem .5rem;
+      border-radius: 999px; background: var(--accent-l); color: var(--accent);
+    }
+
+    /* ── COLLECTION ───────────────────────────────────────────────── */
+    .coll {
+      border: 1.5px solid var(--border); border-radius: 10px;
+      padding: 1rem; background: var(--surface);
+    }
+    .coll-name { font-size: 13px; font-weight: 700; font-family: monospace; color: var(--accent); margin-bottom: .6rem; }
+    .coll-field { display: flex; gap: .4rem; font-size: 12px; margin-bottom: .2rem; }
+    .coll-field .fn-  { color: var(--text); font-weight: 500; }
+    .coll-field .ft-  { color: var(--text-l); }
+    .coll-idx { font-size: 11px; color: var(--text-m); margin-top: .5rem; padding-top: .5rem; border-top: 1px solid var(--border); }
+
+    /* ── CALLOUT ───────────────────────────────────────────────────── */
+    .callout {
+      border-left: 4px solid; padding: .85rem 1.1rem;
+      border-radius: 0 8px 8px 0; margin-bottom: 1rem;
+    }
+    .callout p { margin: 0; }
+    .info  { border-color: var(--accent); background: var(--accent-l); }
+    .info p { color: #312e81; }
+    .ok    { border-color: var(--green); background: var(--green-l); }
+    .ok p  { color: #14532d; }
+
+    /* ── RATE BAR ─────────────────────────────────────────────────── */
+    .rate-row { display: flex; align-items: center; gap: 1rem; }
+    .rate-label { font-size: 13px; font-weight: 600; min-width: 100px; }
+    .rate-track { flex: 1; background: var(--surface-2); border-radius: 999px; height: 6px; overflow: hidden; }
+    .rate-fill  { height: 100%; border-radius: 999px; background: var(--accent); }
+    .rate-val   { font-size: 12px; color: var(--text-m); min-width: 80px; text-align: right; }
+
+    /* ── STATUS GRID ──────────────────────────────────────────────── */
+    .status-item {
+      display: flex; align-items: flex-start; gap: .75rem;
+      padding: 1rem; border: 1.5px solid var(--border); border-radius: var(--r);
+      background: var(--surface);
+    }
+    .si-icon { font-size: 1.2rem; flex-shrink: 0; margin-top: 2px; }
+    .si-text h4 { font-size: 13px; font-weight: 600; margin-bottom: .15rem; }
+    .si-text p  { font-size: 12px; margin: 0; max-width: none; }
+
+    /* ── RESPONSIVE ───────────────────────────────────────────────── */
+    @media (max-width: 768px) {
+      .grid-2, .grid-3, .grid-4, .arch-row { grid-template-columns: 1fr; }
+      h1 { font-size: 1.75rem; }
+      .topnav a { font-size: 12px; padding: 0 .5rem; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ══ NAV ══════════════════════════════════════════════════════════ -->
+<nav class="topnav">
+  <a class="topnav-brand" href="#">
+    <span></span> Demo Engine
+  </a>
+  <a href="#overview">Visão Geral</a>
+  <a href="#architecture">Arquitetura</a>
+  <a href="#tenants">Tenants</a>
+  <a href="#pipeline">Pipeline</a>
+  <a href="#agents">Agentes</a>
+  <a href="#auth">Auth</a>
+  <a href="#data">Dados</a>
+  <a href="#api">API</a>
+  <a href="#status">Estado</a>
+</nav>
+
+<main>
+
+<!-- ══ 1. VISÃO GERAL ═══════════════════════════════════════════════ -->
+<section id="overview">
+  <div class="sec-label">Demo Engine</div>
+  <h1>Motor de IA Multi-Tenant</h1>
+  <p>
+    Uma única instância de servidor serve qualquer número de tenants. Cada tenant é completamente definido por um ficheiro
+    <code>configs/&lt;slug&gt;/config.json</code> — persona, modelo LLM, namespace RAG, tema visual, ferramentas, e router de agentes.
+    <strong>Nenhuma alteração de código é necessária para adicionar ou configurar um tenant.</strong>
+  </p>
+
+  <div class="badge-row">
+    <span class="badge badge-ok">✓ 693 testes · 40 ficheiros</span>
+    <span class="badge badge-ok">✓ TypeScript strict</span>
+    <span class="badge badge-ok">✓ Atlas $vectorSearch</span>
+    <span class="badge badge-ok">✓ JWT Auth + RBAC</span>
+    <span class="badge badge-ok">✓ Rate Limiting</span>
+    <span class="badge badge-ok">✓ Agent Router</span>
+    <span class="badge badge-ok">✓ OTP Twilio Verify</span>
+    <span class="badge badge-ok">✓ GDPR Compliant</span>
+    <span class="badge badge-ok">✓ React 18 + Shadcn/UI</span>
+    <span class="badge badge-ok">✓ i18n PT/EN</span>
+  </div>
+
+  <div class="grid-3">
+    <div class="card">
+      <h3>Stack</h3>
+      <div style="display:flex;flex-direction:column;gap:.4rem;margin-top:.25rem">
+        <div style="font-size:13px;color:var(--text-m)"><strong style="color:var(--text)">Runtime</strong> — Node.js 20 + TypeScript strict</div>
+        <div style="font-size:13px;color:var(--text-m)"><strong style="color:var(--text)">API</strong> — Express + SSE streaming</div>
+        <div style="font-size:13px;color:var(--text-m)"><strong style="color:var(--text)">Base de dados</strong> — MongoDB + Mongoose</div>
+        <div style="font-size:13px;color:var(--text-m)"><strong style="color:var(--text)">LLM</strong> — OpenAI (GPT-4o-mini default)</div>
+        <div style="font-size:13px;color:var(--text-m)"><strong style="color:var(--text)">Embeddings</strong> — text-embedding-3-small · 1536 dims</div>
+        <div style="font-size:13px;color:var(--text-m)"><strong style="color:var(--text)">Notificações</strong> — Twilio SMS</div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Princípios</h3>
+      <div style="display:flex;flex-direction:column;gap:.4rem;margin-top:.25rem">
+        <div style="font-size:13px;color:var(--text-m)">Configuração via ficheiro — zero code para novos tenants</div>
+        <div style="font-size:13px;color:var(--text-m)">Camadas isoladas — Core não importa Express nem Mongoose</div>
+        <div style="font-size:13px;color:var(--text-m)"><code>Result&lt;T,E&gt;</code> — sem throws em lógica de domínio</div>
+        <div style="font-size:13px;color:var(--text-m)">Zod em todos os inputs externos</div>
+        <div style="font-size:13px;color:var(--text-m)">Pino (structured JSON) em vez de console.*</div>
+        <div style="font-size:13px;color:var(--text-m)">Testes isolados — deleteMany sempre com scope</div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Tenants activos</h3>
+      <div style="margin-top:.25rem;display:flex;flex-direction:column;gap:.75rem">
+        <div>
+          <div style="font-size:13px;font-weight:700;font-family:monospace">demo</div>
+          <div style="font-size:12px;color:var(--text-m)">Chat directo sem agent router. Tenant genérico para desenvolvimento.</div>
+        </div>
+        <div style="border-top:1px solid var(--border);padding-top:.6rem">
+          <div style="font-size:13px;font-weight:700;font-family:monospace">clinica-demo</div>
+          <div style="font-size:12px;color:var(--text-m)">Clínica Saúde Plena, Lisboa. Agent router + agenda tool + 6 docs RAG + notificações PT.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══ 2. ARQUITECTURA ══════════════════════════════════════════════ -->
+<section id="architecture">
+  <div class="sec-label">Arquitectura</div>
+  <h2>Camadas do Sistema</h2>
+  <p>Cada camada apenas importa das camadas interiores. O <code>core/</code> não tem dependências do projecto.</p>
+
+  <div class="arch" style="gap:.3rem;margin-bottom:1.5rem">
+
+    <!-- CLIENT -->
+    <div class="arch-layer lc">
+      <div class="arch-layer-lbl">
+        <span>CLIENTE — React 18 + Vite 6.4.3 + Tailwind CSS v4 + Shadcn/UI</span>
+        <span class="badge badge-ok" style="font-size:10px">✓ Completo</span>
+      </div>
+      <div class="arch-items">
+        <div class="arch-item">api/tenant.ts · fetchTenantConfig()</div>
+        <div class="arch-item">api/chat.ts · streamMessage() → AsyncGenerator</div>
+        <div class="arch-item">pages/ChatPage.tsx · /:tenant</div>
+      </div>
+    </div>
+
+    <div class="arch-arrow">↕ HTTP REST + Server-Sent Events</div>
+
+    <!-- ROUTE LAYER -->
+    <div class="arch-layer lr">
+      <div class="arch-layer-lbl">
+        <span>CAMADA DE ROTAS — Express</span>
+        <span style="font-size:11px;color:#059669;font-weight:500">Rate Limit → authenticate → handler → asyncRoute → Zod</span>
+      </div>
+      <div class="arch-items">
+        <div class="arch-item">POST /auth/login|refresh|logout</div>
+        <div class="arch-item">GET /tenant/:slug</div>
+        <div class="arch-item">POST /chat/:tenant ← JWT opt-in</div>
+        <div class="arch-item">POST|GET /waitlist/:tenant ← JWT opt-in</div>
+        <div class="arch-item">GET|PATCH /admin/:tenant/appointments</div>
+        <div class="arch-item">GET /admin/:tenant/waitlist|analytics|profiles</div>
+        <div class="arch-item">DELETE /admin/:tenant/gdpr/:telefone</div>
+        <div class="arch-item">POST|GET /feedback/:tenant</div>
+        <div class="arch-item">PATCH /feedback/:tenant/:id/gap</div>
+        <div class="arch-item">GET|PUT /knowledge/:tenant/prices</div>
+        <div class="arch-item">POST /knowledge/:tenant/docs</div>
+        <div class="arch-item">GET /knowledge/:tenant/docs/drafts|sources</div>
+        <div class="arch-item">GET /health</div>
+      </div>
+    </div>
+
+    <div class="arch-arrow">↓ config.agent.enabled?</div>
+
+    <!-- AGENT LAYER -->
+    <div class="arch-layer la">
+      <div class="arch-layer-lbl">
+        <span>CAMADA DE AGENTES — core/agent-router.ts</span>
+        <span style="font-size:11px;color:#b91c1c;font-weight:500">compress → classify → escalate → route</span>
+      </div>
+      <div class="arch-items">
+        <div class="arch-item">triage.agent — classifyIntent()</div>
+        <div class="arch-item">scheduling.agent — handleScheduling() + tools</div>
+        <div class="arch-item">faq.agent — handleFAQ() + RAG</div>
+        <div class="arch-item">complaint.agent — handleComplaint()</div>
+        <div class="arch-item">memory.service — compressHistory()</div>
+        <div class="arch-item">escalation.service — SMS alert</div>
+      </div>
+    </div>
+
+    <div class="arch-arrow">↓</div>
+
+    <!-- SERVICE + REPO -->
+    <div class="arch-row">
+      <div class="arch-layer ls">
+        <div class="arch-layer-lbl">SERVIÇOS</div>
+        <div class="arch-items">
+          <div class="arch-item">auth.service</div>
+          <div class="arch-item">tenant.service + cache</div>
+          <div class="arch-item">embedding.service</div>
+          <div class="arch-item">rag.service</div>
+          <div class="arch-item">llm.service</div>
+          <div class="arch-item">noshow.service</div>
+          <div class="arch-item">notification.service</div>
+          <div class="arch-item">memory.service</div>
+          <div class="arch-item">escalation.service</div>
+          <div class="arch-item">otp.service</div>
+          <div class="arch-item">language.service</div>
+        </div>
+      </div>
+      <div class="arch-layer lp">
+        <div class="arch-layer-lbl">REPOSITÓRIOS</div>
+        <div class="arch-items">
+          <div class="arch-item">chunk.repository</div>
+          <div class="arch-item">session.repository</div>
+          <div class="arch-item">appointment.repository</div>
+          <div class="arch-item">waitlist.repository</div>
+          <div class="arch-item">patient-profile.repository</div>
+          <div class="arch-item">feedback.repository</div>
+          <div class="arch-item">price-table.repository</div>
+          <div class="arch-item">← models (Mongoose)</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="arch-arrow">↓</div>
+
+    <!-- DB + CORE -->
+    <div class="arch-row">
+      <div class="arch-layer lm">
+        <div class="arch-layer-lbl">MONGODB</div>
+        <div class="arch-items">
+          <div class="arch-item">chunks (RAG · Atlas $vectorSearch)</div>
+          <div class="arch-item">sessions (histórico · TTL 90 dias)</div>
+          <div class="arch-item">appointments</div>
+          <div class="arch-item">waitlist</div>
+          <div class="arch-item">patientprofiles (TTL 2 anos)</div>
+          <div class="arch-item">feedbacks (👍/👎)</div>
+          <div class="arch-item">auditlogs (GDPR + docs)</div>
+          <div class="arch-item">price_tables</div>
+          <div class="arch-item">refresh_tokens (JWT · TTL)</div>
+        </div>
+      </div>
+      <div class="arch-layer lo">
+        <div class="arch-layer-lbl">CORE — zero dependências</div>
+        <div class="arch-items">
+          <div class="arch-item">errors.ts — AppError + ErrorCode</div>
+          <div class="arch-item">result.ts — Result&lt;T,E&gt;</div>
+          <div class="arch-item">chunker.ts — splitIntoChunks()</div>
+          <div class="arch-item">async-route.ts — wrapper Express</div>
+          <div class="arch-item">agent-router.ts — orquestrador</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="callout info">
+    <p><strong>Regra de dependência:</strong> camadas externas só importam das internas. <code>core/</code> importa zero ficheiros do projecto. Serviços importam de <code>core/</code> e repositórios. Rotas importam de serviços e <code>core/</code> apenas.</p>
+  </div>
+</section>
+
+<!-- ══ 3. SISTEMA DE TENANTS ════════════════════════════════════════ -->
+<section id="tenants">
+  <div class="sec-label">Tenants</div>
+  <h2>Uma Engine, Configuração Infinita</h2>
+  <p>
+    Tudo o que define o comportamento de um tenant vive em <code>configs/&lt;slug&gt;/config.json</code>.
+    O servidor lê, valida (Zod), e mantém em cache. Um restart não é necessário para novos tenants.
+  </p>
+
+  <h3 style="margin-bottom:.75rem;margin-top:1.5rem">Mapeamento Config → Comportamento</h3>
+  <div class="table-wrap" style="margin-bottom:1.5rem">
+    <table>
+      <thead><tr><th>Campo</th><th>Tipo</th><th>Controla</th></tr></thead>
+      <tbody>
+        <tr><td><code>persona.name</code></td><td>string</td><td>Nome do assistente visível ao utilizador e enviado como system prompt</td></tr>
+        <tr><td><code>persona.systemPrompt</code></td><td>string</td><td>Instrução base do LLM — comportamento, tom, restrições</td></tr>
+        <tr><td><code>llm.model</code></td><td>string</td><td>Modelo OpenAI (ex: <code>gpt-4o-mini</code>, <code>gpt-4o</code>)</td></tr>
+        <tr><td><code>llm.temperature</code></td><td>0–2</td><td>Criatividade vs determinismo das respostas</td></tr>
+        <tr><td><code>llm.maxTokens</code></td><td>int</td><td>Limite de tokens por resposta</td></tr>
+        <tr><td><code>rag.topK</code></td><td>int</td><td>Número de chunks RAG injectados no contexto</td></tr>
+        <tr><td><code>rag.namespace</code></td><td>string</td><td>Partição da colecção chunks — isola conhecimento por tenant</td></tr>
+        <tr><td><code>ui.primaryColor</code></td><td>hex</td><td>Cor principal do tema visual no cliente React</td></tr>
+        <tr><td><code>ui.displayName</code></td><td>string</td><td>Título apresentado ao utilizador na interface</td></tr>
+        <tr><td><code>tools[]</code></td><td>string[]</td><td>Ferramentas OpenAI Function Calling activadas (ex: <code>"agenda"</code>)</td></tr>
+        <tr><td><code>agent.enabled</code></td><td>boolean</td><td>Activa o agent router (triage → especialista)</td></tr>
+        <tr><td><code>agent.intents[]</code></td><td>array</td><td>Lista de intents disponíveis — nome + descrição para o triage LLM</td></tr>
+        <tr><td><code>agent.confidenceThreshold</code></td><td>0–1</td><td>Confiança abaixo desta → escalação automática</td></tr>
+        <tr><td><code>agent.escalationPhone</code></td><td>string</td><td>Número de telefone para alertas de escalação via SMS</td></tr>
+        <tr><td><code>agent.specialistOverlays</code></td><td>Record</td><td>Sufixo de persona por intent (overlay sobre systemPrompt)</td></tr>
+        <tr><td><code>notifications.*</code></td><td>string</td><td>Templates SMS com interpolação <code>{'{'}name{'}'}</code>, <code>{'{'}date{'}'}</code>, etc.</td></tr>
+        <tr><td><code>secretHash</code></td><td>string?</td><td>Hash bcrypt do segredo — presença activa autenticação JWT para este tenant</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 style="margin-bottom:.75rem">Tenants Actuais</h3>
+  <div class="grid-2">
+
+    <!-- CMP — PRODUÇÃO -->
+    <div class="tenant-card" style="border-color:#bfdbfe">
+      <div class="tenant-hdr" style="background:#eff6ff;border-bottom-color:#bfdbfe">
+        <div class="tenant-hdr-left">
+          <div class="tenant-name">Grupo Saúde Plus — Ana</div>
+          <div class="tenant-slug">configs/cmp/config.json</div>
+        </div>
+        <span class="badge badge-accent">Produção · demo.quantumtechwld.com</span>
+      </div>
+      <div class="tenant-body">
+        <div style="margin-bottom:.75rem">
+          <div class="feat-row on"><div class="dot-on"></div>RAG — 29 chunks (7 docs PT)</div>
+          <div class="feat-row on"><div class="dot-on"></div>Agent router — 4 intents</div>
+          <div class="feat-row on"><div class="dot-on"></div>Agenda tool + OTP Twilio Verify</div>
+          <div class="feat-row on"><div class="dot-on"></div>Notificações SMS com templates</div>
+          <div class="feat-row on"><div class="dot-on"></div>Autenticação JWT + RBAC activo</div>
+          <div class="feat-row on"><div class="dot-on"></div>GDPR: TTL sessions + delete endpoint</div>
+          <div class="feat-row on"><div class="dot-on"></div>NoShow scoring + Cross-Session Memory</div>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-m)">
+          <code>"slug": "cmp"</code> · <code>"persona.name": "Ana"</code> · <code>"rag.topK": 29</code><br>
+          <code>"tools": ["agenda"]</code> · <code>"agent.enabled": true</code>
+        </div>
+      </div>
+    </div>
+
+    <!-- DEMO -->
+    <div class="tenant-card">
+      <div class="tenant-hdr">
+        <div class="tenant-hdr-left">
+          <div class="tenant-name">Demo</div>
+          <div class="tenant-slug">configs/demo/config.json</div>
+        </div>
+        <span class="badge badge-gray">Tenant de desenvolvimento</span>
+      </div>
+      <div class="tenant-body">
+        <div style="margin-bottom:.75rem">
+          <div class="feat-row on"><div class="dot-on"></div>RAG (namespace: demo)</div>
+          <div class="feat-row on"><div class="dot-on"></div>Chat directo → streamChat()</div>
+          <div class="feat-row on"><div class="dot-on"></div>Histórico de sessão</div>
+          <div class="feat-row off"><div class="dot-off"></div>Agent router — desactivado</div>
+          <div class="feat-row off"><div class="dot-off"></div>Ferramentas (agenda) — não configurado</div>
+          <div class="feat-row off"><div class="dot-off"></div>Autenticação JWT — sem secretHash</div>
+          <div class="feat-row off"><div class="dot-off"></div>Notificações SMS — não configurado</div>
+        </div>
+        <pre style="font-size:11.5px">{
+  <span class="k">"slug"</span>: <span class="str">"demo"</span>,
+  <span class="k">"persona"</span>: {
+    <span class="k">"name"</span>: <span class="str">"Demo Assistant"</span>,
+    <span class="k">"systemPrompt"</span>: <span class="str">"You are a helpful assistant..."</span>
+  },
+  <span class="k">"llm"</span>: { <span class="k">"model"</span>: <span class="str">"gpt-4o-mini"</span>, <span class="k">"temperature"</span>: <span class="v">0.7</span> },
+  <span class="k">"rag"</span>: { <span class="k">"topK"</span>: <span class="v">5</span>, <span class="k">"namespace"</span>: <span class="str">"demo"</span> },
+  <span class="k">"ui"</span>: { <span class="k">"displayName"</span>: <span class="str">"Demo"</span>, ... }
+  <span class="cm">// sem tools, sem agent, sem secretHash</span>
+}</pre>
+      </div>
+    </div>
+
+    <!-- CLINICA-DEMO -->
+    <div class="tenant-card" style="border-color:#a7f3d0">
+      <div class="tenant-hdr" style="background:#f0fdf4;border-bottom-color:#a7f3d0">
+        <div class="tenant-hdr-left">
+          <div class="tenant-name">Clínica Saúde Plena</div>
+          <div class="tenant-slug">configs/clinica-demo/config.json</div>
+        </div>
+        <span class="badge badge-ok">Tenant completo</span>
+      </div>
+      <div class="tenant-body">
+        <div style="margin-bottom:.75rem">
+          <div class="feat-row on"><div class="dot-on"></div>RAG — 6 documentos PT prontos para ingest</div>
+          <div class="feat-row on"><div class="dot-on"></div>Agent router — 4 intents configurados</div>
+          <div class="feat-row on"><div class="dot-on"></div>Agenda tool — 5 funções (reservar, cancelar…)</div>
+          <div class="feat-row on"><div class="dot-on"></div>Notificações SMS (PT) com templates</div>
+          <div class="feat-row on"><div class="dot-on"></div>Escalação → <code>+353833490712</code></div>
+          <div class="feat-row on"><div class="dot-on"></div>Autenticação JWT — activar com <code>tenant:secret</code></div>
+          <div class="feat-row on"><div class="dot-on"></div>NoShow scoring integrado</div>
+        </div>
+        <pre style="font-size:11.5px">{
+  <span class="k">"slug"</span>: <span class="str">"clinica-demo"</span>,
+  <span class="k">"persona"</span>: { <span class="k">"name"</span>: <span class="str">"Sofia"</span>, <span class="k">"systemPrompt"</span>: <span class="str">"Você é Sofia..."</span> },
+  <span class="k">"llm"</span>: { <span class="k">"model"</span>: <span class="str">"gpt-4o-mini"</span>, <span class="k">"temperature"</span>: <span class="v">0.4</span> },
+  <span class="k">"rag"</span>: { <span class="k">"topK"</span>: <span class="v">3</span>, <span class="k">"namespace"</span>: <span class="str">"clinica-demo"</span> },
+  <span class="k">"tools"</span>: [<span class="str">"agenda"</span>],
+  <span class="k">"agent"</span>: {
+    <span class="k">"enabled"</span>: <span class="b">true</span>,
+    <span class="k">"escalationPhone"</span>: <span class="str">"+353833490712"</span>,
+    <span class="k">"confidenceThreshold"</span>: <span class="v">0.4</span>,
+    <span class="k">"escalationIntent"</span>: <span class="str">"escalation"</span>,
+    <span class="k">"toolIntents"</span>: [<span class="str">"scheduling"</span>],
+    <span class="k">"intents"</span>: [
+      { <span class="k">"name"</span>: <span class="str">"scheduling"</span>, <span class="k">"description"</span>: <span class="str">"agendar, cancelar..."</span> },
+      { <span class="k">"name"</span>: <span class="str">"faq"</span>,        <span class="k">"description"</span>: <span class="str">"horários, preços..."</span> },
+      { <span class="k">"name"</span>: <span class="str">"complaint"</span>,  <span class="k">"description"</span>: <span class="str">"insatisfação..."</span> },
+      { <span class="k">"name"</span>: <span class="str">"escalation"</span>, <span class="k">"description"</span>: <span class="str">"emergência..."</span> }
+    ]
+  },
+  <span class="k">"notifications"</span>: { <span class="str">"appointmentConfirmed"</span>: <span class="str">"Olá, {name}!..."</span> }
+  <span class="cm">// secretHash: gerado com npm run tenant:secret</span>
+}</pre>
+      </div>
+    </div>
+
+    <!-- WIN-TRADER -->
+    <div class="tenant-card" style="border-color:#bfdbfe">
+      <div class="tenant-hdr" style="background:#eff6ff;border-bottom-color:#bfdbfe">
+        <div class="tenant-hdr-left">
+          <div class="tenant-name">WIN Trader — Marco</div>
+          <div class="tenant-slug">configs/win-trader/config.json</div>
+        </div>
+        <span class="badge badge-accent">Fintech · B3</span>
+      </div>
+      <div class="tenant-body">
+        <div style="margin-bottom:.75rem">
+          <div class="feat-row on"><div class="dot-on"></div>Agent router — 5 intents (briefing, analise_tecnica, contexto_macro, faq, escalation)</div>
+          <div class="feat-row on"><div class="dot-on"></div>3 specialist overlays estruturados</div>
+          <div class="feat-row on"><div class="dot-on"></div>6 ferramentas de mercado (WIN, IBOVESPA, OHLCV...)</div>
+          <div class="feat-row on"><div class="dot-on"></div>Temperatura 0.2 (respostas determinísticas)</div>
+          <div class="feat-row on"><div class="dot-on"></div>memoryMaxTokens 4000</div>
+          <div class="feat-row off"><div class="dot-off"></div>Docs RAG — sem ingestão activa</div>
+          <div class="feat-row off"><div class="dot-off"></div>Notificações SMS — não configurado</div>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-m)">
+          <code>"slug": "win-trader"</code> · <code>"rag.minScore": 0.75</code><br>
+          <code>"agent.confidenceThreshold": 0.35</code>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="callout ok" style="margin-top:1rem">
+    <p><strong>Adicionar um novo tenant:</strong> criar <code>configs/&lt;slug&gt;/config.json</code> + ingerir documentos com <code>npm run ingest:docs -- &lt;slug&gt;</code>. Acessível em <code>http://localhost:5173/&lt;slug&gt;</code> sem reiniciar o servidor.</p>
+  </div>
+</section>
+
+<!-- ══ 4. PIPELINE DE CHAT ══════════════════════════════════════════ -->
+<section id="pipeline">
+  <div class="sec-label">Pipeline</div>
+  <h2>Ciclo de Vida de um Pedido de Chat</h2>
+  <p>Cada mensagem de chat percorre este caminho, do HTTP até ao SSE stream de resposta.</p>
+
+  <div class="flow">
+
+    <div class="flow-step">
+      <div class="flow-col"><div class="flow-dot">0</div><div class="flow-line"></div></div>
+      <div class="flow-body">
+        <h4>Rate Limit + Autenticação</h4>
+        <p><code>chatLimiter</code> verifica 60 req/min por IP. <code>authenticate</code> middleware carrega o tenant (da cache) — se tiver <code>secretHash</code>, valida o Bearer token; <code>payload.sub</code> tem de corresponder ao slug do URL (401/403 em caso de falha). Em <code>NODE_ENV=production</code>, tenants sem <code>secretHash</code> são bloqueados com 503; acesso público controlado usa <code>publicChat=true</code> + token anónimo emitido por <code>POST /api/auth/public-token/:tenant</code> com <code>scope: public_chat</code>. Em dev/test continuam acessíveis por compatibilidade local.</p>
+      </div>
+    </div>
+
+    <div class="flow-step">
+      <div class="flow-col"><div class="flow-dot">1</div><div class="flow-line"></div></div>
+      <div class="flow-body">
+        <h4>Validação do Pedido</h4>
+        <p>Zod valida o body: <code>messages</code> é obrigatório e não pode ser vazio (máx. 50 mensagens; cada <code>content</code> máx. 4000 chars). Cada mensagem precisa de <code>role</code> válido (<code>user | assistant</code>) — <code>role:'system'</code> bloqueado (400). Scan de prompt injection aplicado ao conteúdo. Falha → 400 <code>BAD_REQUEST</code>.</p>
+      </div>
+    </div>
+
+    <div class="flow-step">
+      <div class="flow-col"><div class="flow-dot">2</div><div class="flow-line"></div></div>
+      <div class="flow-body">
+        <h4>Carregamento do Tenant</h4>
+        <p><code>getTenant(slug)</code> verifica a cache em memória. Cache miss → lê <code>configs/&lt;slug&gt;/config.json</code> do disco → valida com Zod → guarda na cache. 404 se o ficheiro não existir, 500 se o JSON ou schema falhar.</p>
+      </div>
+    </div>
+
+    <div class="flow-step">
+      <div class="flow-col"><div class="flow-dot">3</div><div class="flow-line"></div></div>
+      <div class="flow-body">
+        <h4>Histórico da Sessão</h4>
+        <p><code>getHistory(sessionId, tenantSlug)</code> consulta a colecção <code>sessions</code>. Retorna array vazio se a sessão for nova. O <code>sessionId</code> pode vir do cliente ou ser gerado pelo servidor (UUID).</p>
+      </div>
+    </div>
+
+    <div class="flow-step">
+      <div class="flow-col"><div class="flow-dot">4</div><div class="flow-line"></div></div>
+      <div class="flow-body">
+        <h4>Pesquisa RAG (best-effort)</h4>
+        <p><code>ragQuery(lastMessage, namespace, topK)</code> → <code>createEmbedding()</code> → OpenAI embeddings → <code>findSimilarChunks()</code>.</p>
+        <p>Se <code>MONGODB_VECTOR_INDEX</code> estiver definido: Atlas <code>$vectorSearch</code> (HNSW, server-side). Caso contrário: dot-product em memória (fallback dev/testes). Falha RAG não é fatal — a pipeline continua com contexto vazio.</p>
+      </div>
+    </div>
+
+    <div class="flow-step">
+      <div class="flow-col"><div class="flow-dot">5</div><div class="flow-line"></div></div>
+      <div class="flow-body">
+        <h4>Decisão de Routing</h4>
+        <p>Se <code>config.agent.enabled === true</code> → <strong>Agent Router</strong> (ver secção seguinte). Caso contrário → <code>streamChat()</code> directo com contexto RAG injectado no system prompt.</p>
+      </div>
+    </div>
+
+    <div class="flow-step">
+      <div class="flow-col"><div class="flow-dot">6</div><div class="flow-line"></div></div>
+      <div class="flow-body">
+        <h4>SSE Stream</h4>
+        <p>Headers definidos: <code>Content-Type: text/event-stream</code>, <code>X-Session-Id: &lt;uuid&gt;</code>, headers de rate limit. O <code>AsyncGenerator&lt;ChatChunk&gt;</code> é consumido em loop:</p>
+        <pre>data: {"delta":"Olá","done":false}
+data: {"delta":"! Como posso ajudar?","done":false}
+data: {"delta":"","done":true}</pre>
+      </div>
+    </div>
+
+    <div class="flow-step">
+      <div class="flow-col"><div class="flow-dot">7</div></div>
+      <div class="flow-body">
+        <h4>Persistência da Sessão</h4>
+        <p>Bloco <code>finally</code> (sempre executa): <code>appendMessage()</code> para cada mensagem do utilizador + mensagem do assistente (se conteúdo não vazio). <code>$push</code> com <code>upsert: true</code> — cria ou actualiza o documento de sessão.</p>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ══ 5. AGENT ROUTER ══════════════════════════════════════════════ -->
+<section id="agents">
+  <div class="sec-label">Agent Router</div>
+  <h2>Triage → Especialista → Resposta</h2>
+  <p>Quando <code>config.agent.enabled</code> é true, cada mensagem passa por um pipeline de 4 etapas antes de chegar ao LLM de resposta.</p>
+
+  <div class="grid-4" style="margin-bottom:1.5rem">
+    <div style="background:var(--surface);border:1.5px solid var(--border);border-radius:10px;padding:1rem;text-align:center">
+      <div style="font-size:1.5rem;margin-bottom:.4rem">🧠</div>
+      <div style="font-size:12px;font-weight:700;margin-bottom:.2rem">1. Comprimir</div>
+      <div style="font-size:12px;color:var(--text-m)">Token estimation → se acima do budget → resumo LLM → últimas 3 trocas sempre preservadas</div>
+    </div>
+    <div style="background:var(--surface);border:1.5px solid var(--border);border-radius:10px;padding:1rem;text-align:center">
+      <div style="font-size:1.5rem;margin-bottom:.4rem">🔍</div>
+      <div style="font-size:12px;font-weight:700;margin-bottom:.2rem">2. Classificar</div>
+      <div style="font-size:12px;color:var(--text-m)">LLM call non-streaming, temperature 0, JSON → <code>{'{'}intent, confidence, reasoning{'}'}</code></div>
+    </div>
+    <div style="background:var(--surface);border:1.5px solid var(--border);border-radius:10px;padding:1rem;text-align:center">
+      <div style="font-size:1.5rem;margin-bottom:.4rem">🚨</div>
+      <div style="font-size:12px;font-weight:700;margin-bottom:.2rem">3. Escalar (async)</div>
+      <div style="font-size:12px;color:var(--text-m)">Se confidence &lt; threshold OU intent = escalationIntent → SMS para escalationPhone (fire-and-forget)</div>
+    </div>
+    <div style="background:var(--surface);border:1.5px solid var(--border);border-radius:10px;padding:1rem;text-align:center">
+      <div style="font-size:1.5rem;margin-bottom:.4rem">⚡</div>
+      <div style="font-size:12px;font-weight:700;margin-bottom:.2rem">4. Rotear</div>
+      <div style="font-size:12px;color:var(--text-m)">Especialista seleccionado com overlay de persona + tools configurados por intent</div>
+    </div>
+  </div>
+
+  <h3 style="margin-bottom:.75rem">Intents — clinica-demo</h3>
+  <div class="grid-4" style="margin-bottom:1.5rem">
+    <div class="intent-card">
+      <div class="intent-icon">📅</div>
+      <div class="intent-name">scheduling</div>
+      <div class="intent-desc">Marcar, cancelar, remarcar, disponibilidade, lista de espera</div>
+      <div class="intent-tag">scheduling.agent + agenda tool</div>
+    </div>
+    <div class="intent-card">
+      <div class="intent-icon">❓</div>
+      <div class="intent-name">faq</div>
+      <div class="intent-desc">Horários, serviços, médicos, preços, seguros</div>
+      <div class="intent-tag">faq.agent · RAG only</div>
+    </div>
+    <div class="intent-card">
+      <div class="intent-icon">💬</div>
+      <div class="intent-name">complaint</div>
+      <div class="intent-desc">Insatisfação, reclamação, feedback negativo</div>
+      <div class="intent-tag">complaint.agent · empathy</div>
+    </div>
+    <div class="intent-card" style="border-color:#fca5a5">
+      <div class="intent-icon">🆘</div>
+      <div class="intent-name">escalation</div>
+      <div class="intent-desc">Pedido humano, emergência, fora do âmbito</div>
+      <div class="intent-tag" style="background:#fee2e2;color:#dc2626">complaint.agent + SMS alert</div>
+    </div>
+  </div>
+
+  <div class="callout info">
+    <p><strong>Genérico por design:</strong> intents, prompts de triage e overlays de especialista são todos configuráveis em <code>config.json</code>. O mesmo engine serve uma clínica, um banco, ou uma loja — sem alterar código.</p>
+  </div>
+
+  <h3 style="margin-bottom:.75rem;margin-top:1.25rem">Agenda Tool — clinica-demo</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Função OpenAI</th><th>O que faz</th></tr></thead>
+      <tbody>
+        <tr><td><code>buscar_disponibilidade</code></td><td>Lista slots livres para uma data (dias úteis, 08:00–17:30, intervalos de 30 min, janela de 14 dias)</td></tr>
+        <tr><td><code>reservar_consulta</code></td><td>Reserva um slot, cria documento de appointment, envia confirmação SMS</td></tr>
+        <tr><td><code>cancelar_consulta</code></td><td>Cancela reserva, notifica automaticamente o próximo da lista de espera</td></tr>
+        <tr><td><code>avaliar_risco_no_show</code></td><td>Scoring 0–100 por histórico do paciente (no-shows, cancelamentos, hora da consulta)</td></tr>
+        <tr><td><code>entrar_na_fila</code></td><td>Adiciona paciente à lista de espera FIFO com preferência de data opcional</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ══ 6. AUTENTICAÇÃO ══════════════════════════════════════════════ -->
+<section id="auth">
+  <div class="sec-label">Segurança</div>
+  <h2>Autenticação JWT — Opt-in por Tenant</h2>
+  <p>Em produção, tenants sem <code>secretHash</code> não ficam públicos por omissão e devolvem 503 até existir configuração explícita. Para exposição pública controlada, usar <code>publicChat=true</code> e emissão de token anónimo via <code>POST /api/auth/public-token/:tenant</code>; em dev/test, tenants sem <code>secretHash</code> continuam acessíveis por compatibilidade local.</p>
+
+  <div class="callout ok" style="margin-bottom:1.25rem">
+    <p><strong>Activar JWT para um tenant:</strong> <code>cd server &amp;&amp; npm run tenant:secret -- clinica-demo</code><br>
+    Imprime o segredo raw uma única vez. Escreve o bcrypt hash (rounds=12) em <code>config.json</code>.<br>
+    A partir desse momento, <code>POST /chat/clinica-demo</code> requer <code>Authorization: Bearer &lt;accessToken&gt;</code>.</p>
+  </div>
+
+  <div class="grid-2" style="margin-bottom:1.5rem">
+    <div class="card">
+      <h3>Fluxo Login</h3>
+      <div class="flow" style="margin-top:.5rem">
+        <div class="flow-step">
+          <div class="flow-col"><div class="flow-dot alt" style="font-size:10px">①</div><div class="flow-line"></div></div>
+          <div class="flow-body"><h4>POST /auth/login</h4><p><code>{'{'}tenantSlug, secret{'}'}</code> — rate limit: 5 req/15 min</p></div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-col"><div class="flow-dot alt" style="font-size:10px">②</div><div class="flow-line"></div></div>
+          <div class="flow-body"><h4>bcrypt.compare()</h4><p>Compara com <code>config.secretHash</code> (rounds=12). 401 se inválido.</p></div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-col"><div class="flow-dot alt" style="font-size:10px">③</div><div class="flow-line"></div></div>
+          <div class="flow-body"><h4>generateTokens()</h4><p>accessToken (JWT, 15 min) + refreshToken (JWT, 7 dias)</p></div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-col"><div class="flow-dot alt" style="font-size:10px">④</div></div>
+          <div class="flow-body"><h4>Guardar hash</h4><p>SHA-256(refreshToken) guardado em <code>refresh_tokens</code> com TTL.</p></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Fluxo Refresh (Rotação)</h3>
+      <div class="flow" style="margin-top:.5rem">
+        <div class="flow-step">
+          <div class="flow-col"><div class="flow-dot alt" style="font-size:10px">①</div><div class="flow-line"></div></div>
+          <div class="flow-body"><h4>POST /auth/refresh</h4><p><code>{'{'}refreshToken{'}'}</code> — rate limit: 20 req/15 min</p></div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-col"><div class="flow-dot alt" style="font-size:10px">②</div><div class="flow-line"></div></div>
+          <div class="flow-body"><h4>jwt.verify()</h4><p>Verifica assinatura e expiração do refreshToken.</p></div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-col"><div class="flow-dot alt" style="font-size:10px">③</div><div class="flow-line"></div></div>
+          <div class="flow-body"><h4>Revogar token antigo</h4><p>Registo no DB marcado com <code>revokedAt</code>. Impede reutilização.</p></div>
+        </div>
+        <div class="flow-step">
+          <div class="flow-col"><div class="flow-dot alt" style="font-size:10px">④</div></div>
+          <div class="flow-body"><h4>Emitir novo par</h4><p>Novo accessToken + refreshToken. Hash do novo guardado no DB.</p></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Ameaça</th><th>Mitigação</th></tr></thead>
+      <tbody>
+        <tr><td>Brute-force no login</td><td><code>loginLimiter</code>: 5 req / 15 min por IP em <code>/auth/login</code></td></tr>
+        <tr><td>Reutilização de refresh token</td><td>Rotação obrigatória — cada uso revoga o token antigo</td></tr>
+        <tr><td>Roubo de refresh token</td><td>Guardado apenas como SHA-256 hash. Nunca em plaintext.</td></tr>
+        <tr><td>Token de tenant errado</td><td>Middleware verifica <code>payload.sub === req.params.tenant</code> → 403</td></tr>
+        <tr><td>Fuga de segredos</td><td>systemPrompt, params LLM e secretHash nunca chegam ao cliente (GET /tenant strip)</td></tr>
+        <tr><td>Payloads grandes</td><td><code>express.json(&#123; limit: '1mb' &#125;)</code></td></tr>
+        <tr><td>XSS / Clickjacking</td><td><code>helmet</code>: CSP, X-Frame-Options, HSTS</td></tr>
+        <tr><td>CORS</td><td>Restringido à variável <code>CORS_ORIGIN</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ══ 7. CAMADA DE DADOS ════════════════════════════════════════════ -->
+<section id="data">
+  <div class="sec-label">Base de Dados</div>
+  <h2>Colecções MongoDB</h2>
+  <p>Todas as colecções têm scope por <code>tenantSlug</code> ou <code>namespace</code> — os dados de diferentes tenants nunca se misturam.</p>
+
+  <div class="grid-auto" style="margin-bottom:1rem">
+    <div class="coll">
+      <div class="coll-name">chunks</div>
+      <div class="coll-fields">
+        <div class="coll-field"><span class="fn-">text</span><span class="ft-">string</span></div>
+        <div class="coll-field"><span class="fn-">embedding</span><span class="ft-">number[] · 1536</span></div>
+        <div class="coll-field"><span class="fn-">namespace</span><span class="ft-">string (tenant slug)</span></div>
+        <div class="coll-field"><span class="fn-">metadata</span><span class="ft-">Record — source, chunkIndex</span></div>
+        <div class="coll-field"><span class="fn-">createdAt</span><span class="ft-">Date</span></div>
+      </div>
+      <div class="coll-idx">idx: <code>namespace: 1</code><br>search: Atlas $vectorSearch ou in-memory</div>
+    </div>
+
+    <div class="coll">
+      <div class="coll-name">sessions</div>
+      <div class="coll-fields">
+        <div class="coll-field"><span class="fn-">sessionId</span><span class="ft-">string (UUID)</span></div>
+        <div class="coll-field"><span class="fn-">tenantSlug</span><span class="ft-">string</span></div>
+        <div class="coll-field"><span class="fn-">messages[]</span><span class="ft-">role + content</span></div>
+        <div class="coll-field"><span class="fn-">createdAt</span><span class="ft-">Date</span></div>
+        <div class="coll-field"><span class="fn-">updatedAt</span><span class="ft-">Date</span></div>
+      </div>
+      <div class="coll-idx">idx: <code>{'{'}sessionId,tenantSlug{'}'}</code> unique<br>$push com upsert</div>
+    </div>
+
+    <div class="coll">
+      <div class="coll-name">appointments</div>
+      <div class="coll-fields">
+        <div class="coll-field"><span class="fn-">tenantSlug</span><span class="ft-">string</span></div>
+        <div class="coll-field"><span class="fn-">slotId</span><span class="ft-">string (slot-YYYY-MM-DD-HHMM)</span></div>
+        <div class="coll-field"><span class="fn-">paciente</span><span class="ft-">string</span></div>
+        <div class="coll-field"><span class="fn-">date / time</span><span class="ft-">string</span></div>
+        <div class="coll-field"><span class="fn-">telefone?</span><span class="ft-">string (telemóvel)</span></div>
+        <div class="coll-field"><span class="fn-">status</span><span class="ft-">active|attended|no_show|cancelled</span></div>
+      </div>
+      <div class="coll-idx">idx: <code>{'{'}tenantSlug,slotId,status{'}'}</code><br>Slots gerados dinamicamente</div>
+    </div>
+
+    <div class="coll">
+      <div class="coll-name">waitlist</div>
+      <div class="coll-fields">
+        <div class="coll-field"><span class="fn-">tenantSlug</span><span class="ft-">string</span></div>
+        <div class="coll-field"><span class="fn-">paciente</span><span class="ft-">string</span></div>
+        <div class="coll-field"><span class="fn-">telefone</span><span class="ft-">string (obrigatório)</span></div>
+        <div class="coll-field"><span class="fn-">dataPref?</span><span class="ft-">string YYYY-MM-DD</span></div>
+        <div class="coll-field"><span class="fn-">status</span><span class="ft-">waiting|notified|booked</span></div>
+      </div>
+      <div class="coll-idx">idx: <code>{'{'}tenantSlug,status,createdAt{'}'}</code><br>FIFO; notif. auto ao cancelar</div>
+    </div>
+
+    <div class="coll">
+      <div class="coll-name">refresh_tokens</div>
+      <div class="coll-fields">
+        <div class="coll-field"><span class="fn-">tokenHash</span><span class="ft-">string (SHA-256 hex)</span></div>
+        <div class="coll-field"><span class="fn-">tenantSlug</span><span class="ft-">string</span></div>
+        <div class="coll-field"><span class="fn-">expiresAt</span><span class="ft-">Date</span></div>
+        <div class="coll-field"><span class="fn-">revokedAt?</span><span class="ft-">Date (logout/rotação)</span></div>
+      </div>
+      <div class="coll-idx">TTL index em <code>expiresAt</code> (auto-delete)<br>SHA-256 ≠ bcrypt — tokens são high-entropy</div>
+    </div>
+  </div>
+</section>
+
+<!-- ══ 8. API REFERENCE ═════════════════════════════════════════════ -->
+<section id="api">
+  <div class="sec-label">API</div>
+  <h2>Endpoints</h2>
+
+  <h3 style="margin-bottom:.6rem">Públicos ou anónimos controlados</h3>
+  <div class="table-wrap" style="margin-bottom:1.25rem">
+    <table>
+      <thead><tr><th>Método</th><th>Path</th><th>Descrição</th><th>Rate Limit</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><span class="method GET">GET</span></td>
+          <td><code>/health</code></td>
+          <td>Liveness check → <code>{'{'}status:"ok",timestamp{'}'}  </code></td>
+          <td>—</td>
+        </tr>
+        <tr>
+          <td><span class="method GET">GET</span></td>
+          <td><code>/tenant/:slug</code></td>
+          <td>Config pública → <code>{'{'}name, ui{'}'}</code>. System prompt, params LLM e secretHash nunca expostos.</td>
+          <td>120/min</td>
+        </tr>
+        <tr>
+          <td><span class="method POST">POST</span></td>
+          <td><code>/auth/login</code></td>
+          <td>Body: <code>{'{'}tenantSlug, secret{'}'}</code> → <code>{'{'}accessToken, refreshToken{'}'}</code></td>
+          <td>5/15 min</td>
+        </tr>
+        <tr>
+          <td><span class="method POST">POST</span></td>
+          <td><code>/auth/refresh</code></td>
+          <td>Body: <code>{'{'}refreshToken{'}'}</code> → <code>{'{'}accessToken, refreshToken{'}'}</code> (rotação)</td>
+          <td>20/15 min</td>
+        </tr>
+        <tr>
+          <td><span class="method POST">POST</span></td>
+          <td><code>/auth/logout</code></td>
+          <td>Body: <code>{'{'}refreshToken{'}'}</code> → 204. Revoga o token.</td>
+          <td>20/15 min</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 style="margin-bottom:.6rem">Protegidos (JWT quando tenant tem secretHash)</h3>
+  <div class="table-wrap" style="margin-bottom:1.25rem">
+    <table>
+      <thead><tr><th>Método</th><th>Path</th><th>Descrição</th><th>Rate Limit</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><span class="method POST">POST</span></td>
+          <td><code>/chat/:tenant</code></td>
+          <td>Body: <code>{'{'}messages[], sessionId?{'}'}</code> → SSE stream <code>ChatChunk</code>. Header <code>X-Session-Id</code> na resposta.</td>
+          <td>60/min</td>
+        </tr>
+        <tr>
+          <td><span class="method POST">POST</span></td>
+          <td><code>/waitlist/:tenant</code></td>
+          <td>Body: <code>{'{'}paciente, telefone, dataPref?{'}'}</code> → 201 <code>{'{'}filaId{'}'}</code></td>
+          <td>120/min</td>
+        </tr>
+        <tr>
+          <td><span class="method GET">GET</span></td>
+          <td><code>/waitlist/:tenant</code></td>
+          <td>Listagem admin de entradas na fila por tenant.</td>
+          <td>120/min</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3 style="margin-bottom:.6rem">Formato SSE</h3>
+  <pre><code>HTTP/1.1 200 OK
+Content-Type: text/event-stream
+X-Session-Id: 7fc70b1d-3b61-471e-9890-56b5ad4ce5ae
+RateLimit-Limit: 60
+RateLimit-Remaining: 59
+
+data: {"delta":"Olá","done":false}
+data: {"delta":"! Como posso ajudar?","done":false}
+data: {"delta":"","done":true}</code></pre>
+
+  <h3 style="margin-bottom:.6rem;margin-top:1.25rem">Rate Limiting</h3>
+  <div class="card">
+    <div style="display:flex;flex-direction:column;gap:.85rem">
+      <div class="rate-row">
+        <span class="rate-label">/auth/login</span>
+        <div class="rate-track"><div class="rate-fill" style="width:4%"></div></div>
+        <span class="rate-val">5 req / 15 min</span>
+      </div>
+      <div class="rate-row">
+        <span class="rate-label">/chat/*</span>
+        <div class="rate-track"><div class="rate-fill" style="width:50%"></div></div>
+        <span class="rate-val">60 req / min</span>
+      </div>
+      <div class="rate-row">
+        <span class="rate-label">Outros</span>
+        <div class="rate-track"><div class="rate-fill" style="width:100%"></div></div>
+        <span class="rate-val">120 req / min</span>
+      </div>
+    </div>
+    <p style="font-size:12px;margin-top:.75rem;margin-bottom:0">Headers standard: <code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code>, <code>RateLimit-Reset</code> em todas as respostas.</p>
+  </div>
+</section>
+
+<!-- ══ 9. ESTADO DO PROJECTO ════════════════════════════════════════ -->
+<section id="status">
+  <div class="sec-label">Estado</div>
+  <h2>Progresso do Backend</h2>
+
+  <div class="grid-auto" style="margin-bottom:1.5rem">
+    <div class="status-item">
+      <div class="si-icon">✅</div>
+      <div class="si-text"><h4>Phase 1 — Foundation</h4><p>Core engine, RAG, chat route, session, ingest CLI, validation UI</p></div>
+    </div>
+    <div class="status-item">
+      <div class="si-icon">✅</div>
+      <div class="si-text"><h4>Phase 2 — Healthcare Tools</h4><p>Agenda ToolContract, NoShow scoring, waitlist, Twilio SMS</p></div>
+    </div>
+    <div class="status-item">
+      <div class="si-icon">✅</div>
+      <div class="si-text"><h4>Phase 4 — Agent Router</h4><p>Triage, especialistas, compressão de memória, escalação</p></div>
+    </div>
+    <div class="status-item">
+      <div class="si-icon">✅</div>
+      <div class="si-text"><h4>Generificação</h4><p>Intents, prompts e overlays configuráveis por tenant. Agnóstico a verticais.</p></div>
+    </div>
+    <div class="status-item">
+      <div class="si-icon">✅</div>
+      <div class="si-text"><h4>693 Testes · 40 ficheiros</h4><p>Todos os serviços, repositórios, rotas, agentes, tools e language service. ~8s.</p></div>
+    </div>
+    <div class="status-item">
+      <div class="si-icon">✅</div>
+      <div class="si-text"><h4>RAG Docs clinica-demo</h4><p>6 documentos PT: informações gerais, especialidades, equipa, preços, marcações, FAQ</p></div>
+    </div>
+    <div class="status-item">
+      <div class="si-icon">✅</div>
+      <div class="si-text"><h4>Atlas $vectorSearch</h4><p>Dual-path: Atlas HNSW (prod) + in-memory fallback (dev/test)</p></div>
+    </div>
+    <div class="status-item">
+      <div class="si-icon">✅</div>
+      <div class="si-text"><h4>JWT Authentication</h4><p>Access + refresh token, rotação, bcrypt, middleware opt-in por tenant</p></div>
+    </div>
+    <div class="status-item">
+      <div class="si-icon">✅</div>
+      <div class="si-text"><h4>Rate Limiting</h4><p>3 limitadores diferenciados por grupo de rotas</p></div>
+    </div>
+    <div class="status-item" style="border-color:var(--green-l)">
+      <div class="si-icon">✅</div>
+      <div class="si-text"><h4>Phase 3 — React 18 UI Completa</h4><p>ChatPage + AdminPage (Shadcn/UI, i18n PT/EN, RBAC, Pacientes, GDPR, Base de Conhecimento)</p></div>
+    </div>
+    <div class="status-item" style="border-color:var(--green-l)">
+      <div class="si-icon">🔒</div>
+      <div class="si-text"><h4>Auditoria de Segurança — 2026-07-14</h4><p>16 issues resolvidos (3 críticos, 5 altos, 4 médios, 4 baixos). Content scanner: 12 padrões + normalização Unicode anti-homoglyph. Deploy completo em produção.</p></div>
+    </div>
+  </div>
+
+  <h3 style="margin-bottom:.75rem">Pendente antes de ir a produção</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Tarefa</th><th>Comando</th><th>Requisito</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>Executar ingest dos docs RAG</td>
+          <td><code>cd server &amp;&amp; npm run ingest:docs -- clinica-demo</code></td>
+          <td>OPENAI_API_KEY + MongoDB a correr</td>
+        </tr>
+        <tr>
+          <td>Criar índice Atlas vectorSearch</td>
+          <td>Atlas UI → Collections → chunks → Create Search Index</td>
+          <td>Cluster Atlas M10+; depois definir MONGODB_VECTOR_INDEX</td>
+        </tr>
+        <tr>
+          <td>Gerar segredo do tenant</td>
+          <td><code>cd server &amp;&amp; npm run tenant:secret -- clinica-demo</code></td>
+          <td>Guardar segredo raw em vault seguro</td>
+        </tr>
+        <tr>
+          <td>Substituir JWT secrets</td>
+          <td>Definir JWT_ACCESS_SECRET e JWT_REFRESH_SECRET em <code>.env</code></td>
+          <td>Min 32 chars; gerar com <code>node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+</main>
+
+<footer style="text-align:center;padding:1.5rem 2rem;font-size:12px;color:var(--text-l);border-top:1px solid var(--border)">
+  Demo Engine &nbsp;·&nbsp; Última actualização: 2026-07-14
+</footer>
+
+<script>
+  // Active nav link on scroll
+  const sections = document.querySelectorAll('section[id]');
+  const links    = document.querySelectorAll('.topnav a[href^="#"]');
+
+  const observer = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        links.forEach(l => l.classList.remove('active'));
+        const active = document.querySelector(`.topnav a[href="#${e.target.id}"]`);
+        if (active) active.classList.add('active');
+      }
+    });
+  }, { rootMargin: '-20% 0px -70% 0px' });
+
+  sections.forEach(s => observer.observe(s));
+</script>
+
+</body>
+</html>

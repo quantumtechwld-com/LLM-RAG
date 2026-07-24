@@ -1,0 +1,80 @@
+services:
+  # ── MongoDB ──────────────────────────────────────────────────────────────────
+  mongodb:
+    image: mongo:7-jammy
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    environment:
+      MONGO_INITDB_DATABASE: demo-engine
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── API Server ────────────────────────────────────────────────────────────────
+  server:
+    image: node:20-alpine
+    working_dir: /app/server
+    volumes:
+      # Source code mounted for hot reload with tsx watch
+      - ./server/src:/app/server/src
+      - ./server/package.json:/app/server/package.json
+      - ./server/tsconfig.json:/app/server/tsconfig.json
+      # Named volume keeps Linux-native node_modules separate from Windows host
+      - server_node_modules:/app/server/node_modules
+      - ./shared:/app/shared
+      - ./configs:/app/configs
+    ports:
+      - "3001:3001"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: development
+      HOST: 0.0.0.0
+      MONGODB_URI: mongodb://mongodb:27017/demo-engine
+      CORS_ORIGIN: http://localhost:5173
+      CONFIGS_DIR: /app/configs
+      # Polling required for file-watching in Docker on Windows (inotify not forwarded via bind
+      # mounts) — mesma razão documentada em client/vite.config.ts. Sem isto, `tsx watch` nunca
+      # detecta alterações feitas no host Windows e o servidor fica a correr código antigo
+      # indefinidamente até um restart manual do container.
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "300"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    command: sh -c "npm install && npx tsx watch src/server.ts"
+
+  # ── React Client ──────────────────────────────────────────────────────────────
+  client:
+    image: node:20-alpine
+    working_dir: /app/client
+    volumes:
+      - ./client/src:/app/client/src
+      - ./client/public:/app/client/public
+      - ./client/package.json:/app/client/package.json
+      - ./client/vite.config.ts:/app/client/vite.config.ts
+      - ./client/tsconfig.json:/app/client/tsconfig.json
+      - ./client/tsconfig.node.json:/app/client/tsconfig.node.json
+      # Named volume keeps Linux-native node_modules separate from Windows host
+      - client_node_modules:/app/client/node_modules
+      - ./client/index.html:/app/client/index.html
+      - ./shared:/app/shared
+    environment:
+      # Use the Docker service name so the Vite proxy can reach the API server
+      VITE_API_TARGET: http://server:3001
+    ports:
+      - "5173:5173"
+    depends_on:
+      - server
+    # --host exposes Vite beyond localhost so the port is reachable from the host
+    command: sh -c "npm install && npx vite --host 0.0.0.0"
+
+volumes:
+  mongo_data:
+  server_node_modules:
+  client_node_modules:

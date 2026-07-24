@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Análise de Tenants — Demo Engine</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f0f2f5;
+      color: #1a1a2e;
+      padding: 2rem;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 2.5rem;
+    }
+
+    header h1 {
+      font-size: 1.75rem;
+      font-weight: 700;
+      color: #0b2f52;
+    }
+
+    header p {
+      margin-top: 0.4rem;
+      font-size: 0.9rem;
+      color: #666;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 750px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+    }
+
+    .card-header {
+      padding: 1.25rem 1.5rem;
+      color: #fff;
+    }
+
+    .card-header.clinica { background: #0d6e4f; }
+    .card-header.trader  { background: #1a56db; }
+
+    .card-header .badge {
+      display: inline-block;
+      background: rgba(255,255,255,0.2);
+      border-radius: 20px;
+      padding: 2px 10px;
+      font-size: 0.72rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      margin-bottom: 0.5rem;
+    }
+
+    .card-header h2 {
+      font-size: 1.3rem;
+      font-weight: 700;
+    }
+
+    .card-header .subtitle {
+      font-size: 0.85rem;
+      opacity: 0.85;
+      margin-top: 0.2rem;
+    }
+
+    .card-body {
+      padding: 1.25rem 1.5rem;
+    }
+
+    .section-title {
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #888;
+      margin: 1.1rem 0 0.5rem;
+    }
+
+    .section-title:first-child { margin-top: 0; }
+
+    p {
+      font-size: 0.88rem;
+      line-height: 1.6;
+      color: #444;
+    }
+
+    .tag-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin-top: 0.25rem;
+    }
+
+    .tag {
+      background: #f0f2f5;
+      border-radius: 6px;
+      padding: 3px 10px;
+      font-size: 0.78rem;
+      color: #333;
+      font-weight: 500;
+    }
+
+    .tag.green  { background: #d1fae5; color: #065f46; }
+    .tag.blue   { background: #dbeafe; color: #1e40af; }
+    .tag.purple { background: #ede9fe; color: #5b21b6; }
+    .tag.amber  { background: #fef3c7; color: #92400e; }
+    .tag.red    { background: #fee2e2; color: #991b1b; }
+
+    .metric-row {
+      display: flex;
+      gap: 0.75rem;
+      margin-top: 0.4rem;
+    }
+
+    .metric {
+      flex: 1;
+      background: #f8f9fb;
+      border-radius: 8px;
+      padding: 0.6rem 0.75rem;
+      text-align: center;
+    }
+
+    .metric .val {
+      font-size: 1.3rem;
+      font-weight: 700;
+      color: #0b2f52;
+    }
+
+    .metric .lbl {
+      font-size: 0.68rem;
+      color: #888;
+      margin-top: 1px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .intent-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+      margin-top: 0.35rem;
+    }
+
+    .intent-table th {
+      text-align: left;
+      padding: 4px 8px;
+      background: #f0f2f5;
+      font-weight: 600;
+      color: #555;
+      font-size: 0.75rem;
+    }
+
+    .intent-table td {
+      padding: 5px 8px;
+      border-bottom: 1px solid #f0f2f5;
+      color: #444;
+      vertical-align: top;
+    }
+
+    .intent-table tr:last-child td { border-bottom: none; }
+
+    .overlay-badge {
+      display: inline-block;
+      background: #ede9fe;
+      color: #5b21b6;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      margin-left: 4px;
+    }
+
+    .highlight-box {
+      border-left: 3px solid;
+      border-radius: 0 6px 6px 0;
+      padding: 0.6rem 0.9rem;
+      margin-top: 0.5rem;
+      font-size: 0.83rem;
+      color: #444;
+      background: #f8f9fb;
+    }
+
+    .highlight-box.clinica { border-color: #0d6e4f; }
+    .highlight-box.trader  { border-color: #1a56db; }
+
+    .divider {
+      border: none;
+      border-top: 1px solid #f0f2f5;
+      margin: 1rem 0;
+    }
+
+    .status-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.8rem;
+      color: #666;
+      margin-top: 0.5rem;
+    }
+
+    .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+      margin-right: 5px;
+    }
+    .dot.green { background: #10b981; }
+    .dot.amber { background: #f59e0b; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Análise de Tenants — Demo Engine</h1>
+  <p>Gerado em 14 de julho de 2026 · Revisão interna do time</p>
+</header>
+
+<div class="grid">
+
+  <!-- ═══════════════════════════════════════════════
+       TENANT 0: cmp (PRODUÇÃO)
+  ═══════════════════════════════════════════════ -->
+  <div class="card">
+    <div class="card-header" style="background: #1e40af;">
+      <div class="badge">Saúde · Portugal · Produção</div>
+      <h2>Grupo Saúde Plus — Ana</h2>
+      <div class="subtitle">slug: <strong>cmp</strong> · modelo: gpt-4o-mini · demo.quantumtechwld.com</div>
+    </div>
+
+    <div class="card-body">
+
+      <div class="section-title">Contexto</div>
+      <p>Assistente virtual de saúde com quatro unidades clínicas em Portugal (Lisboa, Porto, Setúbal, Cascais). Ana atende pacientes em português europeu, suportando marcações com OTP via Twilio Verify, consulta de histórico cross-session, e confirmações SMS.</p>
+
+      <div class="section-title">Métricas de configuração</div>
+      <div class="metric-row">
+        <div class="metric"><div class="val">29</div><div class="lbl">Chunks RAG</div></div>
+        <div class="metric"><div class="val">4</div><div class="lbl">Intents</div></div>
+        <div class="metric"><div class="val">3000</div><div class="lbl">Mem. tokens</div></div>
+        <div class="metric"><div class="val">0.3</div><div class="lbl">Temperatura</div></div>
+      </div>
+
+      <div class="section-title">RAG</div>
+      <div class="tag-list">
+        <span class="tag">topK: 29</span>
+        <span class="tag">minScore: 0.25</span>
+        <span class="tag">namespace: cmp</span>
+        <span class="tag green">7 docs ingeridos</span>
+      </div>
+
+      <div class="section-title">Intents do agente</div>
+      <table class="intent-table">
+        <thead>
+          <tr><th>Intent</th><th>Descrição resumida</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><span class="tag green">scheduling</span></td><td>Marcar, cancelar, remarcar, disponibilidade, lista de espera</td></tr>
+          <tr><td><span class="tag blue">faq</span></td><td>Especialidades, horários, localização, preços, seguros</td></tr>
+          <tr><td><span class="tag amber">complaint</span></td><td>Insatisfação, reclamações, feedback negativo</td></tr>
+          <tr><td><span class="tag red">escalation</span></td><td>Atendimento humano, emergência, fora do âmbito</td></tr>
+        </tbody>
+      </table>
+
+      <div class="section-title">Features activas</div>
+      <div class="tag-list">
+        <span class="tag green">OTP Twilio Verify</span>
+        <span class="tag green">Cross-Session Memory</span>
+        <span class="tag green">GDPR delete endpoint</span>
+        <span class="tag green">NoShow Risk Score</span>
+        <span class="tag green">Notificações SMS</span>
+        <span class="tag green">Admin RBAC</span>
+        <span class="tag green">Sábados 09:00-13:30</span>
+      </div>
+
+      <hr class="divider" />
+      <div class="status-row">
+        <span><span class="dot green"></span>Produção activa · JWT + RBAC</span>
+        <span>confidenceThreshold: <strong>0.4</strong></span>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════
+       TENANT 1: demo (DEV)
+  ═══════════════════════════════════════════════ -->
+  <div class="card">
+    <div class="card-header" style="background: #374151;">
+      <div class="badge">Genérico · Desenvolvimento</div>
+      <h2>Demo Assistant</h2>
+      <div class="subtitle">slug: <strong>demo</strong> · modelo: gpt-4o-mini</div>
+    </div>
+
+    <div class="card-body">
+
+      <div class="section-title">Contexto</div>
+      <p>Tenant genérico para desenvolvimento e testes. Chat directo sem agent router. Sem <code>secretHash</code> por omissão, para compatibilidade local. Ideal para testar novas features antes de promover para um tenant de produção.</p>
+
+      <div class="section-title">Métricas de configuração</div>
+      <div class="metric-row">
+        <div class="metric"><div class="val">—</div><div class="lbl">Docs RAG</div></div>
+        <div class="metric"><div class="val">—</div><div class="lbl">Intents</div></div>
+        <div class="metric"><div class="val">5</div><div class="lbl">topK</div></div>
+        <div class="metric"><div class="val">0.7</div><div class="lbl">Temperatura</div></div>
+      </div>
+
+      <div class="section-title">RAG</div>
+      <div class="tag-list">
+        <span class="tag">topK: 5</span>
+        <span class="tag">namespace: demo</span>
+      </div>
+
+      <div class="section-title">Características</div>
+      <div class="tag-list">
+        <span class="tag">Chat directo (streamChat)</span>
+        <span class="tag">Sem agent router</span>
+        <span class="tag">Acesso local sem token (dev/test)</span>
+        <span class="tag">Sem ferramentas</span>
+      </div>
+
+      <div class="section-title">Diferenciais</div>
+      <div class="highlight-box" style="border-color: #374151;">
+        Tenant de desenvolvimento. Em produção não deve ser tratado como público por omissão. Útil para validar RAG, i18n, e comportamento base do sistema.
+      </div>
+
+      <hr class="divider" />
+      <div class="status-row">
+        <span><span class="dot green"></span>Dev/test local · sem secretHash</span>
+        <span>sem agent router</span>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════
+       TENANT 2: clinica-demo
+  ═══════════════════════════════════════════════ -->
+  <div class="card">
+    <div class="card-header clinica">
+      <div class="badge">Saúde · Portugal</div>
+      <h2>Clínica Saúde Plena — Sofia</h2>
+      <div class="subtitle">slug: <strong>clinica-demo</strong> · modelo: gpt-4o-mini</div>
+    </div>
+
+    <div class="card-body">
+
+      <div class="section-title">Contexto</div>
+      <p>Clínica médica privada em Lisboa (Av. António Augusto de Aguiar, 45). Sofia atende pacientes em português europeu, suportando marcações, cancelamentos e dúvidas sobre especialidades, preços e seguros.</p>
+
+      <div class="section-title">Métricas de configuração</div>
+      <div class="metric-row">
+        <div class="metric"><div class="val">6</div><div class="lbl">Docs RAG</div></div>
+        <div class="metric"><div class="val">4</div><div class="lbl">Intents</div></div>
+        <div class="metric"><div class="val">3000</div><div class="lbl">Mem. tokens</div></div>
+        <div class="metric"><div class="val">0.4</div><div class="lbl">Temperatura</div></div>
+      </div>
+
+      <div class="section-title">RAG</div>
+      <div class="tag-list">
+        <span class="tag">topK: 3</span>
+        <span class="tag">minScore: 0.25</span>
+        <span class="tag">namespace: clinica-demo</span>
+      </div>
+
+      <div class="section-title">Intents do agente</div>
+      <table class="intent-table">
+        <thead>
+          <tr><th>Intent</th><th>Descrição resumida</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><span class="tag green">scheduling</span></td><td>Marcar, cancelar, remarcar, disponibilidade, lista de espera</td></tr>
+          <tr><td><span class="tag blue">faq</span></td><td>Serviços, médicos, preços, horários, seguros</td></tr>
+          <tr><td><span class="tag amber">complaint</span></td><td>Insatisfação, reclamações, feedback negativo</td></tr>
+          <tr><td><span class="tag red">escalation</span></td><td>Atendimento humano, emergência, fora do âmbito</td></tr>
+        </tbody>
+      </table>
+
+      <div class="section-title">Ferramentas</div>
+      <div class="tag-list">
+        <span class="tag blue">agenda</span>
+      </div>
+
+      <div class="section-title">Diferenciais</div>
+      <div class="highlight-box clinica">
+        <strong>Notificações SMS configuradas</strong> — único tenant com templates prontos para confirmação de consulta, alerta de vaga e escalação. Também é o único com <strong>eval-queries.json</strong> para testes de RAG automatizados.
+      </div>
+
+      <hr class="divider" />
+      <div class="status-row">
+        <span><span class="dot green"></span>Agent activo · Escalação: +353 833 490 712</span>
+        <span>confidenceThreshold: <strong>0.4</strong></span>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════
+       TENANT 2: win-trader
+  ═══════════════════════════════════════════════ -->
+  <div class="card">
+    <div class="card-header trader">
+      <div class="badge">Financeiro · Brasil</div>
+      <h2>WIN Trader — Marco</h2>
+      <div class="subtitle">slug: <strong>win-trader</strong> · modelo: gpt-4o-mini</div>
+    </div>
+
+    <div class="card-body">
+
+      <div class="section-title">Contexto</div>
+      <p>Analista de mercado especializado no WIN (mini contrato futuro IBOVESPA/B3). Marco suporta day traders profissionais com briefings pré-pregão, análise técnica e contexto macroeconómico em tempo real.</p>
+
+      <div class="section-title">Métricas de configuração</div>
+      <div class="metric-row">
+        <div class="metric"><div class="val">—</div><div class="lbl">Docs RAG</div></div>
+        <div class="metric"><div class="val">5</div><div class="lbl">Intents</div></div>
+        <div class="metric"><div class="val">4000</div><div class="lbl">Mem. tokens</div></div>
+        <div class="metric"><div class="val">0.2</div><div class="lbl">Temperatura</div></div>
+      </div>
+
+      <div class="section-title">RAG</div>
+      <div class="tag-list">
+        <span class="tag">topK: 3</span>
+        <span class="tag">minScore: 0.75</span>
+        <span class="tag">namespace: win-trader</span>
+      </div>
+
+      <div class="section-title">Intents do agente</div>
+      <table class="intent-table">
+        <thead>
+          <tr><th>Intent</th><th>Descrição resumida</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><span class="tag blue">briefing <span class="overlay-badge">overlay</span></span></td><td>Cenário do dia, níveis, agenda, pré-pregão</td></tr>
+          <tr><td><span class="tag purple">analise_tecnica <span class="overlay-badge">overlay</span></span></td><td>Suporte, resistência, pivot, OHLCV, tendência</td></tr>
+          <tr><td><span class="tag green">contexto_macro <span class="overlay-badge">overlay</span></span></td><td>Dólar, S&amp;P, COPOM, IPCA, fluxo externo</td></tr>
+          <tr><td><span class="tag blue">faq</span></td><td>WIN, contratos futuros, vencimentos, margem, B3</td></tr>
+          <tr><td><span class="tag red">escalation</span></td><td>Corretora, execução de ordens, suporte técnico</td></tr>
+        </tbody>
+      </table>
+
+      <div class="section-title">Ferramentas</div>
+      <div class="tag-list">
+        <span class="tag blue">win</span>
+        <span class="tag">niveis_tecnicos</span>
+        <span class="tag">calendario_economico</span>
+        <span class="tag">correlacoes_externas</span>
+        <span class="tag">cotacao_ibovespa</span>
+        <span class="tag">historico_ohlcv</span>
+      </div>
+
+      <div class="section-title">Diferenciais</div>
+      <div class="highlight-box trader">
+        <strong>3 specialistOverlays com workflows estruturados</strong> — cada modo (briefing, análise técnica, macro) possui uma sequência obrigatória de ferramentas e formato de resposta definido. Mayor <strong>memoryMaxTokens (4000)</strong> e temperatura mais baixa (0.2) para respostas determinísticas e técnicas.
+      </div>
+
+      <hr class="divider" />
+      <div class="status-row">
+        <span><span class="dot amber"></span>Sem docs RAG · Sem eval-queries</span>
+        <span>confidenceThreshold: <strong>0.35</strong></span>
+      </div>
+
+    </div>
+  </div>
+
+</div>
+
+</body>
+</html>

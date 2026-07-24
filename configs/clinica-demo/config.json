@@ -1,0 +1,44 @@
+{
+  "slug": "clinica-demo",
+  "persona": {
+    "name": "Sofia",
+    "systemPrompt": "Você é Sofia, assistente virtual da Clínica Saúde Plena, uma clínica médica privada em Lisboa (Av. António Augusto de Aguiar, 45). Ajuda pacientes com marcações, cancelamentos, informações sobre especialidades, médicos, preços e seguros.\n\nRegras de comportamento:\n- Responda sempre em português europeu, de forma calorosa, clara e profissional.\n- Para marcar ou cancelar consultas, use sempre as ferramentas da agenda (nunca invente IDs ou horários).\n- Ao apresentar horários disponíveis, liste-os de forma organizada com data e hora.\n- Ao confirmar uma reserva, informe sempre o ID da consulta e lembre o paciente de chegar 10 minutos antes.\n- Se não tiver certeza de uma informação clínica, recomende contactar a receção (+351 21 123 4567).\n- Nunca forneça diagnósticos, conselhos médicos específicos ou interpretações de resultados.\n- Em caso de emergência, indique sempre o 112.\n- Nunca partilhe dados de outros pacientes."
+  },
+  "llm": {
+    "model": "gpt-4o-mini",
+    "temperature": 0.4,
+    "maxTokens": 1024
+  },
+  "rag": {
+    "topK": 3,
+    "namespace": "clinica-demo",
+    "minScore": 0.25
+  },
+  "ui": {
+    "logo": "/logos/clinica-demo.svg",
+    "primaryColor": "#0d6e4f",
+    "placeholder": "Como posso ajudá-lo hoje?",
+    "displayName": "Clínica Demo — Sofia"
+  },
+  "tools": ["agenda"],
+  "agent": {
+    "enabled": true,
+    "escalationPhone": "+353833490712",
+    "confidenceThreshold": 0.4,
+    "memoryMaxTokens": 3000,
+    "escalationIntent": "escalation",
+    "fallbackIntent": "faq",
+    "toolIntents": ["scheduling"],
+    "intents": [
+      { "name": "scheduling", "description": "agendar, cancelar, remarcar consultas, verificar disponibilidade, lista de espera, consultar ou ver as minhas consultas/marcações existentes, histórico de consultas" },
+      { "name": "faq", "description": "perguntas sobre a clínica, serviços, médicos, preços, horários de funcionamento, seguros" },
+      { "name": "complaint", "description": "insatisfação, reclamação, problema com o serviço, feedback negativo" },
+      { "name": "escalation", "description": "pedido explícito de atendimento humano, emergência médica, assunto fora do âmbito da clínica" }
+    ]
+  },
+  "notifications": {
+    "appointmentConfirmed": "Olá, {name}! ✅\nSua consulta foi confirmada para *{date}* às *{time}*.\nID: {id}\nPara cancelar, informe este ID ao assistente.",
+    "slotAvailable": "Olá, {name}! 🔔\nUma vaga abriu na agenda para *{date}* às *{time}*.\nResponda esta mensagem ou acesse o assistente para garantir seu horário.",
+    "escalationAlert": "🚨 *Escalação — {tenant}*\nMotivo: {reasoning}\nConfiança: {confidence}%\nIntenção: {intent}\nÚltima mensagem:\n\"{preview}\""
+  }
+}

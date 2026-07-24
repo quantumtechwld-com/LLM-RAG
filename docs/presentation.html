@@ -1,0 +1,1239 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demo Engine — Apresentação</title>
+  <style>
+    :root {
+      --bg:        #f8fafc;
+      --surface:   #ffffff;
+      --surface-2: #f1f5f9;
+      --border:    #e2e8f0;
+      --text:      #0f172a;
+      --text-m:    #475569;
+      --text-l:    #94a3b8;
+      --accent:    #4f46e5;
+      --accent-l:  #e0e7ff;
+      --accent-d:  #3730a3;
+      --green:     #16a34a;
+      --green-l:   #dcfce7;
+      --amber:     #d97706;
+      --amber-l:   #fef3c7;
+      --red:       #dc2626;
+      --red-l:     #fee2e2;
+      --blue:      #2563eb;
+      --blue-l:    #dbeafe;
+      --teal:      #0d9488;
+      --teal-l:    #ccfbf1;
+      --code-bg:   #1e293b;
+      --code-fg:   #e2e8f0;
+      --r:         10px;
+      --shadow:    0 1px 3px rgba(0,0,0,.08);
+      --shadow-m:  0 4px 16px rgba(0,0,0,.08);
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      font-size: 15px; line-height: 1.65;
+      color: var(--text); background: var(--bg);
+    }
+
+    /* ── NAV ──────────────────────────────────────────────────────── */
+    .nav {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(255,255,255,.95); backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      height: 52px; display: flex; align-items: center;
+      padding: 0 2rem; gap: 0;
+    }
+    .nav-brand {
+      display: flex; align-items: center; gap: .5rem;
+      font-weight: 700; font-size: 14px; margin-right: 2rem;
+      text-decoration: none; color: var(--text); white-space: nowrap;
+    }
+    .nav-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+    .nav a {
+      color: var(--text-m); text-decoration: none; font-size: 13px;
+      padding: 0 .75rem; height: 52px; display: flex; align-items: center;
+      border-bottom: 2px solid transparent;
+      transition: color .15s, border-color .15s; white-space: nowrap;
+    }
+    .nav a:hover { color: var(--text); border-bottom-color: var(--border); }
+
+    /* ── LAYOUT ───────────────────────────────────────────────────── */
+    main { max-width: 1080px; margin: 0 auto; padding: 3.5rem 2rem 6rem; }
+    section { margin-bottom: 5rem; scroll-margin-top: 68px; }
+    .sec-label {
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: .1em; color: var(--accent); margin-bottom: .4rem;
+    }
+    h1 { font-size: 2.2rem; font-weight: 800; line-height: 1.15; margin-bottom: .75rem; }
+    h2 { font-size: 1.35rem; font-weight: 700; margin-bottom: 1rem; }
+    h3 { font-size: 1rem; font-weight: 600; margin-bottom: .5rem; color: var(--text); }
+    p  { color: var(--text-m); margin-bottom: .75rem; max-width: 72ch; }
+    hr { border: none; border-top: 1px solid var(--border); margin: 2.5rem 0; }
+
+    /* ── CARDS ────────────────────────────────────────────────────── */
+    .card {
+      background: var(--surface); border: 1.5px solid var(--border);
+      border-radius: var(--r); padding: 1.25rem; box-shadow: var(--shadow);
+    }
+    .card-accent { border-color: var(--accent); background: var(--accent-l); }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 1rem; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4,1fr); gap: .75rem; }
+
+    /* ── BADGES ───────────────────────────────────────────────────── */
+    .badge {
+      display: inline-flex; align-items: center; gap: .3rem;
+      padding: .2rem .65rem; border-radius: 999px;
+      font-size: 11.5px; font-weight: 600; white-space: nowrap;
+    }
+    .badge-ok     { background: var(--green-l); color: var(--green); }
+    .badge-accent { background: var(--accent-l); color: var(--accent); }
+    .badge-amber  { background: var(--amber-l); color: var(--amber); }
+    .badge-blue   { background: var(--blue-l); color: var(--blue); }
+    .badge-teal   { background: var(--teal-l); color: var(--teal); }
+    .badge-red    { background: var(--red-l); color: var(--red); }
+    .badge-gray   { background: var(--surface-2); color: var(--text-m); }
+    .badge-row { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1.25rem; }
+
+    /* ── CODE ─────────────────────────────────────────────────────── */
+    pre {
+      background: var(--code-bg); color: var(--code-fg);
+      border-radius: var(--r); padding: 1rem 1.25rem;
+      font-family: 'SF Mono','Fira Code',monospace;
+      font-size: 12.5px; line-height: 1.8; overflow-x: auto;
+      margin-bottom: .75rem;
+    }
+    code {
+      font-family: 'SF Mono','Fira Code',monospace; font-size: .85em;
+      background: var(--surface-2); border: 1px solid var(--border);
+      padding: .1em .4em; border-radius: 4px; color: var(--accent);
+    }
+    pre code { background: none; border: none; padding: 0; color: inherit; }
+    .kw { color: #c792ea; } .str { color: #c3e88d; } .cm { color: #546e7a; }
+    .k  { color: #82aaff; } .v  { color: #f78c6c; } .fn { color: #ffcb6b; }
+
+    /* ── TABLES ───────────────────────────────────────────────────── */
+    .table-wrap { border: 1.5px solid var(--border); border-radius: var(--r); overflow: hidden; margin-bottom: 1rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th {
+      background: var(--surface-2); color: var(--text-m);
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: .05em; padding: .6rem 1rem; text-align: left;
+      border-bottom: 1.5px solid var(--border);
+    }
+    td { padding: .65rem 1rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--surface-2); }
+    .method {
+      display: inline-block; padding: .15rem .5rem; border-radius: 4px;
+      font-size: 11px; font-weight: 700; font-family: monospace;
+    }
+    .GET   { background: #dcfce7; color: #166534; }
+    .POST  { background: #dbeafe; color: #1e40af; }
+    .PATCH { background: #fef3c7; color: #92400e; }
+
+    /* ── FLOW DIAGRAM ─────────────────────────────────────────────── */
+    .flow {
+      display: flex; flex-direction: column; gap: 0; margin: 1.25rem 0;
+    }
+    .flow-step {
+      display: flex; align-items: flex-start; gap: 1rem;
+      background: var(--surface); border: 1.5px solid var(--border);
+      border-radius: var(--r); padding: .9rem 1.1rem;
+    }
+    .flow-num {
+      width: 24px; height: 24px; border-radius: 50%;
+      background: var(--accent); color: white;
+      font-size: 11px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0; margin-top: .1rem;
+    }
+    .flow-arrow {
+      text-align: center; color: var(--text-l);
+      font-size: 18px; padding: .15rem 0; line-height: 1;
+    }
+    .flow-step h4 { font-size: .9rem; font-weight: 600; margin-bottom: .2rem; }
+    .flow-step p  { margin: 0; font-size: .85rem; }
+
+    /* ── ARCH LAYERS ──────────────────────────────────────────────── */
+    .arch { display: flex; flex-direction: column; gap: 0; }
+    .arch-layer {
+      border: 1.5px solid; border-radius: var(--r);
+      padding: .9rem 1.1rem; position: relative;
+    }
+    .arch-label {
+      font-size: 10px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: .1em; margin-bottom: .5rem;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .arch-items { display: flex; flex-wrap: wrap; gap: .35rem; }
+    .arch-item {
+      border: 1px solid; border-radius: 6px; padding: .2rem .55rem;
+      font-size: 11.5px; font-weight: 500;
+    }
+    .arch-arrow { text-align: center; color: var(--text-l); font-size: 20px; padding: .2rem 0; }
+    .arch-cols { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+
+    .l-client  { border-color:#a78bfa; background:#f5f3ff; }
+    .l-client .arch-label { color:#6d28d9; }
+    .l-client .arch-item  { border-color:#c4b5fd; color:#6d28d9; background:rgba(255,255,255,.6); }
+
+    .l-route   { border-color:#93c5fd; background:#eff6ff; }
+    .l-route .arch-label { color:#1d4ed8; }
+    .l-route .arch-item  { border-color:#bfdbfe; color:#1d4ed8; background:rgba(255,255,255,.6); }
+
+    .l-agent   { border-color:#fca5a5; background:#fff1f2; }
+    .l-agent .arch-label { color:#b91c1c; }
+    .l-agent .arch-item  { border-color:#fecaca; color:#b91c1c; background:rgba(255,255,255,.6); }
+
+    .l-service { border-color:#6ee7b7; background:#f0fdf4; }
+    .l-service .arch-label { color:#047857; }
+    .l-service .arch-item  { border-color:#a7f3d0; color:#047857; background:rgba(255,255,255,.6); }
+
+    .l-repo    { border-color:#fde68a; background:#fffbeb; }
+    .l-repo .arch-label { color:#b45309; }
+    .l-repo .arch-item  { border-color:#fcd34d; color:#b45309; background:rgba(255,255,255,.6); }
+
+    .l-db      { border-color:#d1d5db; background:#f9fafb; }
+    .l-db .arch-label { color:#4b5563; }
+    .l-db .arch-item  { border-color:#d1d5db; color:#4b5563; background:rgba(255,255,255,.6); }
+
+    /* ── METRIC CARDS ─────────────────────────────────────────────── */
+    .metric-card {
+      background: var(--surface); border: 1.5px solid var(--border);
+      border-radius: var(--r); padding: 1.1rem;
+      text-align: center; box-shadow: var(--shadow);
+    }
+    .metric-val {
+      font-size: 2rem; font-weight: 800; line-height: 1;
+      color: var(--accent); margin-bottom: .3rem;
+    }
+    .metric-val.green  { color: var(--green); }
+    .metric-val.amber  { color: var(--amber); }
+    .metric-label { font-size: 12px; color: var(--text-m); font-weight: 500; }
+
+    /* ── STAT BAR ─────────────────────────────────────────────────── */
+    .stat-bar { margin: .5rem 0; }
+    .stat-bar-label {
+      display: flex; justify-content: space-between;
+      font-size: 12px; margin-bottom: .25rem; color: var(--text-m);
+    }
+    .stat-bar-track {
+      height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden;
+    }
+    .stat-bar-fill { height: 100%; border-radius: 999px; transition: width .6s ease; }
+    .fill-green  { background: var(--green); }
+    .fill-amber  { background: var(--amber); }
+    .fill-red    { background: var(--red); }
+    .fill-accent { background: var(--accent); }
+
+    /* ── HERO ─────────────────────────────────────────────────────── */
+    .hero {
+      background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+      color: white; border-radius: 16px;
+      padding: 3rem 2.5rem; margin-bottom: 3rem;
+    }
+    .hero-tag {
+      display: inline-block; background: rgba(255,255,255,.2);
+      padding: .2rem .75rem; border-radius: 999px;
+      font-size: 12px; font-weight: 600; margin-bottom: 1rem; letter-spacing: .05em;
+    }
+    .hero h1 { color: white; margin-bottom: .75rem; }
+    .hero p  { color: rgba(255,255,255,.8); margin-bottom: 0; max-width: none; }
+    .hero-grid {
+      display: grid; grid-template-columns: repeat(4,1fr); gap: 1rem; margin-top: 2rem;
+    }
+    .hero-stat {
+      background: rgba(255,255,255,.15); border-radius: 10px;
+      padding: .9rem 1rem; text-align: center;
+    }
+    .hero-stat-val { font-size: 1.75rem; font-weight: 800; line-height: 1; }
+    .hero-stat-lbl { font-size: 11px; opacity: .75; margin-top: .2rem; }
+
+    /* ── TAG ──────────────────────────────────────────────────────── */
+    .tag {
+      display: inline-block; padding: .15rem .55rem;
+      border-radius: 5px; font-size: 11.5px; font-weight: 600;
+    }
+    .tag-json { background: #fef3c7; color: #92400e; }
+    .tag-ts   { background: #dbeafe; color: #1e40af; }
+    .tag-react{ background: #fce7f3; color: #9d174d; }
+
+    /* ── WHATSAPP BUBBLE ──────────────────────────────────────────── */
+    .wa-phone {
+      background: #128C7E; border-radius: 16px;
+      padding: 1rem; max-width: 300px;
+    }
+    .wa-header {
+      display: flex; align-items: center; gap: .5rem;
+      color: white; font-size: 12px; font-weight: 600;
+      padding-bottom: .6rem; border-bottom: 1px solid rgba(255,255,255,.2);
+      margin-bottom: .75rem;
+    }
+    .wa-avatar {
+      width: 30px; height: 30px; border-radius: 50%;
+      background: #075E54; display: flex; align-items: center; justify-content: center;
+      font-size: 14px;
+    }
+    .wa-bubble {
+      background: #DCF8C6; border-radius: 8px 8px 0 8px;
+      padding: .65rem .85rem; font-size: 13px; line-height: 1.5;
+      color: #111;
+    }
+    .wa-time { font-size: 10px; color: #667781; text-align: right; margin-top: .3rem; }
+
+    @media (max-width: 768px) {
+      .grid-2, .grid-3, .grid-4, .hero-grid, .arch-cols { grid-template-columns: 1fr; }
+      .nav a:not(.nav-brand) { display: none; }
+      h1 { font-size: 1.75rem; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- NAV -->
+<nav class="nav">
+  <a class="nav-brand" href="#top"><span class="nav-dot"></span> Demo Engine</a>
+  <a href="#visao-geral">Visão Geral</a>
+  <a href="#arquitetura">Arquitectura</a>
+  <a href="#tenant">Tenant Demo</a>
+  <a href="#rag">RAG Pipeline</a>
+  <a href="#agente">Agente</a>
+  <a href="#marcacoes">Marcações</a>
+  <a href="#admin">Admin</a>
+  <a href="#noshow">No-show</a>
+  <a href="#rbac">RBAC</a>
+  <a href="#feedback">Feedback</a>
+  <a href="#api">API</a>
+</nav>
+
+<main id="top">
+
+  <!-- ── HERO ── -->
+  <div class="hero">
+    <div class="hero-tag">PLATAFORMA MULTI-TENANT · IA · HEALTHCARE</div>
+    <h1>Demo Engine</h1>
+    <p>Engine multi-tenant de assistentes virtuais com IA. Um único deployment serve múltiplos tenants com persona, base de conhecimento, ferramentas e configurações próprias; saúde/CMP é hoje o tenant de demonstração mais completo, não a definição exclusiva do produto.</p>
+    <div class="hero-grid">
+      <div class="hero-stat"><div class="hero-stat-val">4</div><div class="hero-stat-lbl">Tenants activos</div></div>
+      <div class="hero-stat"><div class="hero-stat-val">541</div><div class="hero-stat-lbl">Testes passados</div></div>
+      <div class="hero-stat"><div class="hero-stat-val">96%</div><div class="hero-stat-lbl">RAG hit rate (demo)</div></div>
+      <div class="hero-stat"><div class="hero-stat-val">9</div><div class="hero-stat-lbl">Ferramentas agenda</div></div>
+    </div>
+  </div>
+
+  <!-- ── VISÃO GERAL ── -->
+  <section id="visao-geral">
+    <div class="sec-label">Visão Geral</div>
+    <h2>O que é o Demo Engine?</h2>
+    <p>Plataforma de assistentes de IA conversacionais orientada a configuração por tenant. O core é genérico e suporta diferentes verticais; no tenant de demonstração CMP, o motor usa RAG, classificação de intenção, ferramentas de agenda e notificações SMS para o caso de uso de saúde.</p>
+
+    <div class="grid-3" style="margin-top:1.5rem">
+      <div class="card">
+        <div class="badge badge-accent" style="margin-bottom:.75rem">🧠 RAG</div>
+        <h3>Conhecimento do tenant</h3>
+        <p style="font-size:.875rem">Documentos Markdown ingeridos, divididos em chunks e vectorizados. Retrieval semântico com score threshold para contexto relevante em cada tenant.</p>
+      </div>
+      <div class="card">
+        <div class="badge badge-ok" style="margin-bottom:.75rem">🤖 Agente</div>
+        <h3>Roteamento inteligente</h3>
+        <p style="font-size:.875rem">Triage classifica cada mensagem (scheduling · faq · complaint · escalation). Cada intent tem um agente especialista com persona overlay.</p>
+      </div>
+      <div class="card">
+        <div class="badge badge-blue" style="margin-bottom:.75rem">📅 Ferramentas</div>
+        <h3>Agenda + SMS</h3>
+        <p style="font-size:.875rem">No tenant CMP, 6 funções de agenda via OpenAI function calling. Confirmação automática por SMS após reserva via Twilio.</p>
+      </div>
+    </div>
+
+    <div class="grid-3" style="margin-top:1rem">
+      <div class="card">
+        <div class="badge badge-teal" style="margin-bottom:.75rem">🔐 Auth</div>
+        <h3>JWT por tenant</h3>
+        <p style="font-size:.875rem"><code>secretHash</code> protege o acesso base do tenant (<code>tenant_editor</code>); <code>roleSecretHashes</code> cobre apenas roles elevadas. Tenants com <code>publicChat=true</code> podem emitir JWT anónimo via <code>POST /auth/public-token/:tenant</code>. Refresh tokens são rotacionados e persistidos por hash SHA-256 + TTL.</p>
+      </div>
+      <div class="card">
+        <div class="badge badge-amber" style="margin-bottom:.75rem">📊 Avaliação</div>
+        <h3>Eval harness RAG</h3>
+        <p style="font-size:.875rem">Script <code>eval-rag.ts</code> mede full/partial/miss por queries etiquetadas. Falha com exit 1 se hit rate &lt; 70%.</p>
+      </div>
+      <div class="card">
+        <div class="badge badge-red" style="margin-bottom:.75rem">🖥 Admin</div>
+        <h3>Painel de gestão</h3>
+        <p style="font-size:.875rem">Interface React em <code>/:tenant/admin</code>. A UI consome APIs administrativas em <code>/admin/:tenant/*</code> e domínios específicos em <code>/feedback/:tenant</code> e <code>/knowledge/:tenant/*</code>.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── ARQUITECTURA ── -->
+  <section id="arquitetura">
+    <div class="sec-label">Arquitectura</div>
+    <h2>Diagrama de camadas</h2>
+    <p>Dependências unidireccionais: camadas externas importam das internas. <code>core/</code> não importa nada do projecto.</p>
+
+    <div class="arch" style="margin-top:1.5rem">
+      <div class="arch-layer l-client">
+        <div class="arch-label">CLIENT — React 18 + Vite + Tailwind CSS v4 + Shadcn/UI</div>
+        <div class="arch-items">
+          <span class="arch-item">/:tenant → ChatPage</span>
+          <span class="arch-item">/:tenant/admin → AdminPage</span>
+          <span class="arch-item">api/chat.ts · SSE stream</span>
+          <span class="arch-item">api/admin.ts · REST</span>
+          <span class="arch-item">api/tenant.ts</span>
+        </div>
+      </div>
+      <div class="arch-arrow">↕ HTTP REST + SSE  ·  Vite proxy /api/* → :3001</div>
+      <div class="arch-layer l-route">
+        <div class="arch-label">ROUTE LAYER — Express 4 + Helmet + CORS + Rate Limit</div>
+        <div class="arch-items">
+          <span class="arch-item">POST /chat/:tenant</span>
+          <span class="arch-item">GET /tenant/:slug</span>
+          <span class="arch-item">POST /auth/login|refresh|logout</span>
+          <span class="arch-item">POST /auth/public-token/:tenant</span>
+          <span class="arch-item">POST/GET /waitlist/:tenant</span>
+          <span class="arch-item">GET /admin/:tenant/appointments</span>
+          <span class="arch-item">PATCH /admin/:tenant/appointments/:id/status</span>
+          <span class="arch-item">GET /admin/:tenant/waitlist</span>
+          <span class="arch-item">GET /admin/:tenant/analytics</span>
+          <span class="arch-item">POST/GET /feedback/:tenant</span>
+          <span class="arch-item">PATCH /feedback/:tenant/:id/gap</span>
+          <span class="arch-item">GET /admin/:tenant/patients</span>
+          <span class="arch-item">DELETE /admin/:tenant/gdpr/:telefone</span>
+          <span class="arch-item">GET/PUT /knowledge/:tenant/prices</span>
+          <span class="arch-item">GET/POST /knowledge/:tenant/docs/*</span>
+          <span class="arch-item">require-role.ts (RBAC)</span>
+          <span class="arch-item">GET /health</span>
+        </div>
+      </div>
+      <div class="arch-arrow">↓</div>
+      <div class="arch-layer l-agent">
+        <div class="arch-label">AGENT / CORE LAYER</div>
+        <div class="arch-items">
+          <span class="arch-item">agent-router.ts</span>
+          <span class="arch-item">triage.agent.ts</span>
+          <span class="arch-item">scheduling.agent.ts</span>
+          <span class="arch-item">faq.agent.ts</span>
+          <span class="arch-item">complaint.agent.ts</span>
+          <span class="arch-item">errors.ts · result.ts · chunker.ts · async-route.ts</span>
+        </div>
+      </div>
+      <div class="arch-arrow">↓</div>
+      <div class="arch-cols">
+        <div class="arch-layer l-service">
+          <div class="arch-label">SERVICE LAYER</div>
+          <div class="arch-items">
+            <span class="arch-item">auth.service</span>
+            <span class="arch-item">tenant.service</span>
+            <span class="arch-item">embedding.service</span>
+            <span class="arch-item">rag.service</span>
+            <span class="arch-item">llm.service</span>
+            <span class="arch-item">memory.service</span>
+            <span class="arch-item">noshow.service</span>
+            <span class="arch-item">notification.service</span>
+            <span class="arch-item">escalation.service</span>
+            <span class="arch-item">otp.service</span>
+            <span class="arch-item">language.service</span>
+          </div>
+        </div>
+        <div class="arch-layer l-repo">
+          <div class="arch-label">REPOSITORY LAYER</div>
+          <div class="arch-items">
+            <span class="arch-item">chunk.repository</span>
+            <span class="arch-item">session.repository</span>
+            <span class="arch-item">appointment.repository</span>
+            <span class="arch-item">waitlist.repository</span>
+            <span class="arch-item">feedback.repository</span>
+            <span class="arch-item">price-table.repository</span>
+            <span class="arch-item">patient-profile.repository</span>
+          </div>
+          <div style="margin-top:.75rem">
+            <div class="arch-label">TOOLS</div>
+            <div class="arch-items">
+              <span class="arch-item">agenda.tool (9 funções)</span>
+              <span class="arch-item">registry.ts</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="arch-arrow">↓</div>
+      <div class="arch-layer l-db">
+        <div class="arch-label">MONGODB (Mongoose) + OPENAI API</div>
+        <div class="arch-items">
+          <span class="arch-item">chunks — vectores RAG</span>
+          <span class="arch-item">sessions — histórico</span>
+          <span class="arch-item">appointments</span>
+          <span class="arch-item">waitlist</span>
+          <span class="arch-item">feedbacks</span>
+          <span class="arch-item">price_tables</span>
+          <span class="arch-item">patientprofiles (TTL 2 anos)</span>
+          <span class="arch-item">auditlogs (GDPR)</span>
+          <span class="arch-item">refresh_tokens</span>
+          <span class="arch-item">text-embedding-3-small (1536d)</span>
+          <span class="arch-item">gpt-4o-mini</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── TENANT DEMO ── -->
+  <section id="tenant">
+    <div class="sec-label">Tenant Demo</div>
+    <h2>Grupo Saúde Plus</h2>
+    <p>Tenant de demonstração que ilustra o motor com dados de uma clínica médica privada com quatro unidades. Disponível em produção em <a href="https://demo.quantumtechwld.com/cmp" target="_blank">demo.quantumtechwld.com/cmp</a>.</p>
+
+    <div class="grid-2" style="margin-top:1.5rem">
+      <div>
+        <h3 style="margin-bottom:.75rem">Configuração (<code>configs/cmp/config.json</code>)</h3>
+        <pre><span class="k">{</span>
+  <span class="str">"slug"</span>: <span class="str">"cmp"</span>,
+  <span class="str">"persona"</span>: <span class="k">{</span>
+    <span class="str">"name"</span>: <span class="str">"Ana"</span>,
+    <span class="str">"systemPrompt"</span>: <span class="str">"És Ana, assistente virtual do Grupo Saúde Plus..."</span>
+  <span class="k">}</span>,
+  <span class="str">"llm"</span>: <span class="k">{</span>
+    <span class="str">"model"</span>: <span class="str">"gpt-4o-mini"</span>,
+    <span class="str">"temperature"</span>: <span class="v">0.3</span>
+  <span class="k">}</span>,
+  <span class="str">"rag"</span>: <span class="k">{</span>
+    <span class="str">"topK"</span>: <span class="v">29</span>,
+    <span class="str">"namespace"</span>: <span class="str">"cmp"</span>,
+    <span class="str">"minScore"</span>: <span class="v">0.25</span>
+  <span class="k">}</span>,
+  <span class="str">"tools"</span>: <span class="k">[</span><span class="str">"agenda"</span><span class="k">]</span>,
+  <span class="str">"agent"</span>: <span class="k">{</span>
+    <span class="str">"enabled"</span>: <span class="v">true</span>,
+    <span class="str">"toolIntents"</span>: <span class="k">[</span><span class="str">"scheduling"</span><span class="k">]</span>,
+    <span class="str">"specialistOverlays"</span>: <span class="k">{</span>
+      <span class="str">"scheduling"</span>: <span class="str">"[6-step booking protocol]"</span>
+    <span class="k">}</span>
+  <span class="k">}</span>
+<span class="k">}</span></pre>
+      </div>
+      <div>
+        <h3 style="margin-bottom:.75rem">Base de conhecimento — 7 documentos</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Ficheiro</th><th>Chunks</th></tr></thead>
+            <tbody>
+              <tr><td>especialidades-servicos.md</td><td>9</td></tr>
+              <tr><td>informacoes-gerais.md</td><td>3</td></tr>
+              <tr><td>laboratorio-analises.md</td><td>5</td></tr>
+              <tr><td>consulta-aberta-urgencia.md</td><td>3</td></tr>
+              <tr><td>exames-diagnostico.md</td><td>5</td></tr>
+              <tr><td>marcacoes-seguros.md</td><td>4</td></tr>
+              <tr><td style="font-weight:600">Total</td><td style="font-weight:600">29 chunks</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="badge-row" style="margin-top:.75rem">
+          <span class="badge badge-ok">✓ Ingested</span>
+          <span class="badge badge-accent">topK = 29</span>
+          <span class="badge badge-blue">minScore = 0.25</span>
+          <span class="badge badge-teal">SMS activo</span>
+          <span class="badge badge-ok">Admin panel</span>
+          <span class="badge badge-red">RBAC activo</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top:1.5rem">
+      <h3 style="margin-bottom:.75rem">Como adicionar um novo tenant — sem código</h3>
+      <div class="grid-3">
+        <div class="card">
+          <div class="badge badge-accent" style="margin-bottom:.5rem">1 — Config</div>
+          <p style="font-size:.875rem">Criar <code>configs/&lt;slug&gt;/config.json</code> com persona, LLM, RAG e opcionalmente agent + tools.</p>
+        </div>
+        <div class="card">
+          <div class="badge badge-accent" style="margin-bottom:.5rem">2 — Documentos</div>
+          <p style="font-size:.875rem">Colocar ficheiros <code>.md</code> ou <code>.txt</code> em <code>configs/&lt;slug&gt;/docs/</code>. Correr <code>npm run ingest:docs -- &lt;slug&gt;</code>.</p>
+        </div>
+        <div class="card">
+          <div class="badge badge-accent" style="margin-bottom:.5rem">3 — Validar</div>
+          <p style="font-size:.875rem">Criar <code>eval-queries.json</code> com queries etiquetadas. Correr <code>npm run eval:rag -- &lt;slug&gt;</code> para medir qualidade.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── RAG PIPELINE ── -->
+  <section id="rag">
+    <div class="sec-label">RAG Pipeline</div>
+    <h2>Retrieval-Augmented Generation</h2>
+    <p>Duas fases: ingestão (offline) e retrieval (por request). Score threshold filtra chunks irrelevantes antes de chegar ao LLM.</p>
+
+    <div class="grid-2" style="margin-top:1.5rem; align-items: start">
+      <div>
+        <h3>Fluxo de ingestão</h3>
+        <div class="flow" style="margin-top:.75rem">
+          <div class="flow-step">
+            <div class="flow-num">1</div>
+            <div><h4>Leitura dos ficheiros</h4><p><code>ingest-docs.ts</code> lê todos os <code>.md</code>/<code>.txt</code> de <code>configs/&lt;slug&gt;/docs/</code></p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">2</div>
+            <div><h4>Chunking</h4><p><code>splitIntoChunks()</code> divide por parágrafos — chunks de ≈1500 chars com overlap de 150</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">3</div>
+            <div><h4>Embedding</h4><p>Cada chunk → OpenAI <code>text-embedding-3-small</code> → vector de 1536 dimensões</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">4</div>
+            <div><h4>Persistência</h4><p>Vector + texto + metadata (<code>source</code>, <code>chunkIndex</code>) guardados na colecção <code>chunks</code></p></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Fluxo de retrieval (por request)</h3>
+        <div class="flow" style="margin-top:.75rem">
+          <div class="flow-step">
+            <div class="flow-num">1</div>
+            <div><h4>Embedding da pergunta</h4><p>Última mensagem do utilizador → <code>text-embedding-3-small</code></p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">2</div>
+            <div><h4>Similarity search</h4><p>Atlas <code>$vectorSearch</code> (produção) ou dot-product in-memory (dev). Top-K candidatos por namespace.</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">3</div>
+            <div><h4>Score filtering</h4><p>Chunks com score &lt; <code>minScore</code> são descartados. Previne contexto irrelevante no LLM.</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">4</div>
+            <div><h4>Context assembly</h4><p>Chunks relevantes formatados como <code>[1] texto\n\n[2] texto</code> e injectados no system prompt.</p></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <hr style="margin-top:2rem"/>
+    <h3 style="margin-bottom:1rem">Resultados de avaliação — Tenant Demo (25 queries)</h3>
+    <div class="grid-4">
+      <div class="metric-card"><div class="metric-val green">88%</div><div class="metric-label">Full Hit</div></div>
+      <div class="metric-card"><div class="metric-val amber">8%</div><div class="metric-label">Partial Hit</div></div>
+      <div class="metric-card"><div class="metric-val" style="color:var(--red)">4%</div><div class="metric-label">Miss</div></div>
+      <div class="metric-card"><div class="metric-val">0.61</div><div class="metric-label">Avg Top Score</div></div>
+    </div>
+    <div style="margin-top:1.25rem">
+      <div class="stat-bar">
+        <div class="stat-bar-label"><span>Full hit (22/25)</span><span>88%</span></div>
+        <div class="stat-bar-track"><div class="stat-bar-fill fill-green" style="width:88%"></div></div>
+      </div>
+      <div class="stat-bar">
+        <div class="stat-bar-label"><span>Combined hit (24/25)</span><span>96%</span></div>
+        <div class="stat-bar-track"><div class="stat-bar-fill fill-accent" style="width:96%"></div></div>
+      </div>
+      <div class="stat-bar">
+        <div class="stat-bar-label"><span>Miss (1/25)</span><span>4%</span></div>
+        <div class="stat-bar-track"><div class="stat-bar-fill fill-red" style="width:4%"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── AGENTE ── -->
+  <section id="agente">
+    <div class="sec-label">Agent Router</div>
+    <h2>Roteamento inteligente de intents</h2>
+    <p>Cada mensagem passa por um pipeline de 4 etapas antes de chegar ao agente especialista.</p>
+
+    <div class="flow" style="margin-top:1.5rem">
+      <div class="flow-step">
+        <div class="flow-num">1</div>
+        <div>
+          <h4>Compressão de memória</h4>
+          <p><code>compressHistory()</code> — se o histórico exceder 3000 tokens, o LLM resume as mensagens mais antigas. Os últimos 3 pares pergunta/resposta são sempre preservados.</p>
+        </div>
+      </div>
+      <div class="flow-arrow">↓</div>
+      <div class="flow-step">
+        <div class="flow-num">2</div>
+        <div>
+          <h4>Classificação de intent</h4>
+          <p><code>classifyIntent()</code> — chamada LLM não-streaming com <code>response_format: json_object</code>. Retorna <code>&#123; intent, confidence, reasoning &#125;</code>.</p>
+        </div>
+      </div>
+      <div class="flow-arrow">↓</div>
+      <div class="flow-step">
+        <div class="flow-num">3</div>
+        <div>
+          <h4>Escalation (assíncrono)</h4>
+          <p>Se <code>confidence &lt; 0.4</code> ou intent == escalation: envia alerta SMS para a clínica (<code>escalation.service.ts</code>) — fire and forget, não bloqueia o stream.</p>
+        </div>
+      </div>
+      <div class="flow-arrow">↓</div>
+      <div class="flow-step">
+        <div class="flow-num">4</div>
+        <div>
+          <h4>Roteamento ao especialista</h4>
+          <p>Intent em <code>toolIntents[]</code> → <code>scheduling.agent</code> + tools · <code>faq</code> → <code>faq.agent</code> · <code>complaint</code> → <code>complaint.agent</code> · fallback → <code>streamChat()</code></p>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top:1.5rem">
+      <h3 style="margin-bottom:.75rem">Intents configurados — Demo</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Intent</th><th>Triggers</th><th>Agente</th><th>Tools</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><code>scheduling</code></td>
+              <td>marcar, agendar, cancelar, remarcar, disponibilidade, lista de espera</td>
+              <td>scheduling.agent.ts</td>
+              <td><span class="badge badge-ok">agenda</span></td>
+            </tr>
+            <tr>
+              <td><code>faq</code></td>
+              <td>especialidades, horários, localização, seguros, preços, laboratório</td>
+              <td>faq.agent.ts</td>
+              <td><span class="badge badge-gray">—</span></td>
+            </tr>
+            <tr>
+              <td><code>complaint</code></td>
+              <td>insatisfação, reclamação, feedback negativo</td>
+              <td>complaint.agent.ts</td>
+              <td><span class="badge badge-gray">—</span></td>
+            </tr>
+            <tr>
+              <td><code>escalation</code></td>
+              <td>pedido de humano, emergência médica, fora do âmbito</td>
+              <td>complaint.agent.ts + SMS</td>
+              <td><span class="badge badge-red">alerta staff</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── MARCAÇÕES ── -->
+  <section id="marcacoes">
+    <div class="sec-label">Marcações + SMS</div>
+    <h2>Fluxo completo de agendamento</h2>
+    <p>O agente segue um protocolo de 6 passos definido em <code>specialistOverlays.scheduling</code> que garante a recolha do telefone e o envio automático de confirmação.</p>
+
+    <div class="grid-2" style="margin-top:1.5rem; align-items:start">
+      <div>
+        <h3>Protocolo de marcação (overlay)</h3>
+        <div class="flow" style="margin-top:.75rem">
+          <div class="flow-step"><div class="flow-num">1</div><div><h4>Pergunta data e especialidade</h4><p>Ana recolhe a informação inicial do utente.</p></div></div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step"><div class="flow-num">2</div><div><h4><code>buscar_disponibilidade</code></h4><p>Tool call — horários livres para a data. Segunda-Sexta, 08:00–17:30, slots de 30 min.</p></div></div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step"><div class="flow-num">3</div><div><h4>Recolhe nome completo</h4><p>Identifica o utente antes de reservar.</p></div></div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step"><div class="flow-num">4</div><div><h4>Verificação OTP por SMS</h4><p>Pede número de telemóvel com indicativo (+351). Obrigatório para confirmação. Código enviado por SMS via Twilio Verify.</p></div></div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step"><div class="flow-num">5</div><div><h4><code>reservar_consulta</code></h4><p>Tool call com paciente, data, hora e <code>telefone</code> → cria appointment no MongoDB + <code>sendReminder()</code>.</p></div></div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step"><div class="flow-num">6</div><div><h4>Confirma ID ao utente</h4><p>Ana exibe o ID da consulta para eventuais cancelamentos futuros.</p></div></div>
+        </div>
+      </div>
+      <div>
+        <h3>Confirmação SMS</h3>
+        <div class="wa-phone" style="margin-top:.75rem">
+          <div class="wa-header">
+            <div class="wa-avatar">🏥</div>
+            <span>Grupo Saúde Plus — Ana</span>
+          </div>
+          <div class="wa-bubble">
+            Olá, Ricardo! ✅<br>
+            Sua consulta foi confirmada para <strong>25/06/2026</strong> às <strong>14:30</strong>.<br>
+            ID: 6a39c2bcff178e81d36c5d80<br><br>
+            Para cancelar, informe este ID ao assistente.
+            <div class="wa-time">14:18 ✓✓</div>
+          </div>
+        </div>
+        <div style="margin-top:1rem">
+          <h3 style="margin-bottom:.5rem">Ferramentas da agenda</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Função</th><th>Descrição</th></tr></thead>
+              <tbody>
+                <tr><td><code>buscar_disponibilidade</code></td><td>Horários livres por data</td></tr>
+                <tr><td><code>reservar_consulta</code></td><td>Reserva slot + envia SMS</td></tr>
+                <tr><td><code>cancelar_consulta</code></td><td>Cancela por ID ou por paciente+data+hora; notifica fila de espera</td></tr>
+                <tr><td><code>consultar_minhas_consultas</code></td><td>Histórico de consultas do paciente por nome</td></tr>
+                <tr><td><code>avaliar_risco_no_show</code></td><td>Score 0–100 de risco de falta</td></tr>
+                <tr><td><code>entrar_na_fila</code></td><td>Adiciona à lista de espera FIFO</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── NO-SHOW RISK ── -->
+  <section id="noshow">
+    <div class="sec-label">No-show Risk</div>
+    <h2>Previsão de faltas a consultas</h2>
+    <p>Antes de criar cada consulta, o <code>noshow.service.ts</code> calcula um score de risco (0–100) com base em factores comportamentais do utente. O resultado é persistido na consulta e visível no Admin.</p>
+
+    <div class="grid-2" style="margin-top:1.5rem; align-items:start">
+      <div>
+        <h3>Factores de risco analisados</h3>
+        <div class="table-wrap" style="margin-top:.75rem">
+          <table>
+            <thead><tr><th>Factor</th><th>Peso</th></tr></thead>
+            <tbody>
+              <tr><td>Histórico de faltas (no_show anteriores)</td><td>Alto</td></tr>
+              <tr><td>Número de cancelamentos anteriores</td><td>Alto</td></tr>
+              <tr><td>Tempo desde marcação (booking lead time)</td><td>Médio</td></tr>
+              <tr><td>Dia da semana (sexta/véspera de feriado)</td><td>Médio</td></tr>
+              <tr><td>Hora da consulta (início / final do dia)</td><td>Baixo</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h3>Integração na pipeline de marcação</h3>
+        <div class="flow" style="margin-top:.75rem">
+          <div class="flow-step">
+            <div class="flow-num">1</div>
+            <div><h4><code>avaliar_risco_no_show</code></h4><p>Tool call chamada sequencialmente antes de <code>reservar_consulta</code>.</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">2</div>
+            <div><h4>Cálculo do score</h4><p><code>noshow.service.ts</code> retorna <code>&#123; score, risk, factors &#125;</code>.</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">3</div>
+            <div><h4>Persistência no Appointment</h4><p><code>noShowScore</code>, <code>noShowRisk</code>, <code>noShowFactors</code> guardados no documento MongoDB.</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">4</div>
+            <div><h4>Badge no Admin</h4><p>Coluna "Risco" na tabela de consultas com tooltip dos factores ao passar o rato.</p></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-top:1.5rem">
+      <div class="grid-3">
+        <div class="metric-card"><div class="metric-val" style="color:var(--red)">≥ 70</div><div class="metric-label">Score → Risco Alto</div></div>
+        <div class="metric-card"><div class="metric-val amber">40–69</div><div class="metric-label">Score → Risco Médio</div></div>
+        <div class="metric-card"><div class="metric-val green">&lt; 40</div><div class="metric-label">Score → Risco Baixo</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── RBAC ── -->
+  <section id="rbac">
+    <div class="sec-label">Controlo de Acesso</div>
+    <h2>RBAC — Papéis por tenant</h2>
+    <p>O acesso é configurado por tenant no <code>config.json</code>: <code>secretHash</code> protege o papel base <code>tenant_editor</code> e <code>roleSecretHashes</code> existe apenas para papéis elevados como <code>knowledge_manager</code> e <code>super_admin</code>. A verificação é feita com bcrypt e cada rota sensível é protegida por <code>requireRole()</code>; para chats públicos, o runtime emite um JWT anónimo quando <code>publicChat=true</code>.</p>
+
+    <div class="grid-2" style="margin-top:1.5rem; align-items:start">
+      <div>
+        <h3>Hierarquia de roles</h3>
+        <div class="table-wrap" style="margin-top:.75rem">
+          <table>
+            <thead><tr><th>Role</th><th>Nível</th><th>Permissões</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><code>tenant_editor</code></td><td>1</td>
+                <td>Acesso autenticado do tenant e leitura de <code>GET /feedback/:tenant</code></td>
+              </tr>
+              <tr>
+                <td><code>knowledge_manager</code></td><td>2</td>
+                <td>+ acesso ao Admin UI, consultas, waitlist, analytics, feedback, knowledge e pacientes/GDPR</td>
+              </tr>
+              <tr>
+                <td><code>super_admin</code></td><td>3</td>
+                <td>Acesso total quando autenticado com a role correspondente</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div>
+        <h3>Configuração no config.json</h3>
+        <pre style="margin-top:.75rem"><span class="k">{</span>
+  <span class="str">"secretHash"</span>: <span class="str">"$2b$12$...bcrypt..."</span>,
+  <span class="str">"publicChat"</span>: <span class="kw">true</span>,
+  <span class="str">"roleSecretHashes"</span>: <span class="k">{</span>
+    <span class="str">"knowledge_manager"</span>: <span class="str">"$2b$12$...bcrypt..."</span>,
+    <span class="str">"super_admin"</span>:       <span class="str">"$2b$12$...bcrypt..."</span>
+  <span class="k">}</span>
+<span class="k">}</span></pre>
+        <h3 style="margin-top:1rem; margin-bottom:.5rem">Fluxo de autenticação</h3>
+        <div class="flow">
+          <div class="flow-step"><div class="flow-num">1</div><div><h4>POST /auth/login ou /auth/public-token/:tenant</h4><p>Admin/login privado usa <code>&#123; tenantSlug, secret, role? &#125;</code>; chat público usa emissão anónima quando <code>publicChat=true</code>.</p></div></div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step"><div class="flow-num">2</div><div><h4>Verificação bcrypt</h4><p><code>auth.service</code> compara o secret com <code>secretHash</code> para <code>tenant_editor</code> ou com <code>roleSecretHashes[role]</code> para roles elevadas.</p></div></div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step"><div class="flow-num">3</div><div><h4>JWT com role ou scope</h4><p>Login privado devolve access token + refresh token; fluxo público devolve apenas access token com <code>scope: 'public_chat'</code>.</p></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── FEEDBACK ── -->
+  <section id="feedback">
+    <div class="sec-label">Feedback Loop</div>
+    <h2>Ciclo de melhoria contínua do RAG</h2>
+    <p>Os utentes avaliam cada resposta com 👍/👎 directamente no chat. O sistema regista não só a avaliação mas também <strong>quais documentos da base de conhecimento foram usados</strong> para gerar a resposta (<code>X-Rag-Sources</code> header). O <code>knowledge_manager</code> fecha o ciclo: identifica gaps, aprova rascunhos automáticos, e o assistente do tenant melhora de imediato.</p>
+
+    <div class="grid-2" style="margin-top:1.5rem; align-items:start">
+      <div>
+        <h3>Fluxo completo (6 passos)</h3>
+        <div class="flow" style="margin-top:.75rem">
+          <div class="flow-step">
+            <div class="flow-num">1</div>
+            <div><h4>Chat — botões 👍/👎</h4><p>Aparecem sob cada resposta. Toggle, fire-and-forget. O cliente captura o header <code>X-Rag-Sources</code> emitido pelo servidor e associa as fontes à mensagem.</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">2</div>
+            <div><h4>POST /feedback/:tenant</h4><p><code>FeedbackModel</code> guarda: pergunta, resposta, rating, sessionId, timestamp e <strong><code>ragChunks: ['faq.md', 'precos.md']</code></strong> — os ficheiros que informaram a resposta.</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">3</div>
+            <div><h4>Admin — aba Feedback</h4><p>Cada cartão mostra as <strong>Fontes RAG</strong> (badges azuis) ou <strong>"Sem contexto RAG"</strong> (badge vermelho — gap mais grave). A rota <code>GET /feedback/:tenant</code> aceita <code>tenant_editor</code>, mas a UI administrativa actual é usada com sessão <code>knowledge_manager</code>.</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">4</div>
+            <div><h4>Marcar gap → PATCH /feedback/:tenant/:id/gap</h4><p>Requer <code>knowledge_manager</code>. Define <code>markedAsGap: true</code> <strong>e</strong> cria automaticamente um draft chunk (<code>status: 'draft'</code>, <code>title: 'Gap: &lt;pergunta&gt;'</code>, <code>uploadedBy: 'sistema'</code>) a partir da pergunta, ligado à fonte publicada mais próxima quando disponível.</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">5</div>
+            <div><h4>Rascunhos — revisão do draft</h4><p>O draft aparece em <code>GET /knowledge/:tenant/docs/drafts</code> com <strong>título, autor e preview do conteúdo</strong>. O gestor testa com perguntas reais e aprova.</p></div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-num">6</div>
+            <div><h4>Aprovar → RAG em produção</h4><p>POST <code>/knowledge/:tenant/docs/:source/approve</code> move os chunks para <code>published</code>. O tenant passa a usar o novo conhecimento de imediato — sem restart manual.</p></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>API de feedback</h3>
+        <div class="table-wrap" style="margin-top:.75rem">
+          <table>
+            <thead><tr><th>Método</th><th>Endpoint</th><th>Role</th></tr></thead>
+            <tbody>
+              <tr><td><span class="method POST">POST</span></td><td><code>/feedback/:tenant</code></td><td>público</td></tr>
+              <tr><td><span class="method GET">GET</span></td><td><code>/feedback/:tenant</code></td><td>tenant_editor</td></tr>
+              <tr><td><span class="method PATCH">PATCH</span></td><td><code>/feedback/:tenant/:id/gap</code></td><td>knowledge_manager</td></tr>
+              <tr><td><span class="method GET">GET</span></td><td><code>/knowledge/:tenant/docs/drafts</code></td><td>knowledge_manager</td></tr>
+              <tr><td><span class="method GET">GET</span></td><td><code>/knowledge/:tenant/docs/sources</code></td><td>knowledge_manager</td></tr>
+              <tr><td><span class="method POST">POST</span></td><td><code>/knowledge/:tenant/docs</code> (<code>replaceSource?</code>)</td><td>knowledge_manager</td></tr>
+              <tr><td><span class="method POST">POST</span></td><td><code>/knowledge/:tenant/docs/:source/approve</code></td><td>knowledge_manager</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 style="margin-top:1.25rem">Dados do FeedbackModel</h3>
+        <pre style="font-size:.78rem; margin-top:.5rem"><span class="type">{</span>
+  tenantSlug:  <span class="str">string</span>
+  sessionId:   <span class="str">string</span>
+  rating:      <span class="str">'up' | 'down'</span>
+  question:    <span class="str">string</span>
+  answer:      <span class="str">string</span>
+  ragChunks:   <span class="str">string[]</span>   <span class="cm">// fontes RAG</span>
+  markedAsGap: <span class="str">boolean</span>
+  createdAt:   <span class="str">Date</span>
+<span class="type">}</span></pre>
+
+        <div style="margin-top:1rem" class="grid-2">
+          <div class="metric-card"><div class="metric-val green">faq.md</div><div class="metric-label">Fonte identificada</div></div>
+          <div class="metric-card"><div class="metric-val" style="color:var(--red)">Sem RAG</div><div class="metric-label">Gap estrutural</div></div>
+        </div>
+
+        <div class="callout warn" style="margin-top:1rem">
+          <span class="callout-icon">⚡</span>
+          <div><strong>Best-effort:</strong> se o embedding falhar ao criar o draft, o gap é marcado na mesma e o erro é apenas registado no log. O fluxo principal nunca é interrompido.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── ADMIN ── -->
+  <section id="admin">
+    <div class="sec-label">Admin Panel</div>
+    <h2>Painel de gestão do tenant demo — 6 tabs</h2>
+    <p>Interface React acessível pela rota <code>/:tenant/admin</code> (ex.: <code>https://demo.quantumtechwld.com/cmp/admin</code>). A UI é distinta das APIs administrativas em <code>/admin/:tenant/*</code> e, no runtime actual, requer sessão <code>knowledge_manager</code>.</p>
+
+    <div class="grid-3" style="margin-top:1.5rem">
+      <div class="card">
+        <div class="badge badge-blue" style="margin-bottom:.5rem">Tab 1 — Consultas</div>
+        <h3>Agenda diária</h3>
+        <p style="font-size:.875rem; margin-top:.4rem">Filtro De/Até e por status. Tabela com paciente, hora, telefone, status, coluna de <strong>Risco no-show</strong> e acções inline para atendida, falta ou cancelada.</p>
+        <div class="badge-row" style="margin-top:.75rem">
+          <span class="badge badge-blue">Agendada</span>
+          <span class="badge badge-ok">Atendida</span>
+          <span class="badge badge-red">Falta</span>
+          <span class="badge badge-gray">Cancelada</span>
+          <span class="badge badge-red">Risco Alto</span>
+          <span class="badge badge-amber">Risco Médio</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="badge badge-amber" style="margin-bottom:.5rem">Tab 2 — Lista de Espera</div>
+        <h3>Fila FIFO</h3>
+        <p style="font-size:.875rem; margin-top:.4rem">Todos os utentes em espera com data preferida e telefone. Notificação automática quando uma vaga reaparece.</p>
+        <div class="badge-row" style="margin-top:.75rem">
+          <span class="badge badge-amber">À espera</span>
+          <span class="badge badge-blue">Notificado</span>
+          <span class="badge badge-ok">Marcado</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="badge badge-accent" style="margin-bottom:.5rem">Tab 3 — Analytics</div>
+        <h3>Métricas operacionais</h3>
+        <p style="font-size:.875rem; margin-top:.4rem">Resumo de sessões, consultas por estado, taxa de comparência e volume da lista de espera via <code>GET /admin/:tenant/analytics</code>.</p>
+        <div style="margin-top:.75rem; display:flex; gap:.5rem; flex-wrap:wrap">
+          <span style="padding:.2rem .6rem; background:#dcfce7; color:#166534; border-radius:6px; font-size:11.5px; font-weight:600">Sessões</span>
+          <span style="padding:.2rem .6rem; background:#dbeafe; color:#1d4ed8; border-radius:6px; font-size:11.5px; font-weight:600">Consultas</span>
+          <span style="padding:.2rem .6rem; background:#fef3c7; color:#92400e; border-radius:6px; font-size:11.5px; font-weight:600">Waitlist</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-3" style="margin-top:1rem">
+      <div class="card">
+        <div class="badge badge-teal" style="margin-bottom:.5rem">Tab 4 — Feedback</div>
+        <h3>Avaliações dos utentes</h3>
+        <p style="font-size:.875rem; margin-top:.4rem">Lista de todos os 👍/👎 com pergunta, resposta e fontes RAG associadas. Filtro "só gaps". Botão "Marcar gap" usa <code>PATCH /feedback/:tenant/:id/gap</code> e requer <code>knowledge_manager</code>.</p>
+        <div class="badge-row" style="margin-top:.75rem">
+          <span class="badge badge-ok">👍 Útil</span>
+          <span class="badge badge-red">👎 Não útil</span>
+          <span class="badge badge-red">Gap assinalado</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="badge badge-accent" style="margin-bottom:.5rem">Tab 5 — Knowledge</div>
+        <h3>Preços + documentos</h3>
+        <p style="font-size:.875rem; margin-top:.4rem">A aba agrupa tabela de preços, rascunhos e fontes activas. <code>PUT /knowledge/:tenant/prices</code> re-ingeri preços no RAG; documentos são submetidos, revistos e publicados na mesma área. Requer <code>knowledge_manager</code>.</p>
+        <div class="badge-row" style="margin-top:.75rem">
+          <span class="badge badge-accent">Editável inline</span>
+          <span class="badge badge-blue">Persiste em MongoDB</span>
+          <span class="badge badge-amber">Re-ingestão RAG automática</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="badge badge-red" style="margin-bottom:.5rem">Tab 6 — Pacientes / GDPR</div>
+        <h3>Perfis e apagamento</h3>
+        <p style="font-size:.875rem; margin-top:.4rem">Lista de perfis cross-session com telefone mascarado, unidade habitual e total de consultas. A acção GDPR usa <code>DELETE /admin/:tenant/gdpr/:telefone</code> para eliminar dados relacionados do tenant.</p>
+        <div class="badge-row" style="margin-top:.75rem">
+          <span class="badge badge-gray">Telefones mascarados</span>
+          <span class="badge badge-red">Apagamento GDPR</span>
+          <span class="badge badge-blue">Audit log</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── API ── -->
+  <section id="api">
+    <div class="sec-label">API Reference</div>
+    <h2>Endpoints principais</h2>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Método</th><th>Endpoint</th><th>Auth</th><th>Descrição</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><span class="method POST">POST</span></td>
+            <td><code>/chat/:tenant</code></td>
+            <td>opt-in JWT</td>
+            <td>Envia mensagem. Resposta em SSE stream. Activa RAG + agent router.</td>
+          </tr>
+          <tr>
+            <td><span class="method GET">GET</span></td>
+            <td><code>/tenant/:slug</code></td>
+            <td>público</td>
+            <td>Config UI do tenant (name, logo, cor, placeholder). Nunca expõe system prompt.</td>
+          </tr>
+          <tr>
+            <td><span class="method POST">POST</span></td>
+            <td><code>/auth/login</code></td>
+            <td>—</td>
+            <td>Login com <code>tenantSlug + secret</code>. Retorna accessToken + refreshToken.</td>
+          </tr>
+          <tr>
+            <td><span class="method POST">POST</span></td>
+            <td><code>/auth/public-token/:tenant</code></td>
+            <td><code>publicChat=true</code></td>
+            <td>Emite access token anónimo para chats públicos. Não devolve refresh token.</td>
+          </tr>
+          <tr>
+            <td><span class="method POST">POST</span></td>
+            <td><code>/auth/refresh</code></td>
+            <td>—</td>
+            <td>Rotação de refresh token. Revoga o token anterior.</td>
+          </tr>
+          <tr>
+            <td><span class="method POST">POST</span></td>
+            <td><code>/waitlist/:tenant</code></td>
+            <td>opt-in JWT</td>
+            <td>Adiciona utente à lista de espera com telefone e data preferida.</td>
+          </tr>
+          <tr>
+            <td><span class="method GET">GET</span></td>
+            <td><code>/admin/:tenant/appointments</code></td>
+            <td>knowledge_manager</td>
+            <td>Lista consultas. Query params: <code>dateFrom</code>, <code>dateTo</code>, <code>status</code>.</td>
+          </tr>
+          <tr>
+            <td><span class="method PATCH">PATCH</span></td>
+            <td><code>/admin/:tenant/appointments/:id/status</code></td>
+            <td>knowledge_manager</td>
+            <td>Actualiza status: <code>active · attended · no_show · cancelled</code>.</td>
+          </tr>
+          <tr>
+            <td><span class="method GET">GET</span></td>
+            <td><code>/admin/:tenant/waitlist</code></td>
+            <td>knowledge_manager</td>
+            <td>Lista todos os utentes na fila de espera do tenant.</td>
+          </tr>
+          <tr>
+            <td><span class="method GET">GET</span></td>
+            <td><code>/admin/:tenant/analytics</code></td>
+            <td>knowledge_manager</td>
+            <td>Resumo de sessões, consultas por estado e volume de waitlist.</td>
+          </tr>
+          <tr>
+            <td><span class="method POST">POST</span></td>
+            <td><code>/feedback/:tenant</code></td>
+            <td>público</td>
+            <td>Regista avaliação 👍/👎 de uma resposta do assistente.</td>
+          </tr>
+          <tr>
+            <td><span class="method GET">GET</span></td>
+            <td><code>/feedback/:tenant</code></td>
+            <td>tenant_editor</td>
+            <td>Lista feedbacks. Query param: <code>gapsOnly=true</code> para filtrar gaps.</td>
+          </tr>
+          <tr>
+            <td><span class="method PATCH">PATCH</span></td>
+            <td><code>/feedback/:tenant/:id/gap</code></td>
+            <td>knowledge_manager</td>
+            <td>Assinala feedback como gap de conhecimento.</td>
+          </tr>
+          <tr>
+            <td><span class="method GET">GET</span></td>
+            <td><code>/admin/:tenant/patients</code></td>
+            <td>knowledge_manager</td>
+            <td>Lista perfis de pacientes cross-session com dados mascarados.</td>
+          </tr>
+          <tr>
+            <td><span class="method PATCH">DELETE</span></td>
+            <td><code>/admin/:tenant/gdpr/:telefone</code></td>
+            <td>knowledge_manager</td>
+            <td>Apaga dados relacionados com o paciente no tenant e regista audit log.</td>
+          </tr>
+          <tr>
+            <td><span class="method GET">GET</span></td>
+            <td><code>/knowledge/:tenant/prices</code></td>
+            <td>knowledge_manager</td>
+            <td>Lê a tabela de preços do tenant (especialidade, particular, ADSE, seguro).</td>
+          </tr>
+          <tr>
+            <td><span class="method PATCH">PUT</span></td>
+            <td><code>/knowledge/:tenant/prices</code></td>
+            <td>knowledge_manager</td>
+            <td>Actualiza a tabela de preços. Persiste em MongoDB por tenant e re-ingeri os chunks no RAG.</td>
+          </tr>
+          <tr>
+            <td><span class="method POST">POST</span></td>
+            <td><code>/knowledge/:tenant/docs</code></td>
+            <td>knowledge_manager</td>
+            <td>Submete documento para revisão, com content scanning e geração de embeddings.</td>
+          </tr>
+          <tr>
+            <td><span class="method GET">GET</span></td>
+            <td><code>/knowledge/:tenant/docs/drafts</code></td>
+            <td>knowledge_manager</td>
+            <td>Lista rascunhos pendentes de revisão.</td>
+          </tr>
+          <tr>
+            <td><span class="method GET">GET</span></td>
+            <td><code>/knowledge/:tenant/docs/sources</code></td>
+            <td>knowledge_manager</td>
+            <td>Lista fontes publicadas activas para o tenant.</td>
+          </tr>
+          <tr>
+            <td><span class="method POST">POST</span></td>
+            <td><code>/knowledge/:tenant/docs/:source/approve</code></td>
+            <td>knowledge_manager</td>
+            <td>Aprova rascunhos e publica o conteúdo no RAG.</td>
+          </tr>
+          <tr>
+            <td><span class="method GET">GET</span></td>
+            <td><code>/health</code></td>
+            <td>público</td>
+            <td>Healthcheck. Retorna <code>&#123; status: "ok", timestamp &#125;</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <hr/>
+    <h3 style="margin-bottom:.75rem">Rate limiting</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Limiter</th><th>Rotas</th><th>Janela</th><th>Limite</th></tr></thead>
+        <tbody>
+          <tr><td>authLimiter</td><td><code>/auth/*</code></td><td>15 min</td><td>20 req/IP</td></tr>
+          <tr><td>chatLimiter</td><td><code>/chat/*</code></td><td>1 min</td><td>60 req/IP</td></tr>
+          <tr><td>generalLimiter</td><td><code>/tenant/*, /waitlist/*, /admin/*</code></td><td>1 min</td><td>120 req/IP</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <hr/>
+    <h3 style="margin-bottom:.75rem">Scripts de desenvolvimento</h3>
+    <pre><span class="cm"># Ingerir documentos de um tenant</span>
+<span class="k">npm run ingest:docs -- cmp</span>
+
+<span class="cm"># Avaliar qualidade RAG (retorna 96% para o tenant demo)</span>
+<span class="k">npm run eval:rag -- cmp</span>
+
+<span class="cm"># Gerar e activar segredo JWT para um tenant</span>
+<span class="k">npm run tenant:secret -- cmp</span>
+
+<span class="cm"># Executar testes (mongodb-memory-server, sem deps externas)</span>
+<span class="k">npm test</span>   <span class="cm"># 201 testes</span></pre>
+
+    <div style="margin-top:1.5rem">
+      <h3 style="margin-bottom:.75rem">URLs de acesso local</h3>
+      <div class="grid-3">
+        <div class="card">
+          <div class="badge badge-teal" style="margin-bottom:.5rem">Chat Demo</div>
+          <code>https://demo.quantumtechwld.com/cmp?key=...</code>
+        </div>
+        <div class="card">
+          <div class="badge badge-accent" style="margin-bottom:.5rem">Admin Demo</div>
+          <code>https://demo.quantumtechwld.com/cmp/admin</code>
+        </div>
+        <div class="card">
+          <div class="badge badge-blue" style="margin-bottom:.5rem">Healthcheck</div>
+          <code>http://localhost:3001/health</code>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+</body>
+</html>

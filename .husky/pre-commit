@@ -1,0 +1,2 @@
+node deploy/check-config-secrets.js || exit 1
+cd server && npx lint-staged

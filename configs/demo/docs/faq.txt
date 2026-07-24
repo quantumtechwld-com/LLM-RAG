@@ -1,0 +1,34 @@
+Demo Engine — Frequently Asked Questions
+
+What is Demo Engine?
+Demo Engine is a multi-tenant AI engine for conversational assistants. A single codebase serves multiple tenants, each with its own persona, knowledge base, visual theme, and optional tool contracts. Changing tenant behaviour requires only a configs/<slug>/ directory. No code changes needed.
+
+What technology stack does Demo Engine use?
+Demo Engine is built on MERN (MongoDB, Express, React, Node.js) with TypeScript strict mode end-to-end. It uses OpenAI for embeddings and chat completions, and MongoDB for vector storage and session persistence.
+
+What is RAG?
+RAG stands for Retrieval-Augmented Generation. When a user sends a message, the engine searches the tenant's knowledge base for relevant document chunks, injects them into the LLM prompt as context, and generates a grounded answer. This reduces hallucinations and keeps responses accurate to the provided documents.
+
+How do I add a new tenant?
+Create a directory under configs/ with a config.json file following the TenantConfig shape. Define the persona name, system prompt, LLM parameters, RAG settings, and UI theme. Then ingest your documents using the ingest CLI. No server restart is required.
+
+How do I ingest documents?
+Run the ingest CLI from the server directory: npm run ingest -- <slug> <file>. For example: npm run ingest -- demo path/to/document.txt. The CLI splits the document into chunks, generates embeddings via OpenAI, and stores them in MongoDB under the tenant namespace.
+
+What models does Demo Engine support?
+By default it uses gpt-4o-mini for chat and text-embedding-3-small for embeddings. These can be overridden per tenant in config.json or globally via environment variables OPENAI_CHAT_MODEL and OPENAI_EMBEDDING_MODEL.
+
+Does Demo Engine support streaming?
+Yes. The chat endpoint uses Server-Sent Events (SSE) to stream tokens to the client in real time. The client reads the stream using an AsyncGenerator and renders tokens as they arrive.
+
+What are the current development phases?
+Phase 1 (Foundation) is complete: core engine, RAG pipeline, chat routes, ingest CLI, and validation UI.
+Phase 2 (Healthcare Tools) is next: Agenda ToolContract for scheduling, NoShow scoring service, notification service via SMS/WhatsApp, and waitlist management.
+Phase 3 (Professional UI) will replace the current validation interface with a production-grade component library.
+Phase 4 (Agent Router) will add multi-agent orchestration, memory summarisation, and human escalation paths.
+
+What are the architectural rules?
+The codebase enforces strict layer boundaries: core/ has no framework dependencies, services import only from core/ and repositories/, and routes import only from services/. TypeScript strict mode is on with no-any enforced by ESLint. Domain logic never throws — it returns Result<T, AppError>. All secrets are validated at startup via envalid and never committed to the repository.
+
+How many tests does the project have?
+The project has 70 tests across 9 test files, covering unit tests for core utilities, service-layer tests with mocked dependencies, and integration tests for the chat and tenant routes using mongodb-memory-server and Supertest.

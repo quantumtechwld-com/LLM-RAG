@@ -1,0 +1,156 @@
+export type TenantRole = 'tenant_editor' | 'knowledge_manager' | 'super_admin'
+
+// ─── Tenant Configuration ─────────────────────────────────────────────────────
+
+export interface TenantPersona {
+  name: string
+  systemPrompt: string
+}
+
+export interface TenantLLM {
+  model: string
+  temperature: number
+  maxTokens: number
+}
+
+export interface TenantRAG {
+  topK: number
+  namespace: string
+  minScore?: number // minimum similarity score to include a chunk (0–1); below this is treated as noise
+  // Nome da fonte (metadata.source) que contém a tabela de preços oficial/autoritativa.
+  // Quando definido, e a pergunta do utilizador for sobre o preço de uma CONSULTA, chunks
+  // de OUTRAS fontes que também mencionem valores em euros são removidos do contexto —
+  // evita que o LLM confunda o preço de um exame/serviço com o preço da consulta apenas
+  // por ambos aparecerem no mesmo contexto (ver BUG price-context-conflation).
+  priceSource?: string
+}
+
+export interface TenantUI {
+  logo: string
+  primaryColor: string
+  // Texto opcional do placeholder do chat. Quando omitido, o cliente usa o texto traduzido
+  // chat.input_placeholder (i18n), que segue automaticamente `locale` — evita ter de manter
+  // o mesmo texto hardcoded em várias línguas por tenant.
+  placeholder?: string
+  displayName: string
+  locale?: string  // BCP-47 locale for date/time formatting, e.g. 'pt-PT', 'en-GB'. Defaults to 'pt-PT'.
+}
+
+export interface TenantAgentIntent {
+  name: string
+  description: string
+}
+
+export interface TenantNotificationTemplates {
+  appointmentConfirmed?: string // supports {name} {date} {time} {id}
+  appointmentReminder?: string  // supports {name} {date} {time} {id} — used for day-before reminders
+  appointmentCancelled?: string // supports {name} {date} {time} {id} — used when an absence auto-cancels a consultation
+  appointmentCancelledWaitlisted?: string // supports {name} {date} {time} {id} — used when an absence auto-cancels a consultation AND the patient was automatically added to the waitlist for the next available slot
+  slotAvailable?: string        // supports {name} {date} {time}
+  escalationAlert?: string      // supports {tenant} {reasoning} {confidence} {intent} {preview}
+}
+
+export interface TenantAgentConfig {
+  enabled: boolean
+  escalationPhone?: string
+  confidenceThreshold?: number
+  memoryMaxTokens?: number
+  triagePrompt?: string
+  // Modelo OpenAI usado apenas para a chamada de triagem/classificação de intenção (JSON rígido,
+  // não precisa da capacidade do modelo principal). Quando ausente, usa-se llm.model (retrocompatível).
+  triageModel?: string
+  intents?: TenantAgentIntent[]
+  specialistOverlays?: Record<string, string>
+  escalationIntent?: string
+  fallbackIntent?: string
+  toolIntents?: string[]
+}
+
+export interface TenantCatalogLabels {
+  entity?: string    // e.g. 'especialidade' (default) — how a catalog "specialty" is called for this tenant
+  provider?: string  // e.g. 'profissional' (default) — how a catalog "professional" is called for this tenant
+  unit?: string      // e.g. 'unidade' (default) — how a catalog "unit"/location is called for this tenant
+}
+
+export interface TenantConfig {
+  slug: string
+  persona: TenantPersona
+  llm: TenantLLM
+  rag: TenantRAG
+  ui: TenantUI
+  tools?: string[]
+  agent?: TenantAgentConfig
+  notifications?: TenantNotificationTemplates
+  secretHash?: string // bcrypt hash of the tenant secret — when set, JWT auth is required
+  /**
+   * @deprecated F1a — replaced by the dynamic per-tenant `User` model + passwordless
+   * email+OTP admin login (see server/src/services/user-auth.service.ts). `auth.service.login()`
+   * no longer reads this field; kept only so existing `configs/<slug>/config.json` files with
+   * this field still parse. Safe to remove once all tenants have migrated to `User` documents.
+   */
+  roleSecretHashes?: {
+    knowledge_manager?: string
+    super_admin?: string
+  }
+  phoneCountryCode?: string  // BCP-47 country dial code without +, e.g. '351' for Portugal
+  publicChat?: boolean       // when true, allows anonymous JWT issuance without a secret
+  // T1-03: optional labels so the Admin catalog UI can display domain-appropriate terms
+  // (default when absent: PT/medical terms, matching existing tenants — retrocompatible).
+  catalogLabels?: TenantCatalogLabels
+  // Widget embed allowlist: exact scheme+host (e.g. 'https://demo.quantumtechwld.com') allowed
+  // to request a public chat token for this tenant. When absent/empty, no origin check is
+  // enforced (retrocompatible with existing public-chat tenants using the SPA directly).
+  allowedOrigins?: string[]
+}
+
+// ─── Tool Contract ─────────────────────────────────────────────────────────────
+
+export interface ToolFunction {
+  name: string
+  description: string
+  parameters?: Record<string, unknown>
+}
+
+export interface ToolCall {
+  function: string
+  arguments: Record<string, unknown>
+  tenantSlug: string
+  tenantConfig?: TenantConfig
+  sessionId?: string
+}
+
+// Minimum interface a tenant tools.js module must export
+export interface ToolContract {
+  name: string
+  functions: ToolFunction[]
+  handler: (call: ToolCall) => Promise<unknown>
+}
+
+// ─── Chat ──────────────────────────────────────────────────────────────────────
+
+export type MessageRole = 'user' | 'assistant' | 'system'
+
+export interface Message {
+  role: MessageRole
+  content: string
+}
+
+// ─── API Shapes ────────────────────────────────────────────────────────────────
+
+export interface ChatRequest {
+  messages: Message[]
+  sessionId?: string
+}
+
+export interface ChatChunk {
+  delta: string
+  done: boolean
+}
+
+export interface ApiError {
+  error: {
+    code: string
+    message: string
+    traceId: string
+  }
+}

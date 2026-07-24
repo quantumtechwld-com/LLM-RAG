@@ -1,0 +1,1576 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Demo Engine - Runtime Flows</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --surface-3: #e2e8f0;
+      --border: #dbe4ee;
+      --text: #0f172a;
+      --text-m: #475569;
+      --text-l: #64748b;
+      --accent: #4f46e5;
+      --accent-2: #0f766e;
+      --accent-soft: #e0e7ff;
+      --accent-soft-2: #ccfbf1;
+      --green: #166534;
+      --green-soft: #dcfce7;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --red: #b91c1c;
+      --red-soft: #fee2e2;
+      --blue: #1d4ed8;
+      --blue-soft: #dbeafe;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 8px 24px rgba(15, 23, 42, 0.04);
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      background:
+        radial-gradient(circle at top right, rgba(79, 70, 229, 0.08), transparent 26%),
+        linear-gradient(180deg, #f8fafc 0%, #eef2ff 100%);
+      color: var(--text);
+      line-height: 1.65;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      padding: 0.95rem 1.4rem;
+      border-bottom: 1px solid rgba(219, 228, 238, 0.9);
+      background: rgba(248, 250, 252, 0.9);
+      backdrop-filter: blur(10px);
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.6rem;
+      min-width: max-content;
+      font-size: 0.92rem;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      box-shadow: 0 0 0 5px rgba(79, 70, 229, 0.12);
+    }
+
+    .nav-scroll {
+      display: flex;
+      gap: 0.4rem;
+      overflow-x: auto;
+      scrollbar-width: thin;
+    }
+
+    .nav-scroll a {
+      white-space: nowrap;
+      padding: 0.5rem 0.8rem;
+      border-radius: 999px;
+      color: var(--text-m);
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+
+    .nav-scroll a:hover {
+      background: var(--surface);
+      text-decoration: none;
+      color: var(--text);
+    }
+
+    main {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 2rem 1.4rem 5rem;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(280px, 0.95fr);
+      gap: 1.25rem;
+      padding: 1.4rem;
+      border: 1px solid rgba(79, 70, 229, 0.14);
+      border-radius: 24px;
+      background:
+        linear-gradient(135deg, rgba(15, 23, 42, 0.96), rgba(30, 41, 59, 0.92)),
+        linear-gradient(180deg, rgba(79, 70, 229, 0.24), rgba(15, 118, 110, 0.16));
+      box-shadow: var(--shadow);
+      color: #f8fafc;
+      margin-bottom: 1.5rem;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.38rem 0.7rem;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.26);
+      font-size: 0.77rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #ffffff;
+      margin-bottom: 1rem;
+    }
+
+    .hero h1 {
+      margin: 0 0 0.75rem;
+      font-size: clamp(2rem, 4vw, 3rem);
+      line-height: 1.08;
+      letter-spacing: -0.04em;
+    }
+
+    .hero p {
+      margin: 0 0 1rem;
+      max-width: 68ch;
+      color: rgba(226, 232, 240, 0.88);
+    }
+
+    .badge-row,
+    .chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.55rem;
+    }
+
+    .badge,
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.35rem 0.68rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+
+    .badge {
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(15, 23, 42, 0.28);
+      color: #ffffff;
+    }
+
+    .hero-side {
+      display: grid;
+      gap: 0.85rem;
+      align-content: start;
+    }
+
+    .hero-panel {
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 18px;
+      padding: 1rem;
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .hero-panel h2,
+    .hero-panel h3 {
+      margin: 0 0 0.5rem;
+      font-size: 0.98rem;
+      color: #f8fafc;
+    }
+
+    .hero-panel p,
+    .hero-panel li {
+      color: rgba(226, 232, 240, 0.85);
+      font-size: 0.92rem;
+      margin: 0;
+    }
+
+    .hero-panel ul {
+      margin: 0;
+      padding-left: 1rem;
+    }
+
+    .meta-grid,
+    .card-grid,
+    .flow-grid,
+    .notes-grid,
+    .summary-grid,
+    .decision-grid {
+      display: grid;
+      gap: 1rem;
+    }
+
+    .meta-grid,
+    .summary-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .card-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .flow-grid,
+    .notes-grid {
+      grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.95fr);
+      align-items: start;
+    }
+
+    .decision-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    section {
+      margin-top: 1.5rem;
+      scroll-margin-top: 5rem;
+    }
+
+    .section-head {
+      margin-bottom: 1rem;
+    }
+
+    .section-kicker {
+      margin-bottom: 0.4rem;
+      font-size: 0.78rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--accent);
+    }
+
+    .section-head h2 {
+      margin: 0 0 0.45rem;
+      font-size: clamp(1.55rem, 2.8vw, 2rem);
+      letter-spacing: -0.03em;
+    }
+
+    .section-head p {
+      margin: 0;
+      max-width: 76ch;
+      color: var(--text-m);
+    }
+
+    .card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow: var(--shadow);
+      padding: 1rem;
+    }
+
+    .card h3 {
+      margin: 0 0 0.55rem;
+      font-size: 1rem;
+    }
+
+    .card p {
+      margin: 0;
+      color: var(--text-m);
+    }
+
+    .card strong {
+      color: var(--text);
+    }
+
+    .mini-label {
+      display: inline-block;
+      margin-bottom: 0.6rem;
+      color: var(--text-l);
+      font-size: 0.76rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .chip {
+      background: var(--surface-2);
+      color: var(--text-m);
+      border: 1px solid var(--surface-3);
+    }
+
+    .chip.blue { background: var(--blue-soft); color: var(--blue); border-color: rgba(29, 78, 216, 0.14); }
+    .chip.green { background: var(--green-soft); color: var(--green); border-color: rgba(22, 101, 52, 0.14); }
+    .chip.amber { background: var(--amber-soft); color: var(--amber); border-color: rgba(180, 83, 9, 0.14); }
+    .chip.red { background: var(--red-soft); color: var(--red); border-color: rgba(185, 28, 28, 0.14); }
+    .chip.indigo { background: var(--accent-soft); color: var(--accent); border-color: rgba(79, 70, 229, 0.14); }
+    .chip.teal { background: var(--accent-soft-2); color: var(--accent-2); border-color: rgba(15, 118, 110, 0.14); }
+
+    .doc-links {
+      display: grid;
+      gap: 0.7rem;
+      margin-top: 0.95rem;
+    }
+
+    .doc-link {
+      padding: 0.85rem 0.95rem;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+    }
+
+    .doc-link strong {
+      display: block;
+      margin-bottom: 0.2rem;
+      font-size: 0.95rem;
+      color: var(--text);
+    }
+
+    .doc-link span {
+      display: block;
+      color: var(--text-m);
+      font-size: 0.9rem;
+    }
+
+    .flow-map {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 0.85rem;
+    }
+
+    .flow-map .card {
+      padding: 0.95rem;
+    }
+
+    .flow-index {
+      color: var(--accent);
+      font-size: 0.8rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 0.35rem;
+    }
+
+    .master-diagram {
+      margin-top: 1.1rem;
+      border: 1px solid rgba(79, 70, 229, 0.16);
+      border-radius: 24px;
+      background:
+        linear-gradient(180deg, rgba(79, 70, 229, 0.07), rgba(15, 118, 110, 0.05) 44%, rgba(255, 255, 255, 0.98)),
+        repeating-linear-gradient(90deg, rgba(148, 163, 184, 0.08) 0, rgba(148, 163, 184, 0.08) 1px, transparent 1px, transparent 120px);
+      box-shadow: var(--shadow);
+      padding: 1.1rem;
+    }
+
+    .diagram-head,
+    .diagram-subhead {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem 1rem;
+    }
+
+    .diagram-head {
+      margin-bottom: 1rem;
+    }
+
+    .diagram-subhead {
+      margin-bottom: 0.9rem;
+    }
+
+    .diagram-copy {
+      margin: 0;
+      max-width: 70ch;
+      color: var(--text-m);
+      font-size: 0.92rem;
+    }
+
+    .diagram-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.4rem 0.72rem;
+      border-radius: 999px;
+      border: 1px solid rgba(79, 70, 229, 0.16);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.76rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .master-track {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 0.95rem;
+      align-items: stretch;
+    }
+
+    .master-node {
+      position: relative;
+      min-height: 132px;
+      padding: 0.95rem 0.9rem;
+      border-radius: 18px;
+      border: 1px solid rgba(79, 70, 229, 0.14);
+      background: rgba(255, 255, 255, 0.96);
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.05);
+    }
+
+    .master-node::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      right: -1rem;
+      width: 1rem;
+      height: 4px;
+      transform: translateY(-50%);
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(79, 70, 229, 0.7), rgba(15, 118, 110, 0.78));
+    }
+
+    .master-node::before {
+      content: "";
+      position: absolute;
+      top: calc(50% - 6px);
+      right: -1rem;
+      width: 12px;
+      height: 12px;
+      border-top: 3px solid rgba(15, 118, 110, 0.85);
+      border-right: 3px solid rgba(15, 118, 110, 0.85);
+      transform: rotate(45deg);
+    }
+
+    .master-track .master-node:last-child::after,
+    .master-track .master-node:last-child::before {
+      display: none;
+    }
+
+    .node-stage {
+      display: inline-flex;
+      margin-bottom: 0.55rem;
+      color: var(--text-l);
+      font-size: 0.74rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .master-node h3 {
+      margin: 0 0 0.35rem;
+      font-size: 1rem;
+    }
+
+    .master-node p {
+      margin: 0;
+      color: var(--text-m);
+      font-size: 0.9rem;
+    }
+
+    .runtime-board {
+      display: grid;
+      gap: 0.85rem;
+    }
+
+    .lane,
+    .pipeline,
+    .decision-tree,
+    .stream-line,
+    .cluster {
+      position: relative;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(241, 245, 249, 0.95));
+      padding: 1rem;
+    }
+
+    .lane-title,
+    .pipeline-title,
+    .tree-title,
+    .cluster-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.75rem;
+      font-size: 0.95rem;
+      font-weight: 800;
+    }
+
+    .steps,
+    .branch-row,
+    .stream-steps,
+    .tile-grid {
+      display: grid;
+      gap: 0.7rem;
+    }
+
+    .steps.flow-row,
+    .stream-steps,
+    .branch-row {
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      position: relative;
+      align-items: stretch;
+    }
+
+    .steps.flow-row::before,
+    .stream-steps::before,
+    .branch-row::before {
+      content: "";
+      position: absolute;
+      left: 2rem;
+      right: 2rem;
+      top: calc(50% - 2px);
+      height: 4px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(79, 70, 229, 0.18), rgba(79, 70, 229, 0.68), rgba(15, 118, 110, 0.68), rgba(15, 118, 110, 0.18));
+      z-index: 0;
+    }
+
+    .tile-grid {
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    }
+
+    .step,
+    .stream-step,
+    .branch,
+    .tile,
+    .decision-card {
+      position: relative;
+      z-index: 1;
+      padding: 0.85rem;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(248, 250, 252, 0.98));
+      box-shadow: 0 8px 18px rgba(15, 23, 42, 0.04);
+    }
+
+    .step::after,
+    .stream-step::after,
+    .branch::after {
+      content: "";
+      position: absolute;
+      right: -0.35rem;
+      top: 50%;
+      width: 12px;
+      height: 12px;
+      transform: translateY(-50%) rotate(45deg);
+      border-top: 3px solid rgba(15, 118, 110, 0.8);
+      border-right: 3px solid rgba(15, 118, 110, 0.8);
+    }
+
+    .steps.flow-row .step:last-child::after,
+    .stream-steps .stream-step:last-child::after,
+    .branch-row .branch:last-child::after {
+      content: "";
+    }
+
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      margin-bottom: 0.65rem;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.82rem;
+      font-weight: 800;
+    }
+
+    .step h4,
+    .stream-step h4,
+    .branch h4,
+    .tile h4,
+    .decision-card h4 {
+      margin: 0 0 0.3rem;
+      font-size: 0.95rem;
+    }
+
+    .step p,
+    .stream-step p,
+    .branch p,
+    .tile p,
+    .decision-card p,
+    .note-list li,
+    .summary-list li {
+      margin: 0;
+      color: var(--text-m);
+      font-size: 0.9rem;
+    }
+
+    .summary-list,
+    .note-list,
+    .path-list {
+      margin: 0;
+      padding-left: 1rem;
+      display: grid;
+      gap: 0.55rem;
+    }
+
+    .path-list li {
+      color: var(--text-m);
+      font-size: 0.9rem;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-top: 0.8rem;
+    }
+
+    .stream-line {
+      display: grid;
+      gap: 0.8rem;
+    }
+
+    .stream-banner {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.75rem;
+    }
+
+    .banner-box {
+      padding: 0.8rem;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .banner-box strong {
+      display: block;
+      margin-bottom: 0.2rem;
+      font-size: 0.92rem;
+    }
+
+    .banner-box span {
+      display: block;
+      color: var(--text-m);
+      font-size: 0.88rem;
+    }
+
+    .decision-tree {
+      display: grid;
+      gap: 0.8rem;
+    }
+
+    .decision-head {
+      padding: 0.95rem;
+      border-radius: 16px;
+      border: 1px solid rgba(79, 70, 229, 0.16);
+      background: linear-gradient(135deg, rgba(79, 70, 229, 0.08), rgba(15, 118, 110, 0.08));
+    }
+
+    .decision-head strong {
+      display: block;
+      margin-bottom: 0.25rem;
+      font-size: 0.96rem;
+    }
+
+    .branch-row.two-up {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .decision-card.good { border-color: rgba(22, 101, 52, 0.18); background: linear-gradient(180deg, #f0fdf4, #ffffff); }
+    .decision-card.warn { border-color: rgba(180, 83, 9, 0.18); background: linear-gradient(180deg, #fffbeb, #ffffff); }
+    .decision-card.info { border-color: rgba(29, 78, 216, 0.18); background: linear-gradient(180deg, #eff6ff, #ffffff); }
+    .decision-card.critical { border-color: rgba(185, 28, 28, 0.18); background: linear-gradient(180deg, #fff1f2, #ffffff); }
+
+    .callout {
+      padding: 0.95rem 1rem;
+      border-radius: 16px;
+      border: 1px solid rgba(79, 70, 229, 0.14);
+      background: linear-gradient(135deg, rgba(79, 70, 229, 0.08), rgba(255, 255, 255, 0.95));
+      color: var(--text-m);
+      font-size: 0.92rem;
+    }
+
+    .callout strong { color: var(--text); }
+
+    footer {
+      margin-top: 2rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+      color: var(--text-l);
+      font-size: 0.88rem;
+    }
+
+    @media (max-width: 980px) {
+      .hero,
+      .flow-grid,
+      .notes-grid,
+      .card-grid,
+      .decision-grid,
+      .summary-grid,
+      .meta-grid,
+      .stream-banner,
+      .branch-row.two-up,
+      .master-track {
+        grid-template-columns: 1fr;
+      }
+
+      .steps.flow-row::before,
+      .stream-steps::before,
+      .branch-row::before {
+        left: calc(50% - 2px);
+        right: auto;
+        top: 2rem;
+        bottom: 2rem;
+        width: 4px;
+        height: auto;
+        background: linear-gradient(180deg, rgba(79, 70, 229, 0.18), rgba(79, 70, 229, 0.68), rgba(15, 118, 110, 0.68), rgba(15, 118, 110, 0.18));
+      }
+
+      .step::after,
+      .stream-step::after,
+      .branch::after {
+        content: "↓";
+        width: auto;
+        height: auto;
+        border: 0;
+        top: auto;
+        bottom: -0.9rem;
+        right: 50%;
+        transform: translateX(50%);
+        color: var(--accent);
+      }
+
+      .master-node::after {
+        content: "↓";
+        width: auto;
+        height: auto;
+        background: none;
+        top: auto;
+        bottom: -1rem;
+        left: 50%;
+        right: auto;
+        transform: translateX(-50%);
+        color: var(--accent);
+        font-size: 1.05rem;
+        font-weight: 800;
+      }
+
+      .master-node::before {
+        display: none;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .topbar {
+        padding: 0.85rem 1rem;
+      }
+
+      main {
+        padding: 1.2rem 1rem 4rem;
+      }
+
+      .hero {
+        padding: 1.1rem;
+      }
+
+      .hero h1 {
+        font-size: 1.85rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <nav class="topbar">
+    <div class="brand"><span class="brand-dot"></span>Demo Engine Runtime</div>
+    <div class="nav-scroll">
+      <a href="#intro">Introdução</a>
+      <a href="#ingestao">Ingestão</a>
+      <a href="#tenant">Tenant</a>
+      <a href="#auth">Auth</a>
+      <a href="#chat">Chat SSE</a>
+      <a href="#router">Agent Router</a>
+      <a href="#scheduling">Scheduling + OTP</a>
+      <a href="#feedback">Feedback</a>
+      <a href="#observabilidade">Observabilidade</a>
+    </div>
+  </nav>
+
+  <main>
+    <section class="hero">
+      <div>
+        <div class="eyebrow">Referência técnica de runtime</div>
+        <h1>Fluxos de execução do engine, do request ao side effect.</h1>
+        <p>Versão HTML orientada a leitura rápida do documento [RUNTIME-FLOWS.md](RUNTIME-FLOWS.md). Resume os fluxos que realmente controlam tenant, autenticação, streaming SSE, router de agentes, tools de scheduling e feedback sem transformar o conteúdo em apresentação comercial.</p>
+        <div class="badge-row">
+          <span class="badge">Base: docs/RUNTIME-FLOWS.md</span>
+          <span class="badge">Audiência: backend, QA, operação</span>
+          <span class="badge">Actualizado: 2026-07-15</span>
+        </div>
+        <div class="chip-row">
+          <span class="chip indigo">tenantSlug como pivot</span>
+          <span class="chip blue">JWT e refresh tokens</span>
+          <span class="chip teal">SSE como contrato principal</span>
+          <span class="chip green">tools com gating por OTP</span>
+          <span class="chip amber">RAG best-effort</span>
+          <span class="chip red">actorKey/sessionId como boundary</span>
+        </div>
+      </div>
+      <div class="hero-side">
+        <div class="hero-panel">
+          <h2>Ângulo deste documento</h2>
+          <p>Responder à pergunta “o que acontece durante o runtime?” com foco nos pontos de decisão e nos componentes activos do código actual.</p>
+        </div>
+        <div class="hero-panel">
+          <h3>Cobertura</h3>
+          <ul>
+            <li>7 fluxos principais do runtime</li>
+            <li>paths e superfícies reais do repositório</li>
+            <li>notas de segurança, tolerância a falha e observabilidade</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="intro">
+      <div class="section-head">
+        <div class="section-kicker">Introdução</div>
+        <h2>Quando usar esta vista HTML</h2>
+        <p>Abra esta página quando precisar de navegar rapidamente pelos fluxos activos do runtime, validar a ordem dos componentes ou alinhar equipas técnicas sem obrigar toda a gente a percorrer o Markdown completo.</p>
+      </div>
+
+      <div class="card-grid">
+        <article class="card">
+          <span class="mini-label">Usar esta página quando</span>
+          <ul class="summary-list">
+            <li>o problema é de execução em runtime e não de organização do repositório;</li>
+            <li>precisa de confirmar onde um request muda de caminho;</li>
+            <li>quer localizar o ponto de entrada de auth, SSE, tools ou feedback.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="mini-label">Relação com a documentação base</span>
+          <div class="doc-links">
+            <a class="doc-link" href="ENGINE.md">
+              <strong>ENGINE.md</strong>
+              <span>Modelo mental do motor, princípios multi-tenant e ciclo de vida conceptual.</span>
+            </a>
+            <a class="doc-link" href="ARCHITECTURE.md">
+              <strong>ARCHITECTURE.md</strong>
+              <span>Camadas, componentes, responsabilidades e superfícies detalhadas.</span>
+            </a>
+            <a class="doc-link" href="RUNTIME-FLOWS.md">
+              <strong>RUNTIME-FLOWS.md</strong>
+              <span>Fonte textual completa desta síntese visual.</span>
+            </a>
+          </div>
+        </article>
+      </div>
+
+      <div class="master-diagram">
+        <div class="diagram-head">
+          <div>
+            <span class="diagram-label">Fluxo mestre do runtime</span>
+            <p class="diagram-copy">Diagrama resumido do caminho dominante do engine em runtime, desde a resolução do tenant até aos efeitos laterais que fecham o ciclo operacional.</p>
+          </div>
+          <div class="chip-row">
+            <span class="chip indigo">Runtime path</span>
+            <span class="chip teal">HTML/CSS standalone</span>
+            <span class="chip amber">decisões e side effects</span>
+          </div>
+        </div>
+        <div class="master-track">
+          <article class="master-node">
+            <span class="node-stage">Stage 1</span>
+            <h3>Tenant Resolve</h3>
+            <p>req.params.tenant fixa o boundary, carrega config e define namespace, auth e persona.</p>
+          </article>
+          <article class="master-node">
+            <span class="node-stage">Stage 2</span>
+            <h3>Auth</h3>
+            <p>Login administrativo ou emissão pública confirmam qual token autoriza o request ou o chat.</p>
+          </article>
+          <article class="master-node">
+            <span class="node-stage">Stage 3</span>
+            <h3>Chat Route</h3>
+            <p>Validação do body, criação ou reuse de sessionId e binding do actor ao canal correcto.</p>
+          </article>
+          <article class="master-node">
+            <span class="node-stage">Stage 4</span>
+            <h3>RAG</h3>
+            <p>Consulta best-effort ao contexto do tenant com topK, minScore e fontes saneadas.</p>
+          </article>
+          <article class="master-node">
+            <span class="node-stage">Stage 5</span>
+            <h3>Router / Direct LLM</h3>
+            <p>O request segue para routeMessage ou streamChat directo conforme config.agent.enabled.</p>
+          </article>
+          <article class="master-node">
+            <span class="node-stage">Stage 6</span>
+            <h3>Tools / Feedback / Admin side effects</h3>
+            <p>OTP, appointments, feedback, audit logs e persistência final fecham o ciclo do runtime.</p>
+          </article>
+        </div>
+      </div>
+
+      <div class="flow-map" style="margin-top: 1rem;">
+        <article class="card">
+          <div class="flow-index">Fluxo 1</div>
+          <h3>Conhecimento</h3>
+          <p>Uploads, drafts, embeddings, aprovação e invalidação selectiva de gaps.</p>
+        </article>
+        <article class="card">
+          <div class="flow-index">Fluxo 2</div>
+          <h3>Tenant</h3>
+          <p>Resolução por slug, leitura de config e propagação para auth, RAG e tools.</p>
+        </article>
+        <article class="card">
+          <div class="flow-index">Fluxo 3</div>
+          <h3>Autenticação</h3>
+          <p>Login administrativo, token público para chat e refresh hash persistido.</p>
+        </article>
+        <article class="card">
+          <div class="flow-index">Fluxo 4</div>
+          <h3>Chat SSE</h3>
+          <p>Validação, binding de actor, RAG, streaming e append final de sessão.</p>
+        </article>
+        <article class="card">
+          <div class="flow-index">Fluxo 5</div>
+          <h3>Agent Router</h3>
+          <p>Branch configuracional entre stream directo e roteamento por intenção.</p>
+        </article>
+        <article class="card">
+          <div class="flow-index">Fluxo 6</div>
+          <h3>Scheduling + OTP</h3>
+          <p>Tools, verificação de identidade por sessão e efeitos laterais operacionais.</p>
+        </article>
+        <article class="card">
+          <div class="flow-index">Fluxo 7</div>
+          <h3>Feedback Loop</h3>
+          <p>Submissão pública, triagem operacional e promoção manual de gaps.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="ingestao">
+      <div class="section-head">
+        <div class="section-kicker">Fluxo 1</div>
+        <h2>Ingestão e actualização de conhecimento</h2>
+        <p>O runtime de conhecimento tem duas entradas activas: tabela de preços e documentos livres. Ambas escrevem chunks no namespace do tenant, mas os documentos passam por revisão antes de entrarem no conjunto publicado.</p>
+      </div>
+
+      <div class="flow-grid">
+        <div class="runtime-board">
+          <div class="diagram-subhead">
+            <span class="diagram-label">Fluxo visual</span>
+            <p class="diagram-copy">Duas lanes alimentam o mesmo namespace do tenant: preços seguem publicação directa; documentos livres passam por draft e approve.</p>
+          </div>
+          <div class="lane">
+            <div class="lane-title">
+              <span>Diagrama A — Tabela de preços</span>
+              <span class="chip green">PUT /knowledge/:tenant/prices</span>
+            </div>
+            <div class="steps flow-row">
+              <article class="step">
+                <span class="step-num">1</span>
+                <h4>Admin API</h4>
+                <p>client/src/api/admin.ts envia a actualização da tabela.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">2</span>
+                <h4>Guardrails</h4>
+                <p>knowledge.route.ts aplica requireRole e validação Zod.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">3</span>
+                <h4>Transformação</h4>
+                <p>buildPriceMarkdown + splitIntoChunks preparam texto e chunks.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">4</span>
+                <h4>Persistência</h4>
+                <p>Embeddings por chunk, saveManyChunks e limpeza selectiva de gaps.</p>
+              </article>
+            </div>
+          </div>
+
+          <div class="lane">
+            <div class="lane-title">
+              <span>Diagrama B — Documentos livres</span>
+              <span class="chip blue">POST /knowledge/:tenant/docs</span>
+            </div>
+            <div class="steps flow-row">
+              <article class="step">
+                <span class="step-num">1</span>
+                <h4>Upload</h4>
+                <p>Conteúdo entra pela route protegida de knowledge_manager.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">2</span>
+                <h4>Scan + split</h4>
+                <p>scanContent filtra risco e splitIntoChunks prepara o texto.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">3</span>
+                <h4>Draft</h4>
+                <p>Chunks são gravados com status draft e geram audit log de upload.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">4</span>
+                <h4>Approve</h4>
+                <p>POST /knowledge/:tenant/docs/:source/approve publica e invalida gaps do source.</p>
+              </article>
+            </div>
+            <div class="legend">
+              <span class="chip teal">status=draft antes de published</span>
+              <span class="chip amber">invalidation selectiva por relatedSource</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="card" aria-label="Notas de runtime do fluxo de ingestão e actualização de conhecimento">
+          <span class="mini-label">Notas de runtime</span>
+          <ul class="note-list">
+            <li>As superfícies de leitura, upload, preview, aprovação e rejeição estão protegidas com knowledge_manager.</li>
+            <li>Preços não fazem limpeza global; apenas removem gaps ligados a tabela-precos.</li>
+            <li>Documentos livres ficam fora do conjunto publicado até aprovação explícita do source.</li>
+            <li>O fluxo útil para troubleshooting começa em server/src/routes/knowledge.route.ts e repercute em chunk.repository.ts.</li>
+          </ul>
+          <div class="chip-row" style="margin-top: 0.9rem;">
+            <span class="chip indigo">server/src/routes/knowledge.route.ts</span>
+            <span class="chip indigo">client/src/api/admin.ts</span>
+            <span class="chip indigo">server/src/repositories/chunk.repository.ts</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="tenant">
+      <div class="section-head">
+        <div class="section-kicker">Fluxo 2</div>
+        <h2>Resolução de tenant em runtime</h2>
+        <p>O tenant é sempre determinado pelo slug da URL. O runtime não faz descoberta implícita por host ou heurística de client: o slug continua a ser o pivot de config, auth, RAG, sessão e superfícies admin.</p>
+      </div>
+
+      <div class="flow-grid">
+        <div class="pipeline">
+          <div class="diagram-subhead">
+            <span class="diagram-label">Diagrama</span>
+            <p class="diagram-copy">Runtime path do slug até à propagação para auth, RAG, router e tools.</p>
+          </div>
+          <div class="pipeline-title">
+            <span>Diagrama de resolução</span>
+            <span class="chip teal">req.params.tenant</span>
+          </div>
+          <div class="steps flow-row">
+            <article class="step">
+              <span class="step-num">1</span>
+              <h4>Request entra</h4>
+              <p>/chat/:tenant ou /api/.../:tenant traz o slug como contrato.</p>
+            </article>
+            <article class="step">
+              <span class="step-num">2</span>
+              <h4>Route extrai</h4>
+              <p>chat.route.ts, auth.route.ts e tenant.route.ts lêem req.params.tenant.</p>
+            </article>
+            <article class="step">
+              <span class="step-num">3</span>
+              <h4>tenant.service</h4>
+              <p>getTenant(tenantSlug) carrega e valida configs/&lt;slug&gt;/config.json.</p>
+            </article>
+            <article class="step">
+              <span class="step-num">4</span>
+              <h4>Propagação</h4>
+              <p>A config segue para auth, agent router, RAG, tools e persona.</p>
+            </article>
+          </div>
+          <div class="stream-banner">
+            <div class="banner-box">
+              <strong>Namespace RAG</strong>
+              <span>TopK, minScore e namespace do tenant dependem desta resolução.</span>
+            </div>
+            <div class="banner-box">
+              <strong>Auth</strong>
+              <span>publicChat, secretHash e roleSecretHashes vivem no config carregado.</span>
+            </div>
+            <div class="banner-box">
+              <strong>Surface</strong>
+              <span>O mesmo slug alinha chat, admin e feedback no mesmo boundary de tenant.</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="card" aria-label="Notas de runtime da resolução de tenant">
+          <span class="mini-label">Pontos críticos</span>
+          <ul class="note-list">
+            <li>O branch entre routeMessage e streamChat directo só acontece depois do tenant estar resolvido.</li>
+            <li>O runtime não assume caminho público por omissão; publicChat apenas habilita emissão explícita de token anónimo.</li>
+            <li>Se um bug afectar vários fluxos, tenant.service.ts é um dos primeiros anchors para confirmar se a config foi carregada correctamente.</li>
+          </ul>
+          <div class="chip-row" style="margin-top: 0.9rem;">
+            <span class="chip indigo">server/src/services/tenant.service.ts</span>
+            <span class="chip indigo">server/src/routes/chat.route.ts</span>
+            <span class="chip indigo">server/src/routes/tenant.route.ts</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="auth">
+      <div class="section-head">
+        <div class="section-kicker">Fluxo 3</div>
+        <h2>Autenticação e emissão de tokens</h2>
+        <p>Há dois caminhos activos: login administrativo por secret e emissão de JWT anónimo para tenants com chat público. O accessToken é stateless; o refreshToken é persistido como hash e rodado nos fluxos de refresh.</p>
+      </div>
+
+      <div class="flow-grid">
+        <div class="runtime-board">
+          <div class="diagram-subhead">
+            <span class="diagram-label">Fluxo visual</span>
+            <p class="diagram-copy">Os dois paths partem da config do tenant, mas divergem entre token administrativo persistido e token público efémero para o chat.</p>
+          </div>
+          <div class="lane">
+            <div class="lane-title">
+              <span>Runtime path A — Login administrativo</span>
+              <span class="chip green">POST /auth/login</span>
+            </div>
+            <div class="steps flow-row">
+              <article class="step">
+                <span class="step-num">1</span>
+                <h4>Pedido</h4>
+                <p>Valida tenantSlug, secret e role opcional no endpoint de login.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">2</span>
+                <h4>Config do tenant</h4>
+                <p>auth.service.ts carrega a config e escolhe a hash aplicável ao role pedido.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">3</span>
+                <h4>Comparação</h4>
+                <p>bcrypt.compare valida secretHash ou roleSecretHashes[role].</p>
+              </article>
+              <article class="step">
+                <span class="step-num">4</span>
+                <h4>Emissão</h4>
+                <p>Gera accessToken + refreshToken com boundary administrativo do tenant.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">5</span>
+                <h4>Persistência</h4>
+                <p>Guarda hash SHA-256 do refresh para rotação e revogação subsequentes.</p>
+              </article>
+            </div>
+            <div class="legend">
+              <span class="chip green">secretHash</span>
+              <span class="chip green">roleSecretHashes[role]</span>
+              <span class="chip blue">bcrypt.compare</span>
+            </div>
+          </div>
+          <div class="lane">
+            <div class="lane-title">
+              <span>Runtime path B — Token público de chat</span>
+              <span class="chip teal">POST /auth/public-token/:tenant</span>
+            </div>
+            <div class="steps flow-row">
+              <article class="step">
+                <span class="step-num">1</span>
+                <h4>Endpoint público</h4>
+                <p>O client pede um token só para abrir o canal de chat do tenant.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">2</span>
+                <h4>Gate publicChat</h4>
+                <p>O fluxo só existe quando config.publicChat === true.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">3</span>
+                <h4>JWT efémero</h4>
+                <p>Emite token com scope public_chat e TTL de 1h, sem refresh token.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">4</span>
+                <h4>Consumo no client</h4>
+                <p>client/src/api/auth.ts reutiliza este path para abrir o chat sempre que necessário.</p>
+              </article>
+            </div>
+            <div class="legend">
+              <span class="chip teal">sem refresh token</span>
+              <span class="chip amber">pedido repetível pelo client</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="card" aria-label="Notas de runtime da autenticação e emissão de tokens">
+          <span class="mini-label">Notas de runtime</span>
+          <ul class="note-list">
+            <li>publicChat não é bypass geral de autenticação; apenas autoriza um JWT anónimo para o canal de chat.</li>
+            <li>tenant_editor usa secretHash; knowledge_manager e super_admin dependem de roleSecretHashes quando a role é pedida.</li>
+            <li>O ponto operacional mais importante aqui é a separação entre token efémero do chat e tokens administrativos com refresh persistido.</li>
+          </ul>
+          <div class="chip-row" style="margin-top: 0.9rem;">
+            <span class="chip indigo">server/src/routes/auth.route.ts</span>
+            <span class="chip indigo">server/src/services/auth.service.ts</span>
+            <span class="chip indigo">client/src/api/auth.ts</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="chat">
+      <div class="section-head">
+        <div class="section-kicker">Fluxo 4</div>
+        <h2>Fluxo principal de chat SSE</h2>
+        <p>O chat é um pipeline com validação, binding de actor, query RAG tolerante a falhas e streaming SSE até ao append final da sessão. O request não é tratado como simples chamada LLM; passa primeiro por isolamento de actor e enriquecimento de contexto.</p>
+      </div>
+
+      <div class="flow-grid">
+        <div class="stream-line">
+          <div class="diagram-subhead">
+            <span class="diagram-label">Diagrama</span>
+            <p class="diagram-copy">Runtime path do request SSE até ao append final da sessão, com gates visíveis para actor binding, RAG e decisão de execução.</p>
+          </div>
+          <div class="stream-steps">
+            <article class="stream-step">
+              <span class="step-num">1</span>
+              <h4>Entrada</h4>
+              <p>POST /chat/:tenant valida body e cria sessionId quando necessário.</p>
+            </article>
+            <article class="stream-step">
+              <span class="step-num">2</span>
+              <h4>Actor binding</h4>
+              <p>resolveActorKey cruza actor autenticado e sessionId persistido.</p>
+            </article>
+            <article class="stream-step">
+              <span class="step-num">3</span>
+              <h4>Scan + history</h4>
+              <p>scanContent na última mensagem e getHistory(sessionId, tenant, actorKey).</p>
+            </article>
+            <article class="stream-step">
+              <span class="step-num">4</span>
+              <h4>RAG</h4>
+              <p>rag.service consulta namespace do tenant com topK e minScore.</p>
+            </article>
+            <article class="stream-step">
+              <span class="step-num">5</span>
+              <h4>Decisão</h4>
+              <p>routeMessage se config.agent.enabled; caso contrário streamChat directo.</p>
+            </article>
+            <article class="stream-step">
+              <span class="step-num">6</span>
+              <h4>Streaming</h4>
+              <p>SSE devolve deltas e done; no finally a sessão recebe user + assistant.</p>
+            </article>
+          </div>
+          <div class="stream-banner">
+            <div class="banner-box">
+              <strong>Segurança</strong>
+              <span>Se outro actor tentar reutilizar o mesmo sessionId, a route responde 403.</span>
+            </div>
+            <div class="banner-box">
+              <strong>Tolerância a falha</strong>
+              <span>RAG vazio ou falhado não derruba o chat; apenas remove contexto adicional.</span>
+            </div>
+            <div class="banner-box">
+              <strong>Observabilidade</strong>
+              <span>Quando existem fontes recuperadas, a resposta expõe X-Rag-Sources saneado.</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="card" aria-label="Notas de runtime do fluxo principal de chat SSE">
+          <span class="mini-label">Notas de runtime</span>
+          <ul class="note-list">
+            <li>O fallback sem actor autenticado mantém a convenção public-legacy:tenant:sessionId por compatibilidade.</li>
+            <li>O append da sessão vive no final do fluxo para preservar histórico mesmo quando o stream termina cedo.</li>
+            <li>Este é o centro de controlo para incidentes de chat: validação, binding, RAG, router e persistência passam todos aqui.</li>
+          </ul>
+          <div class="chip-row" style="margin-top: 0.9rem;">
+            <span class="chip indigo">server/src/routes/chat.route.ts</span>
+            <span class="chip indigo">server/src/repositories/session.repository.ts</span>
+            <span class="chip indigo">server/src/services/llm.service.ts</span>
+            <span class="chip indigo">server/src/services/rag.service.ts</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="router">
+      <div class="section-head">
+        <div class="section-kicker">Fluxo 5</div>
+        <h2>Decisão do agent router</h2>
+        <p>O router só entra quando config.agent.enabled está activo. Nesse modo, o runtime deixa de tratar o chat como stream genérico e passa primeiro por classificação de intenção antes de escolher o especialista.</p>
+      </div>
+
+      <div class="flow-grid">
+        <div class="decision-tree">
+          <div class="diagram-subhead">
+            <span class="diagram-label">Runtime path</span>
+            <p class="diagram-copy">O diagrama mostra primeiro o gate configuracional e depois os branches do especialista escolhidos pela intenção.</p>
+          </div>
+          <div class="decision-head">
+            <strong>Gate configuracional</strong>
+            <span>O branch streamChat directo versus routeMessage depende de config.agent.enabled, não de heurística isolada do request.</span>
+          </div>
+          <div class="branch-row two-up">
+            <article class="decision-card info">
+              <h4>Se agent.enabled = false</h4>
+              <p>chat.route.ts segue directamente para streamChat com o contexto já resolvido.</p>
+            </article>
+            <article class="decision-card good">
+              <h4>Se agent.enabled = true</h4>
+              <p>routeMessage trabalha sobre allMessages, pode comprimir histórico e chama classifyIntent antes da resposta final.</p>
+            </article>
+          </div>
+          <div class="branch-row">
+            <article class="branch">
+              <h4>FAQ</h4>
+              <p>Encaminha para handleFAQ quando a intenção é informacional.</p>
+            </article>
+            <article class="branch">
+              <h4>Complaint</h4>
+              <p>Encaminha para handleComplaint quando a conversa assume tom de reclamação ou follow-up sensível.</p>
+            </article>
+            <article class="branch">
+              <h4>Scheduling</h4>
+              <p>Encaminha para handleScheduling quando há intenção de reservar, consultar ou cancelar marcações.</p>
+            </article>
+            <article class="branch">
+              <h4>Escalation</h4>
+              <p>Em baixa confiança ou escalationIntent, a escalada humana é disparada de forma complementar.</p>
+            </article>
+          </div>
+        </div>
+
+        <aside class="card" aria-label="Notas de runtime da decisão do agent router">
+          <span class="mini-label">Notas de runtime</span>
+          <ul class="note-list">
+            <li>O contexto RAG já chega resolvido à fase de router; o router não repete tenant resolution.</li>
+            <li>A escalada não substitui a resposta do especialista: o utilizador continua a receber resposta no mesmo fluxo.</li>
+            <li>Se houver desvio entre comportamento esperado e execução do agente, o anchor natural é server/src/core/agent-router.ts.</li>
+          </ul>
+          <div class="chip-row" style="margin-top: 0.9rem;">
+            <span class="chip indigo">server/src/core/agent-router.ts</span>
+            <span class="chip indigo">server/src/agents/faq.agent.ts</span>
+            <span class="chip indigo">server/src/agents/complaint.agent.ts</span>
+            <span class="chip indigo">server/src/agents/scheduling.agent.ts</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="scheduling">
+      <div class="section-head">
+        <div class="section-kicker">Fluxo 6</div>
+        <h2>Scheduling com tools e OTP</h2>
+        <p>Este fluxo cruza streaming LLM com chamadas de tool, gating por OTP e efeitos laterais operacionais. O sessionId vindo do chat é o vínculo usado para autorizar consultas e reservas depois da verificação de identidade.</p>
+      </div>
+
+      <div class="flow-grid">
+        <div class="runtime-board">
+          <div class="diagram-subhead">
+            <span class="diagram-label">Fluxo visual</span>
+            <p class="diagram-copy">O diagrama separa o pedido de OTP do ponto onde as tools sensíveis realmente verificam a identidade da sessão.</p>
+          </div>
+          <div class="pipeline">
+            <div class="pipeline-title">
+              <span>Diagrama operacional</span>
+              <span class="chip amber">sessionId propagado</span>
+            </div>
+            <div class="steps flow-row">
+              <article class="step">
+                <span class="step-num">1</span>
+                <h4>Entrada no specialist</h4>
+                <p>routeMessage encaminha para handleScheduling com tools do tenant.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">2</span>
+                <h4>enviar_otp</h4>
+                <p>O utente recebe o código SMS ou bypass controlado em dev/test.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">3</span>
+                <h4>verificar_otp</h4>
+                <p>otp.service marca o telefone como verificado para a sessão actual.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">4</span>
+                <h4>Tools sensíveis</h4>
+                <p>consultar_minhas_consultas e reservar_consulta validam isOtpVerified(sessionId, telefone).</p>
+              </article>
+              <article class="step">
+                <span class="step-num">5</span>
+                <h4>Side effects</h4>
+                <p>Criação de appointment, confirmação SMS e actualização assíncrona de perfil.</p>
+              </article>
+            </div>
+          </div>
+          <div class="callout">
+            <strong>Boundary importante:</strong> o gating sensível não está no envio do OTP. Está no consumo das tools operacionais que exigem verificação prévia ligada à sessão concreta.
+          </div>
+        </div>
+
+        <aside class="card" aria-label="Notas de runtime do scheduling com tools e OTP">
+          <span class="mini-label">Notas de runtime</span>
+          <ul class="note-list">
+            <li>O fluxo depende da propagação correcta do sessionId desde chat.route.ts até ao specialist de scheduling.</li>
+            <li>Em produção, a verificação vive em memória por sessão com TTL gerida pelo service de OTP.</li>
+            <li>Se a LLM tentar saltar a ordem esperada, a própria descrição das tools em agenda.tool.ts reforça o protocolo enviar_otp → verificar_otp → operação.</li>
+          </ul>
+          <div class="chip-row" style="margin-top: 0.9rem;">
+            <span class="chip indigo">server/src/agents/scheduling.agent.ts</span>
+            <span class="chip indigo">server/src/tools/agenda.tool.ts</span>
+            <span class="chip indigo">server/src/services/otp.service.ts</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="feedback">
+      <div class="section-head">
+        <div class="section-kicker">Fluxo 7</div>
+        <h2>Feedback loop</h2>
+        <p>O feedback fecha o ciclo entre conversa, observação humana e melhoria da base de conhecimento. O runtime distingue submissão pública, listagem operacional e promoção manual de gaps de conhecimento.</p>
+      </div>
+
+      <div class="flow-grid">
+        <div class="runtime-board">
+          <div class="diagram-subhead">
+            <span class="diagram-label">Diagrama</span>
+            <p class="diagram-copy">O ciclo visual distingue claramente a submissão pública do path interno que transforma feedback em gap draft para o RAG.</p>
+          </div>
+          <div class="lane">
+            <div class="lane-title">
+              <span>Runtime path A — Submissão e triagem</span>
+              <span class="chip red">POST /feedback/:tenant</span>
+            </div>
+            <div class="steps flow-row">
+              <article class="step">
+                <span class="step-num">1</span>
+                <h4>Submeter</h4>
+                <p>O utilizador envia feedback público para o tenant activo.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">2</span>
+                <h4>Binding</h4>
+                <p>O runtime valida actorKey/sessionId antes de aceitar o conteúdo.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">3</span>
+                <h4>Sanitização</h4>
+                <p>Descarta conteúdo que pareça PII ou dado operacional indevido.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">4</span>
+                <h4>Persistir e expor</h4>
+                <p>Fica disponível para listagem operacional via GET /feedback/:tenant.</p>
+              </article>
+            </div>
+          </div>
+          <div class="lane">
+            <div class="lane-title">
+              <span>Runtime path B — Promoção de gap</span>
+              <span class="chip amber">PATCH /feedback/:tenant/:id/gap</span>
+            </div>
+            <div class="steps flow-row">
+              <article class="step">
+                <span class="step-num">1</span>
+                <h4>Seleccionar feedback</h4>
+                <p>knowledge_manager escolhe um item operacional relevante.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">2</span>
+                <h4>Embedding</h4>
+                <p>Cria embedding da pergunta para procurar similaridade no conhecimento publicado.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">3</span>
+                <h4>Relacionar</h4>
+                <p>O runtime tenta encontrar relatedSource para invalidação selectiva futura.</p>
+              </article>
+              <article class="step">
+                <span class="step-num">4</span>
+                <h4>Draft gap-feedback</h4>
+                <p>Grava chunk draft com source gap-feedback sem promover automaticamente a resposta do LLM.</p>
+              </article>
+            </div>
+          </div>
+        </div>
+
+        <aside class="card" aria-label="Notas de runtime do feedback loop">
+          <span class="mini-label">Notas de runtime</span>
+          <ul class="note-list">
+            <li>A resposta do LLM não é promovida a conhecimento; o draft guarda apenas a pergunta do utilizador.</li>
+            <li>O mesmo boundary de actorKey/sessionId do chat reaparece aqui para impedir reutilização cruzada de sessão.</li>
+            <li>O fluxo mistura observabilidade operacional com pipeline de melhoria do RAG sem abrir gestão completa a roles inferiores.</li>
+          </ul>
+          <div class="chip-row" style="margin-top: 0.9rem;">
+            <span class="chip indigo">server/src/routes/feedback.route.ts</span>
+            <span class="chip indigo">server/src/services/embedding.service.ts</span>
+            <span class="chip indigo">server/src/repositories/chunk.repository.ts</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="observabilidade">
+      <div class="section-head">
+        <div class="section-kicker">Fecho</div>
+        <h2>Observabilidade e decisões runtime críticas</h2>
+        <p>O runtime actual foi desenhado para privilegiar isolamento de actor, resiliência do chat e melhoria incremental da base de conhecimento sem invalidar o request inteiro quando um subsistema auxiliar falha.</p>
+      </div>
+
+      <div class="decision-grid">
+        <article class="decision-card critical">
+          <h4>Binding actorKey/sessionId</h4>
+          <p>É uma decisão estrutural de segurança usada tanto no chat como no feedback. Evita reutilização cruzada de sessão e limita efeitos laterais a um actor conhecido.</p>
+        </article>
+        <article class="decision-card info">
+          <h4>SSE como contrato principal</h4>
+          <p>O chat vive em streaming SSE; o histórico é consolidado no final do fluxo para reduzir perda de contexto quando o stream fecha cedo.</p>
+        </article>
+        <article class="decision-card warn">
+          <h4>RAG best-effort</h4>
+          <p>Falha de RAG ou ausência de contexto útil não interrompe a resposta. O engine prefere responder sem enriquecimento a falhar o request inteiro.</p>
+        </article>
+        <article class="decision-card good">
+          <h4>Observabilidade administrativa</h4>
+          <p>Upload, aprovação, rejeição, criação de draft e invalidação de gaps deixam pontos úteis via audit log e logger para troubleshooting operacional.</p>
+        </article>
+      </div>
+
+      <div class="summary-grid" style="margin-top: 1rem;">
+        <article class="card">
+          <span class="mini-label">Referências úteis</span>
+          <ul class="path-list">
+            <li>server/src/routes/chat.route.ts</li>
+            <li>server/src/core/agent-router.ts</li>
+            <li>server/src/routes/knowledge.route.ts</li>
+            <li>server/src/routes/feedback.route.ts</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="mini-label">Perguntas que esta página responde bem</span>
+          <ul class="summary-list">
+            <li>Onde o runtime decide entre agent router e stream directo?</li>
+            <li>Em que ponto o actor fica vinculado à sessão?</li>
+            <li>Como é aplicado o gating por OTP antes das tools?</li>
+          </ul>
+        </article>
+        <article class="card">
+          <span class="mini-label">Quando saltar para outros docs</span>
+          <ul class="summary-list">
+            <li>ENGINE.md para visão conceptual do motor.</li>
+            <li>ARCHITECTURE.md para camadas e componentes completos.</li>
+            <li>INGEST.md para detalhe operacional da ingestão.</li>
+          </ul>
+        </article>
+      </div>
+
+      <footer>
+        Documento visual de apoio técnico. Para a narrativa textual completa, continue em RUNTIME-FLOWS.md.
+      </footer>
+    </section>
+  </main>
+</body>
+</html>

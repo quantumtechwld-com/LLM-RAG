@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Wireframe — Dashboard Admin (ADR-010)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    /* Tokens copiados de client/src/index.css (light mode) para o wireframe reflectir o tema real */
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --border: oklch(0.922 0 0);
+    --primary: oklch(0.55 0.15 250); /* exemplo de cor de tenant */
+    --primary-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --success: oklch(0.6 0.15 145);
+    --warning: oklch(0.75 0.15 80);
+    --chart-1: oklch(0.62 0.19 250);
+    --chart-2: oklch(0.72 0.17 190);
+    --chart-3: oklch(0.75 0.17 145);
+    --chart-4: oklch(0.8 0.16 80);
+    --chart-5: oklch(0.65 0.22 25);
+    --sidebar: oklch(0.205 0.02 250);
+    --sidebar-foreground: oklch(0.9 0 0);
+    --sidebar-accent: oklch(0.28 0.03 250);
+    --sidebar-primary: var(--primary);
+    --radius: 0.625rem;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--muted);
+    color: var(--foreground);
+    display: flex;
+    min-height: 100vh;
+  }
+
+  /* ---------- Sidebar ---------- */
+  .sidebar {
+    width: 240px;
+    flex-shrink: 0;
+    background: var(--sidebar);
+    color: var(--sidebar-foreground);
+    display: flex;
+    flex-direction: column;
+    padding: 1.25rem 0.75rem;
+  }
+  .sidebar .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.5rem 0.75rem 1.5rem;
+    font-weight: 700;
+    font-size: 1.05rem;
+  }
+  .sidebar .brand .dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--primary);
+  }
+  .sidebar nav { display: flex; flex-direction: column; gap: 0.2rem; }
+  .sidebar a {
+    display: flex; align-items: center; gap: 0.65rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--radius);
+    color: var(--sidebar-foreground);
+    text-decoration: none;
+    font-size: 0.875rem;
+    opacity: 0.8;
+  }
+  .sidebar a .ic, .icon {
+    width: 16px; height: 16px; flex-shrink: 0;
+    stroke: currentColor; stroke-width: 2; fill: none;
+    stroke-linecap: round; stroke-linejoin: round;
+    display: inline-block; vertical-align: middle; opacity: 0.85;
+  }
+  .icon-sm { width: 13px; height: 13px; }
+  kbd.shortcut {
+    font-family: inherit; font-size: 0.7rem; padding: 1px 5px;
+    border: 1px solid var(--border); border-radius: 4px;
+    background: var(--muted); color: var(--muted-foreground);
+  }
+  .sidebar a.active {
+    background: var(--sidebar-accent);
+    opacity: 1;
+    font-weight: 600;
+    box-shadow: inset 2px 0 0 var(--primary);
+  }
+  .sidebar a:hover { background: var(--sidebar-accent); opacity: 1; }
+  .sidebar .foot {
+    margin-top: auto;
+    font-size: 0.7rem;
+    opacity: 0.5;
+    padding: 0.75rem;
+  }
+
+  /* ---------- Main ---------- */
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+
+  .topbar {
+    height: 60px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 1.5rem;
+  }
+  .topbar h1 { font-size: 1rem; font-weight: 600; }
+  .topbar .sub { font-size: 0.75rem; color: var(--muted-foreground); font-weight: 400; margin-top: 2px; }
+  .topbar .actions { display: flex; align-items: center; gap: 0.75rem; }
+  .avatar {
+    width: 32px; height: 32px; border-radius: 50%;
+    background: var(--primary); color: var(--primary-foreground);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.75rem; font-weight: 600;
+  }
+  .btn {
+    border: 1px solid var(--border);
+    background: var(--card);
+    border-radius: var(--radius);
+    padding: 0.4rem 0.75rem;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  .btn.primary { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+
+  .content { padding: 1.5rem; display: flex; flex-direction: column; gap: 1.25rem; overflow-y: auto; }
+
+  /* ---------- KPI row ---------- */
+  .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; }
+  .kpi-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 1rem 1.1rem;
+  }
+  .kpi-card .label { font-size: 0.75rem; color: var(--muted-foreground); margin-bottom: 0.4rem; }
+  .kpi-card .value { font-size: 1.5rem; font-weight: 700; }
+  .kpi-card .delta { font-size: 0.7rem; margin-top: 0.3rem; }
+  .kpi-card .delta.up { color: var(--success); }
+  .kpi-card .delta.down { color: var(--destructive); }
+  .sparkline { height: 32px; margin-top: 0.5rem; display: flex; align-items: flex-end; gap: 2px; }
+  .sparkline span { flex: 1; background: var(--chart-1); opacity: 0.65; border-radius: 2px 2px 0 0; }
+
+  /* ---------- Charts row ---------- */
+  .charts-row { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; }
+  .card-box {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 1.1rem 1.25rem;
+  }
+  .card-box .card-title { font-size: 0.9rem; font-weight: 600; }
+  .card-box .card-desc { font-size: 0.75rem; color: var(--muted-foreground); margin-bottom: 1rem; }
+
+  .area-chart { height: 190px; position: relative; }
+  .area-chart svg { width: 100%; height: 100%; }
+
+  .donut-wrap { display: flex; align-items: center; gap: 1.25rem; }
+  .donut { width: 120px; height: 120px; border-radius: 50%;
+    background: conic-gradient(var(--chart-1) 0% 35%, var(--chart-2) 35% 63%, var(--chart-3) 63% 85%, var(--chart-4) 85% 100%);
+    position: relative;
+  }
+  .donut::after { content: ''; position: absolute; inset: 20px; background: var(--card); border-radius: 50%; }
+  .legend { display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.78rem; }
+  .legend .row { display: flex; align-items: center; gap: 0.5rem; }
+  .legend .sw { width: 9px; height: 9px; border-radius: 2px; }
+
+  /* ---------- Calendar (Agendamentos) ---------- */
+  .cal-row { display: grid; grid-template-columns: 2.1fr 1fr; gap: 1rem; align-items: start; }
+
+  .cal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.9rem; }
+  .cal-header .month { font-size: 0.95rem; font-weight: 600; }
+  .cal-header .nav { display: flex; gap: 0.4rem; }
+  .cal-header .nav button {
+    width: 26px; height: 26px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--card); cursor: pointer; font-size: 0.8rem;
+  }
+
+  .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  .cal-dow { font-size: 0.68rem; color: var(--muted-foreground); text-align: center; padding-bottom: 4px; font-weight: 600; }
+  .cal-day {
+    aspect-ratio: 1 / 0.85;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    padding: 4px 6px;
+    font-size: 0.72rem;
+    position: relative;
+    background: var(--card);
+  }
+  .cal-day.muted { color: var(--muted-foreground); background: var(--muted); }
+  .cal-day.today { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+  .cal-day.selected { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+  .cal-day .dots { position: absolute; bottom: 4px; left: 6px; display: flex; gap: 2px; }
+  .cal-day .dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--chart-1); }
+  .cal-day.selected .dots span { background: var(--primary-foreground); }
+  .cal-day .count {
+    position: absolute; top: 3px; right: 4px; font-size: 0.6rem;
+    background: var(--chart-2); color: white; border-radius: 999px;
+    padding: 0 4px; line-height: 1.3;
+  }
+
+  .day-panel .item {
+    display: flex; align-items: center; gap: 0.6rem;
+    padding: 0.55rem 0; border-bottom: 1px dashed var(--border);
+    font-size: 0.78rem;
+  }
+  .day-panel .item:last-child { border-bottom: none; }
+  .time { font-weight: 600; width: 46px; flex-shrink: 0; }
+  .who { flex: 1; min-width: 0; }
+  .who .name { font-weight: 500; }
+  .who .prof { color: var(--muted-foreground); font-size: 0.7rem; }
+  .badge {
+    font-size: 0.65rem; padding: 2px 7px; border-radius: 999px; font-weight: 600; flex-shrink: 0;
+  }
+  .badge.confirmed { background: color-mix(in oklch, var(--success) 18%, white); color: var(--success); }
+  .badge.pending { background: color-mix(in oklch, var(--warning) 20%, white); color: color-mix(in oklch, var(--warning) 70%, black); }
+  .badge.cancelled { background: color-mix(in oklch, var(--destructive) 15%, white); color: var(--destructive); }
+
+  /* ---------- Table ---------- */
+  table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+  thead th {
+    text-align: left; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.03em;
+    color: var(--muted-foreground); padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--border);
+  }
+  tbody td { padding: 0.6rem; border-bottom: 1px solid var(--border); }
+  tbody tr:last-child td { border-bottom: none; }
+
+  .tag-note {
+    margin-top: 2rem; padding: 1rem 1.25rem; background: #fffbea; border: 1px dashed #e0c26b;
+    border-radius: var(--radius); font-size: 0.78rem; color: #6b5510; max-width: 900px;
+  }
+</style>
+</head>
+<body>
+
+  <aside class="sidebar">
+    <div class="brand"><span class="dot"></span> Demo Engine · Admin</div>
+    <nav>
+      <a href="#" class="active">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+        Dashboard
+      </a>
+      <a href="#">
+        <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        Agendamentos
+      </a>
+      <a href="#">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        Lista de espera
+      </a>
+      <a href="#">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+        Analytics
+      </a>
+      <a href="#">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        Feedback
+      </a>
+      <a href="#">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+        Conhecimento
+      </a>
+      <a href="#">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        Pacientes
+      </a>
+    </nav>
+    <div class="foot">Wireframe — ADR-010<br/>Não é código final</div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <div>
+        <h1>Dashboard</h1>
+        <div class="sub">Clínica CMP · segunda-feira, 21 de Julho de 2026</div>
+      </div>
+      <div class="actions">
+        <button class="btn" style="display:flex; align-items:center; gap:0.4rem;">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          Pesquisar <kbd class="shortcut">⌘K</kbd>
+        </button>
+        <button class="btn primary" style="display:flex; align-items:center; gap:0.4rem;">
+          <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+          Novo Agendamento
+        </button>
+        <div class="avatar">KM</div>
+      </div>
+    </div>
+
+    <div class="content">
+
+      <!-- KPI ROW -->
+      <div class="kpi-row">
+        <div class="kpi-card">
+          <div class="label">Sessões (7 dias)</div>
+          <div class="value">1 284</div>
+          <div class="delta up"><svg class="icon icon-sm" viewBox="0 0 24 24" style="stroke:var(--success)"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg> 12,5% vs. semana anterior</div>
+          <div class="sparkline"><span style="height:40%"></span><span style="height:55%"></span><span style="height:35%"></span><span style="height:70%"></span><span style="height:50%"></span><span style="height:80%"></span><span style="height:65%"></span></div>
+        </div>
+        <div class="kpi-card">
+          <div class="label">Agendamentos activos</div>
+          <div class="value">312</div>
+          <div class="delta up"><svg class="icon icon-sm" viewBox="0 0 24 24" style="stroke:var(--success)"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg> 4,1%</div>
+          <div class="sparkline"><span style="height:60%; background:var(--chart-2)"></span><span style="height:50%; background:var(--chart-2)"></span><span style="height:65%; background:var(--chart-2)"></span><span style="height:45%; background:var(--chart-2)"></span><span style="height:70%; background:var(--chart-2)"></span><span style="height:55%; background:var(--chart-2)"></span><span style="height:75%; background:var(--chart-2)"></span></div>
+        </div>
+        <div class="kpi-card">
+          <div class="label">Lista de espera</div>
+          <div class="value">27</div>
+          <div class="delta down"><svg class="icon icon-sm" viewBox="0 0 24 24" style="stroke:var(--destructive)"><polyline points="22 17 13.5 8.5 8.5 13.5 2 7"/><polyline points="16 17 22 17 22 11"/></svg> 2,3%</div>
+          <div class="sparkline"><span style="height:70%; background:var(--chart-4)"></span><span style="height:60%; background:var(--chart-4)"></span><span style="height:50%; background:var(--chart-4)"></span><span style="height:40%; background:var(--chart-4)"></span><span style="height:35%; background:var(--chart-4)"></span><span style="height:30%; background:var(--chart-4)"></span><span style="height:25%; background:var(--chart-4)"></span></div>
+        </div>
+        <div class="kpi-card">
+          <div class="label">Taxa de no-show</div>
+          <div class="value">6,8%</div>
+          <div class="delta up" style="color:var(--destructive)"><svg class="icon icon-sm" viewBox="0 0 24 24" style="stroke:var(--destructive)"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg> 0,9%</div>
+          <div class="sparkline"><span style="height:30%; background:var(--chart-5)"></span><span style="height:35%; background:var(--chart-5)"></span><span style="height:45%; background:var(--chart-5)"></span><span style="height:40%; background:var(--chart-5)"></span><span style="height:50%; background:var(--chart-5)"></span><span style="height:55%; background:var(--chart-5)"></span><span style="height:60%; background:var(--chart-5)"></span></div>
+        </div>
+      </div>
+
+      <!-- CHARTS ROW -->
+      <div class="charts-row">
+        <div class="card-box">
+          <div class="card-title">Sessões ao longo do tempo</div>
+          <div class="card-desc">Últimos 30 dias · área (Recharts)</div>
+          <div class="area-chart">
+            <svg viewBox="0 0 400 140" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="var(--chart-1)" stop-opacity="0.35"/>
+                  <stop offset="100%" stop-color="var(--chart-1)" stop-opacity="0"/>
+                </linearGradient>
+              </defs>
+              <polyline fill="none" stroke="var(--chart-1)" stroke-width="2"
+                points="0,110 30,95 60,100 90,70 120,80 150,55 180,60 210,40 240,50 270,30 300,45 330,25 360,35 400,20" />
+              <polygon fill="url(#g1)"
+                points="0,110 30,95 60,100 90,70 120,80 150,55 180,60 210,40 240,50 270,30 300,45 330,25 360,35 400,20 400,140 0,140" />
+            </svg>
+          </div>
+        </div>
+        <div class="card-box">
+          <div class="card-title">Agendamentos por estado</div>
+          <div class="card-desc">Distribuição actual</div>
+          <div class="donut-wrap">
+            <div class="donut"></div>
+            <div class="legend">
+              <div class="row"><span class="sw" style="background:var(--chart-1)"></span> Confirmados · 35%</div>
+              <div class="row"><span class="sw" style="background:var(--chart-2)"></span> Concluídos · 28%</div>
+              <div class="row"><span class="sw" style="background:var(--chart-3)"></span> Pendentes · 22%</div>
+              <div class="row"><span class="sw" style="background:var(--chart-4)"></span> Cancelados · 15%</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CALENDAR (Agendamentos) -->
+      <div class="card-box">
+        <div class="card-title">Calendário de agendamentos</div>
+        <div class="card-desc">Vista mensal · clicar num dia mostra a agenda ao lado</div>
+        <div class="cal-row">
+          <div>
+            <div class="cal-header">
+              <div class="month">Julho 2026</div>
+              <div class="nav">
+                <button><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+                <button><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+              </div>
+            </div>
+            <div class="cal-grid">
+              <div class="cal-dow">Seg</div><div class="cal-dow">Ter</div><div class="cal-dow">Qua</div>
+              <div class="cal-dow">Qui</div><div class="cal-dow">Sex</div><div class="cal-dow">Sáb</div><div class="cal-dow">Dom</div>
+
+              <div class="cal-day muted">29</div><div class="cal-day muted">30</div><div class="cal-day">1<div class="dots"><span></span></div></div>
+              <div class="cal-day">2<div class="dots"><span></span><span></span></div></div>
+              <div class="cal-day">3</div><div class="cal-day muted">4</div><div class="cal-day muted">5</div>
+
+              <div class="cal-day">6<div class="dots"><span></span></div></div>
+              <div class="cal-day">7<div class="dots"><span></span><span></span><span></span></div><div class="count">3</div></div>
+              <div class="cal-day">8</div><div class="cal-day">9<div class="dots"><span></span></div></div>
+              <div class="cal-day">10</div><div class="cal-day muted">11</div><div class="cal-day muted">12</div>
+
+              <div class="cal-day">13</div><div class="cal-day">14</div>
+              <div class="cal-day">15<div class="dots"><span></span><span></span></div></div>
+              <div class="cal-day">16</div><div class="cal-day">17</div><div class="cal-day muted">18</div><div class="cal-day muted">19</div>
+
+              <div class="cal-day today">20<div class="dots"><span></span></div></div>
+              <div class="cal-day selected">21<div class="count">5</div></div>
+              <div class="cal-day">22<div class="dots"><span></span><span></span></div></div>
+              <div class="cal-day">23</div><div class="cal-day">24</div><div class="cal-day muted">25</div><div class="cal-day muted">26</div>
+
+              <div class="cal-day">27</div><div class="cal-day">28</div><div class="cal-day">29</div>
+              <div class="cal-day">30</div><div class="cal-day">31</div><div class="cal-day muted">1</div><div class="cal-day muted">2</div>
+            </div>
+          </div>
+
+          <div class="day-panel">
+            <div class="card-title" style="font-size:0.8rem; margin-bottom:0.6rem;">Segunda, 21 Julho — 5 marcações</div>
+            <div class="item">
+              <div class="time">09:00</div>
+              <div class="who"><div class="name">Ana Ferreira</div><div class="prof">Dr. Silva · Clínica Geral</div></div>
+              <span class="badge confirmed">Confirmado</span>
+            </div>
+            <div class="item">
+              <div class="time">10:30</div>
+              <div class="who"><div class="name">Bruno Costa</div><div class="prof">Dra. Matos · Dermatologia</div></div>
+              <span class="badge confirmed">Confirmado</span>
+            </div>
+            <div class="item">
+              <div class="time">11:15</div>
+              <div class="who"><div class="name">Carla Nunes</div><div class="prof">Dr. Silva · Clínica Geral</div></div>
+              <span class="badge pending">Pendente</span>
+            </div>
+            <div class="item">
+              <div class="time">14:00</div>
+              <div class="who"><div class="name">Diogo Alves</div><div class="prof">Dra. Pinto · Nutrição</div></div>
+              <span class="badge cancelled">Cancelado</span>
+            </div>
+            <div class="item">
+              <div class="time">16:30</div>
+              <div class="who"><div class="name">Elisa Reis</div><div class="prof">Dra. Matos · Dermatologia</div></div>
+              <span class="badge confirmed">Confirmado</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TABLE -->
+      <div class="card-box">
+        <div class="card-title">Agendamentos recentes</div>
+        <div class="card-desc">DataTable (TanStack Table) — ordenável e paginada</div>
+        <table>
+          <thead>
+            <tr><th>Paciente</th><th>Profissional</th><th>Data</th><th>Estado</th><th>No-show risco</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Ana Ferreira</td><td>Dr. Silva</td><td>21/07 09:00</td><td><span class="badge confirmed">Confirmado</span></td><td>Baixo</td></tr>
+            <tr><td>Bruno Costa</td><td>Dra. Matos</td><td>21/07 10:30</td><td><span class="badge confirmed">Confirmado</span></td><td>Médio</td></tr>
+            <tr><td>Carla Nunes</td><td>Dr. Silva</td><td>21/07 11:15</td><td><span class="badge pending">Pendente</span></td><td>Alto</td></tr>
+            <tr><td>Diogo Alves</td><td>Dra. Pinto</td><td>21/07 14:00</td><td><span class="badge cancelled">Cancelado</span></td><td>—</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="tag-note" style="display:flex; gap:0.6rem; align-items:flex-start;">
+        <svg class="icon" style="stroke:#6b5510; flex-shrink:0; margin-top:2px;" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+        <span>Isto é um <strong>wireframe estático</strong> (HTML/CSS simples, cores copiadas dos tokens reais do tema, ícones no estilo Lucide) para validar layout antes da implementação — não usa React, Shadcn, Recharts ou TanStack Table de verdade. Cores, espaçamento e conteúdo são ilustrativos.</span>
+      </div>
+
+    </div>
+  </div>
+
+</body>
+</html>

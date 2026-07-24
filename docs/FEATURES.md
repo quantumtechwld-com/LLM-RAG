@@ -1,0 +1,343 @@
+# Features — Inventário Completo
+
+## Estado do sistema (actualizado 2026-07-22)
+
+**Stack:** Node.js 20 + TypeScript + Express + MongoDB + React 18 + Vite
+**Testes:** ver contagem actual em [project-context.md](project-context.md) (fonte canónica — confirmado 2026-07-22: 45 ficheiros, 772 testes, 0 falhas)
+**TypeScript:** 0 erros (server + client)
+**Produção:** `demo.quantumtechwld.com` (HostGator VPS)
+
+---
+
+## Features implementadas
+
+### F1 — Multi-tenant Engine
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Config loader com cache em memória | `services/tenant.service.ts` | ✅ |
+| Isolamento por namespace RAG | `repositories/chunk.repository.ts` | ✅ |
+| Isolamento de dados por tenantSlug | Todos os models MongoDB | ✅ |
+| Zero code changes para novo tenant | `configs/<slug>/config.json` | ✅ |
+
+### F2 — Chat com RAG
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Streaming SSE via OpenAI | `services/llm.service.ts` | ✅ |
+| RAG pipeline (embed + busca) | `services/rag.service.ts` | ✅ |
+| Busca local por coseno (dev) | `repositories/chunk.repository.ts` | ✅ |
+| Atlas Vector Search (produção) | `repositories/chunk.repository.ts` | ✅ |
+| Histórico de sessão persistido | `repositories/session.repository.ts` | ✅ |
+| Compressão de histórico (memory) | `services/memory.service.ts` | ✅ |
+
+### F3 — Agent Router
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Classificação de intent via LLM | `agents/triage.agent.ts` | ✅ |
+| Agente FAQ (informativo) | `agents/faq.agent.ts` | ✅ |
+| Agente Scheduling (com tools) | `agents/scheduling.agent.ts` | ✅ |
+| Agente Complaint | `agents/complaint.agent.ts` | ✅ |
+| Escalation para staff | `services/escalation.service.ts` | ✅ |
+| Overlays de specialist por intent | `config.json → specialistOverlays` | ✅ |
+
+### F4 — Agenda Tool
+| Capacidade | Ferramenta | Estado |
+|---|---|---|
+| Buscar disponibilidade (slots) | `buscar_disponibilidade` | ✅ |
+| Reservar consulta | `reservar_consulta` | ✅ |
+| Cancelar por ID | `cancelar_consulta` | ✅ |
+| Cancelar por paciente+data+hora | `cancelar_consulta` | ✅ |
+| Consultar histórico do paciente | `consultar_minhas_consultas` | ✅ |
+| Verificar identidade por OTP (Twilio Verify / SMS) | `enviar_otp` + `verificar_otp` | ✅ |
+| Horários disponíveis ao sábado (09:00–13:30) | `buscar_disponibilidade` | ✅ |
+| Slots de segunda a sábado com cálculo correcto de datas | `buscar_disponibilidade` | ✅ |
+| Campo de unidade clínica | `reservar_consulta.unidade` | ✅ |
+| Aviso de consulta duplicada | resposta `aviso_consulta_existente` | ✅ |
+| Consultar entradas activas na fila de espera | `consultar_minha_fila` | ✅ |
+| Cancelar entrada na fila de espera por `filaId` | `cancelar_fila` | ✅ |
+| Listar unidades com profissionais activos por especialidade | `listar_opcoes_agenda` | ✅ |
+| Calcular data a partir de expressão textual ("dia 20", "20/07", "20 de julho") | `calcular_data` | ✅ |
+
+### F5 — No-Show Risk
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Score de risco calculado antes da reserva | `services/noshow.service.ts` | ✅ |
+| `noShowScore`, `noShowRisk`, `noShowFactors` persistidos | `models/appointment.model.ts` | ✅ |
+| Badge Risco Alto/Médio no Admin | `pages/AdminPage.tsx` | ✅ |
+| Tooltip com factores no Admin | `pages/AdminPage.tsx` | ✅ |
+
+### F6 — RBAC (Auth)
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| JWT access (15m) + refresh (7d) | `services/auth.service.ts` | ✅ |
+| `POST /api/auth/public-token/:tenant` para tenants com `publicChat=true` | `routes/auth.route.ts` | ✅ |
+| `roleSecretHashes` por papel | `config.json` + `auth.service.ts` | ✅ |
+| `authenticate` middleware | `middleware/authenticate.ts` | ✅ |
+| `requireRole` middleware | `middleware/require-role.ts` | ✅ |
+| Login gate no AdminPage | `pages/AdminPage.tsx` | ✅ |
+| Auto-login com `?key=` no ChatPage | `pages/ChatPage.tsx` | ✅ |
+| Token armazenado em sessionStorage | `api/auth.ts` | ✅ |
+| `apiFetch` com header Auth automático | `api/http.ts` | ✅ |
+| Role preservado no refresh token | `services/auth.service.ts` | ✅ |
+| Tenants sem `secretHash` bloqueados em produção (HTTP 503) | `middleware/authenticate.ts` | ✅ |
+| Token público limitado a `scope: public_chat` | `middleware/authenticate.ts` + `services/auth.service.ts` | ✅ |
+
+### F7 — Feedback Loop (completo)
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Botões 👍/👎 no chat | `pages/ChatPage.tsx` | ✅ |
+| `POST /feedback/:tenant` público | `routes/feedback.route.ts` | ✅ |
+| Binding `actorKey/sessionId` para impedir reuse cross-actor | `routes/feedback.route.ts` + `repositories/session.repository.ts` | ✅ |
+| `GET /feedback/:tenant` (admin) | `routes/feedback.route.ts` | ✅ |
+| Marcar gap de conhecimento | `PATCH /feedback/:tenant/:id/gap` | ✅ |
+| Aba Feedback no Admin | `pages/AdminPage.tsx` | ✅ |
+| Filtro "só gaps" | `pages/AdminPage.tsx` | ✅ |
+| `source` nos chunks do `RagContext` | `services/rag.service.ts` | ✅ |
+| Header `X-Rag-Sources` no stream SSE | `routes/chat.route.ts` | ✅ |
+| `ragChunks` capturados e enviados no feedback | `pages/ChatPage.tsx` + `api/chat.ts` | ✅ |
+| Exibição de fontes RAG por item no Admin | `pages/AdminPage.tsx` | ✅ |
+| Gap → criação automática de draft chunk com título e preview | `routes/feedback.route.ts` | ✅ |
+| Draft de gap aparece em `/knowledge/:tenant/docs/drafts` | `routes/knowledge.route.ts` | ✅ |
+| Preview do conteúdo no card de rascunho | `pages/AdminPage.tsx` | ✅ |
+| Guarda `looksLikeDataInput` relaxada — só descarta (204) telefone/data/hora ou texto sem letras; texto curto legítimo ("sim", "ok", "obrigado") já não é silenciosamente perdido (2026-07-22) | `routes/feedback.route.ts` | ✅ |
+
+### F8 — Tabela de Preços
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Modelo + repositório | `models/price-table.model.ts` | ✅ |
+| `GET/PUT /knowledge/:tenant/prices` | `routes/knowledge.route.ts` | ✅ |
+| Re-ingestão RAG automática ao guardar | `routes/knowledge.route.ts` | ✅ |
+| Formato markdown enriquecido | `buildPriceMarkdown()` | ✅ |
+| Formulário tabular no Admin | `pages/AdminPage.tsx` | ✅ |
+| Fix de foco (chave estável por linha) | `pages/AdminPage.tsx` | ✅ |
+
+### F9 — Ingestão e Gestão de Documentos via Admin
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| `status: draft\|published` nos chunks | `models/chunk.model.ts` | ✅ |
+| Audit log append-only | `models/audit-log.model.ts` | ✅ |
+| Content scanner (12 padrões + normalização Unicode) | `core/content-scanner.ts` | ✅ |
+| `POST /knowledge/:tenant/docs` (aceita `replaceSource?`) | `routes/knowledge.route.ts` | ✅ |
+| `GET /knowledge/:tenant/docs/drafts` | `routes/knowledge.route.ts` | ✅ |
+| `GET /knowledge/:tenant/docs/sources` — fontes publicadas | `routes/knowledge.route.ts` | ✅ |
+| `findPublishedSources()` — agrega fontes activas | `repositories/chunk.repository.ts` | ✅ |
+| Aprovar/Rejeitar draft (swap atómico: apaga antigos + publica novos) | `routes/knowledge.route.ts` | ✅ |
+| Preview de chunks por query | `routes/knowledge.route.ts` | ✅ |
+| Sub-tab Rascunhos no Admin | `pages/AdminPage.tsx` | ✅ |
+| Sub-tab Fontes Activas no Admin (substituição source-based) | `pages/AdminPage.tsx` | ✅ |
+
+### F10 — Admin Dashboard
+| Funcionalidade | Estado |
+|---|---|
+| Tabela de consultas com filtro De/Até e status | ✅ |
+| Colunas Profissional (especialidade + médico) e Unidade na tabela de consultas | ✅ |
+| Badge de risco no-show com tooltip | ✅ |
+| Alterar status de consulta | ✅ |
+| Fila de espera | ✅ |
+| Analytics (sessões, consultas, waitlist) | ✅ |
+| Aba Feedback com marcação de gaps | ✅ |
+| Base de Conhecimento — Fontes Activas com substituição | ✅ |
+| Aba Base de Conhecimento (preços + docs) | ✅ |
+
+### F11 — Unidades Clínicas
+| Componente | Estado |
+|---|---|
+| Documento `unidades.md` no RAG | ✅ |
+| Campo `unidade` em `reservar_consulta` | ✅ |
+| Campo `unidade` persistido em Appointment | ✅ |
+| Overlay scheduling com lista de unidades e moradas | ✅ |
+| LLM apresenta unidades antes de marcar | ✅ |
+| LLM confirma morada após escolha | ✅ |
+
+### F12 — Segurança e Deploy
+| Componente | Estado |
+|---|---|
+| Helmet.js + CORS + rate limiting | ✅ |
+| Nginx como origem canónica dos headers de browser no edge; CSP mantida na app Node | ✅ |
+| Fail2ban (4 jails) | ✅ |
+| SSH key-only + porta não-standard | ✅ |
+| TLS 1.3 + HSTS preload | ✅ |
+| Backup MongoDB diário (cron 3h, 7 dias) | ✅ |
+| pm2-health com alertas email | ✅ |
+| npm audit no build (bloqueia HIGH — server e client) | ✅ |
+| SO actualizado (0 security updates pendentes) | ✅ |
+| Content scanner — 12 padrões + normalização Unicode (anti-bypass) | ✅ |
+| `role:'system'` bloqueado no ChatBodySchema | ✅ |
+| Scan de injection em mensagens do chat (SEC-004) | ✅ |
+| Scan de injection em feedback gap→RAG (SEC-007) | ✅ |
+| JWT secrets obrigatórios sem default (fail-fast em produção) | ✅ |
+| Role preservado no refresh token | ✅ |
+| Tenants sem `secretHash` bloqueados em produção (HTTP 503) | ✅ |
+| Public chat com `scope: public_chat` e sem equivalência a `tenant_editor` | ✅ |
+| Binding `actorKey/sessionId` em chat e feedback | ✅ |
+| `authLimiter`: 5 req / 15min (anti-brute-force) | ✅ |
+| `/health` com rate limit | ✅ |
+| Mensagens de erro auth normalizadas (anti-enumeração) | ✅ |
+| Audit log GDPR com actor real | ✅ |
+| `X-Rag-Sources` sanitizado (ASCII printable, max 100 chars) | ✅ |
+| `server_tokens off` no Nginx (versão não exposta) | ✅ |
+
+### F13 — OTP Identity Verification
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| `enviar_otp` tool — envia código por SMS (Twilio Verify) | `tools/agenda.tool.ts` | ✅ |
+| `verificar_otp` tool — valida código e marca sessão como verificada | `tools/agenda.tool.ts` | ✅ |
+| `otp.service.ts` — Twilio Verify API + bypass dev (`OTP_ENABLED=false`) | `services/otp.service.ts` | ✅ |
+| Estado de verificação por sessão (in-memory, TTL 30 min) | `services/otp.service.ts` | ✅ |
+| `sessionId` propagado por toda a cadeia de agentes | `shared/types.ts` + agentes | ✅ |
+| Canal: SMS (não WhatsApp — compatível com todos os telemóveis) | `env: TWILIO_SMS_FROM` | ✅ |
+
+### F14 — Cross-Session Memory (Perfis de Paciente)
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| `PatientProfileModel` — TTL 2 anos de inactividade (GDPR) | `models/patient-profile.model.ts` | ✅ |
+| `getPatientProfile` / `upsertPatientProfile` / `deletePatientProfile` | `repositories/patient-profile.repository.ts` | ✅ |
+| Perfil carregado após OTP verificado em `consultar_minhas_consultas` | `tools/agenda.tool.ts` | ✅ |
+| Perfil actualizado após `reservar_consulta` (fire-and-forget) | `tools/agenda.tool.ts` | ✅ |
+| Overlay: saudar utente recorrente + sugerir unidade habitual | `configs/<slug>/config.json` | ✅ |
+| Listagem de perfis no Admin (telefone mascarado) | `routes/admin.route.ts` + `AdminPage.tsx` | ✅ |
+
+### F15 — GDPR Compliance
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| TTL automático nas sessões (90 dias) | `models/session.model.ts` | ✅ |
+| TTL automático nos perfis (2 anos inactividade) | `models/patient-profile.model.ts` | ✅ |
+| `DELETE /admin/:tenant/gdpr/:telefone` — apaga todos os dados por telefone | `routes/admin.route.ts` | ✅ |
+| Botão "Apagar dados" no Admin com confirmação e audit log | `pages/AdminPage.tsx` | ✅ |
+| `delete-pii.mjs` sistemático (Appointments + Profiles + Waitlist + Feedback + Sessões) | `delete-pii.mjs` | ✅ |
+
+### F16 — Notificações SMS
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| `sendSms` via Twilio (confirmação de marcação) | `services/notification.service.ts` | ✅ |
+| `sendReminderNotification` (lembrete dia anterior — template separado) | `services/notification.service.ts` | ✅ |
+| Notificação de vaga em lista de espera via SMS | `services/notification.service.ts` | ✅ |
+| `TWILIO_SMS_FROM` env var (número E.164) | `env.ts` | ✅ |
+| Bypass em dev (`NOTIFICATIONS_ENABLED=false`) | `env.ts` | ✅ |
+| Templates configuráveis por tenant (`appointmentConfirmed`, `appointmentReminder`) | `shared/types.ts` | ✅ |
+| Twilio conta paga, geo permissions Portugal activadas | VPS `.env` | ✅ |
+
+### F17 — UX Chat
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Auto-foco no campo de texto ao abrir o chat | `pages/ChatPage.tsx` | ✅ |
+| Cursor regressar automaticamente após cada resposta (streaming end) | `pages/ChatPage.tsx` | ✅ |
+| Cursor regressar ao clicar em área de mensagens | `pages/ChatPage.tsx` | ✅ |
+
+### F18 — RAG — Gap-Feedback Source-Linked Invalidation
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Gap chunks armazenam APENAS a pergunta (não a resposta do LLM) | `routes/feedback.route.ts` | ✅ |
+| `metadata.relatedSource` — liga gap à fonte mais similar no momento de criação | `routes/feedback.route.ts` | ✅ |
+| `deleteGapsByRelatedSource(namespace, source)` — apaga só gaps da fonte alterada | `repositories/chunk.repository.ts` | ✅ |
+| Aprovação de rascunho invalida APENAS gaps com `relatedSource` igual | `routes/knowledge.route.ts` | ✅ |
+| Actualização de preços invalida APENAS gaps de `tabela-precos` | `routes/knowledge.route.ts` | ✅ |
+| Padrão LlamaIndex/LangChain parent-doc (source-linked, não nuclear) | Arquitectura | ✅ |
+
+### F19 — OTP Gate obrigatório para marcação
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Gate OTP em `reservar_consulta` (quando `OTP_ENABLED=true`) | `tools/agenda.tool.ts` | ✅ |
+| Fallback de sessão: usa telefone verificado quando LLM omite | `tools/agenda.tool.ts` | ✅ |
+| Anti-loop: `enviar_otp` retorna `already_verified` se sessão já autenticada | `tools/agenda.tool.ts` | ✅ |
+| `OTP_ENABLED=true` em produção | VPS `.env` | ✅ |
+| 6 testes automatizados para o gate OTP (incluindo anti-loop) | `tests/agenda.tool.test.ts` | ✅ |
+
+### F20 — i18n Completo (react-i18next) ✅ COMPLETO (2026-07-13)
+- `i18n.ts` inicialização module-level + guard HMR
+- `locales/pt.json` + `locales/en.json` — ~80 chaves (admin tabs, botões, labels, mensagens)
+- `useTenantLocale(tenant)` — hook que lê `config.ui.locale` e muda língua da UI
+- `AdminPage.tsx` e `ChatPage.tsx` completamente traduzidos via `t()` + `<Trans>`
+- `i18next.d.ts` — TypeScript safety nas chaves de tradução
+- Activar: `configs/<slug>/config.json → "ui": { "locale": "en-GB" }`
+
+### F21 — Language Lock RAG (Consistência Multilíngue) ✅ COMPLETO (2026-07-13)
+- `language.service.ts` — `detectSessionLanguage(messages[])` com votação ponderada (last=3x)
+- `buildLanguageLock()` — instrução EN injectada APÓS contexto RAG (não no system prompt)
+- `franc-min` — detecção de língua offline, 0ms latência adicional
+- `topK: 5` — elimina 85% do contexto PT injectado (era 29 chunks = corpus completo)
+- 72 testes cobrindo 9 vulnerabilidades identificadas (mensagens curtas, typos, terminologia médica)
+- Taxa de consistência multilíngue: ~95-97%
+- `phoneCountryCode` — OTP responde no country code correcto por tenant
+
+### F22 — Catálogo Operacional Editável via Admin (Tier 1, 2026-07-20)
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| `GET /knowledge/:tenant/catalog/specialties` — lista especialidades do catálogo | `routes/knowledge.route.ts` | ✅ |
+| `PATCH /knowledge/:tenant/catalog/specialties/:id` — activa/desactiva + resincroniza RAG | `routes/knowledge.route.ts` | ✅ |
+| Sub-tab "Catálogo — Especialidades" no Admin (toggle activo/inactivo) | `pages/AdminPage.tsx` | ✅ |
+| Engine-level (funciona para qualquer tenant com catálogo persistido) | — | ✅ |
+| Provisionador genérico de catálogo para tenants novos (criação/revisão/publicação) | — | ❌ pendente — ver [STABILIZATION-GAPS.md](STABILIZATION-GAPS.md) |
+
+### F23 — Widget Embutível para Sites Externos ("Opção C", 2026-07-20)
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Entry point + lógica do widget (Shadow DOM) | `client/widget/widget.ts` | ✅ |
+| Build separado (`npm run build:widget` → `client/dist-widget/widget.js`) | `vite.widget.config.ts` | ✅ |
+| Validação de origem (`allowedOrigins`) | `server/src/middleware/verify-origin.ts` | ✅ |
+| SRI hashes + fix de reverse-tabnabbing no snippet de embed | `docs/WIDGET-INTEGRATION.html` | ✅ |
+| Contrato 403 `sessionId não pertence ao actor` (drop + retry) | `client/widget/api.ts` | ✅ |
+
+> ⚠️ `client/dist` (build principal, `npm run build`) e `client/dist-widget/widget.js` (build do
+> widget, `npm run build:widget`) são **artefactos completamente separados** — um deploy de um
+> nunca actualiza o outro. Ver `AGENTS.md` (Incidente 3).
+
+### F24 — SEC-018: Exfiltração via URL/Imagem em Conteúdo RAG (2026-07-20)
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Detecção de imagem markdown com URL remota | `core/content-scanner.ts` | ✅ |
+| Detecção de instrução de engenharia social ("clique aqui") | `core/content-scanner.ts` | ✅ |
+| Detecção de encurtadores de URL conhecidos | `core/content-scanner.ts` | ✅ |
+| Scan activo no contexto RAG antes de injectar no prompt do LLM | `core/content-scanner.ts` | ✅ |
+
+Ver `docs/SECURITY.md` para os 16 padrões completos.
+
+### F25 — Latência de Chat e Fix do Guard de Feedback (2026-07-22)
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Prefetch do token JWT no widget em paralelo com `fetchTenantUi` (esconde round-trip antes do 1º envio) | `client/widget/api.ts` (`prefetchToken`) + `client/widget/widget.ts` | ✅ |
+| `config.agent.triageModel` — split de modelo para a chamada de triagem, reduz consumo de TPM OpenAI sem afectar qualidade da resposta do especialista | `shared/types.ts` + `server/src/services/tenant.service.ts` + `agents/triage.agent.ts` | ✅ |
+| `triageModel: "gpt-4o-mini"` activo em produção para `cmp` (que usa `gpt-4o` no `llm.model`) | `configs/cmp/config.json` (VPS) | ✅ |
+| Fix do guard `looksLikeDataInput` em `POST /feedback/:tenant` — deixou de descartar respostas curtas legítimas | `routes/feedback.route.ts` | ✅ |
+
+**Contexto:** investigação de produção (Mongo + logs) confirmou feedback do widget a retornar `204` sem gravar documento — rastreado até este guard, cuja condição genérica `length < 10` rejeitava qualquer texto curto, mesmo com letras reais. Ver [project-context.md](project-context.md) para detalhes do diagnóstico e `AGENTS.md`/`memories/repo/demo-engine-roadmap.md` para o histórico completo da investigação.
+
+### F25 — Fix de Sessão Expirada no Admin (2026-07-21)
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| Evento `admin-session-expired` disparado no 401 de scope admin | `client/src/api/http.ts` | ✅ |
+| Listener em `AdminGate` repõe `loggedIn=false` + aviso de sessão expirada | `client/src/pages/AdminPage.tsx` | ✅ |
+
+> Ver `AGENTS.md` (Incidente 3) — o deploy deste fix expôs o bug do `scp -r dist` aninhado.
+
+---
+
+## Features em desenvolvimento / backlog
+
+| Feature | Prioridade | Complexidade | Notas |
+|---|---|---|---|
+| MFA para acesso admin | Alta | Média | TOTP via QR code |
+| Atlas Vector Search | Baixa | Baixa | Activar quando base > 1000 chunks |
+| Entity Extraction no agent-router (contexto estruturado) | Média | Média | Activar quando gapRate > 20% ou feedback 👎 > 10% |
+| Self-Reflection (LLM avalia resposta antes de enviar) | Média | Média | Pré-requisito para Planeamento Dinâmico |
+| Dashboard de queries falhadas RAG | Média | Média | Logs já existem |
+| Human handoff (escalada para agente humano via CometChat) | Média | Alta | Activar quando escalationRate > 5% |
+| Provisionador genérico de tenant (config + catálogo + RAG + credenciais numa operação) | Média | Alta | Ver [ENGINE.md](ENGINE.md#pendências-conhecidas) |
+
+---
+
+## Decisões de arquitectura (ADRs)
+
+| ADR | Decisão | Racional |
+|---|---|---|
+| [001](adr/001-mern-stack.md) | Stack MERN (Mongo+Express+React+Node) | Consistência TypeScript full-stack |
+| [002](adr/002-mongodb-vector-search.md) | MongoDB para RAG | Unified storage, Atlas Vector Search opcional |
+| [003](adr/003-multi-tenant-config.md) | Config por ficheiro JSON | Config-driven sem DB migrations |
+| [004](adr/004-multilingual-language-lock.md) | Language Lock multilíngue (franc-min + topK:5 + session voting) | Consistência de língua sem latência adicional |
+| [005](adr/005-otp-twilio-verify.md) | OTP via Twilio Verify | Verificação de posse do telefone sem app adicional |
+| [006](adr/006-gdpr-ttl-data-minimization.md) | TTL GDPR via índice MongoDB + minimização de dados de saúde | Expiração garantida pelo motor de BD, sem depender de cron aplicativo |
+| [007](adr/007-proactive-agent-pm2-cron.md) | Lembretes SMS via PM2 `cron_restart` (não `node-cron`) | Evita corrida entre dois agendadores (Incidente 2) |
+| [008](adr/008-operational-catalog-guardrail.md) | Catálogo operacional multi-profissional + guardrail contextual | Fatos operacionais confiáveis sem depender só de RAG |
+| [009](adr/009-rag-catalog-knowledge-sources.md) | 6 fontes de conhecimento RAG/Catálogo + fronteira factos vs. narrativo | Separa fatos confirmáveis de conteúdo informativo |
+| [010](adr/010-dashboard-architecture.md) | Dashboard admin padrão (Recharts + TanStack Table + sidebar + widgets config-driven) | Extensível engine-level sem reescrever para Next.js |
+| [011](adr/011-google-calendar-per-professional.md) | Google Calendar por profissional via OAuth2, sincronização best-effort | Cada profissional usa o calendário que já conhece, sem ponto único de falha |
+| [012](adr/012-payment-provider-adapter.md) | Pagamento via Payment Provider Adapter (registry por tenant, multi-PSP, multi-país) | Novo tenant/país custa só um adapter, nunca reescrita do motor; reembolso já modelado sem migração futura |

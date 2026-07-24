@@ -1,0 +1,78 @@
+import { describe, it, expect } from 'vitest'
+import path from 'path'
+import { getTenant } from '../src/services/tenant.service'
+import { ErrorCode } from '../src/core/errors'
+
+const REAL_CONFIGS = path.join(__dirname, '../../configs')
+const TEST_FIXTURES = path.join(__dirname, 'fixtures/configs')
+
+describe('getTenant', () => {
+  it('returns Ok with full TenantConfig for existing tenant', async () => {
+    const result = await getTenant('demo', REAL_CONFIGS)
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    expect(result.value.slug).toBe('demo')
+    expect(result.value.persona.name).toBe('Aria')
+    expect(result.value.persona.systemPrompt).toBeTruthy()
+    expect(result.value.llm.model).toBe('gpt-4o-mini')
+    expect(result.value.llm.temperature).toBe(0.7)
+    expect(result.value.llm.maxTokens).toBe(1024)
+    expect(result.value.rag.topK).toBe(5)
+    expect(result.value.rag.namespace).toBe('demo')
+    expect(result.value.ui.displayName).toBe('Demo Assistant')
+    expect(result.value.ui.primaryColor).toBeTruthy()
+  })
+
+  it('returns Err TENANT_NOT_FOUND for unknown slug', async () => {
+    const result = await getTenant('does-not-exist', REAL_CONFIGS)
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+
+    expect(result.error.code).toBe(ErrorCode.TENANT_NOT_FOUND)
+    expect(result.error.statusHttp).toBe(404)
+    expect(result.error.message).toContain('does-not-exist')
+  })
+
+  it('returns Err TENANT_CONFIG_INVALID for malformed JSON', async () => {
+    const result = await getTenant('bad-json', TEST_FIXTURES)
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+
+    expect(result.error.code).toBe(ErrorCode.TENANT_CONFIG_INVALID)
+    expect(result.error.statusHttp).toBe(500)
+    expect(result.error.message).toContain('not valid JSON')
+  })
+
+  it('returns Err TENANT_CONFIG_INVALID for structurally invalid config', async () => {
+    const result = await getTenant('bad-schema', TEST_FIXTURES)
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+
+    expect(result.error.code).toBe(ErrorCode.TENANT_CONFIG_INVALID)
+    expect(result.error.statusHttp).toBe(500)
+    expect(result.error.message).toContain('invalid structure')
+  })
+
+  it('returns Err TENANT_CONFIG_INVALID when config.slug does not match the requested tenant', async () => {
+    const result = await getTenant('slug-mismatch', TEST_FIXTURES)
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+
+    expect(result.error.code).toBe(ErrorCode.TENANT_CONFIG_INVALID)
+    expect(result.error.statusHttp).toBe(500)
+    expect(result.error.message).toContain('does not match')
+  })
+
+  it('uses env.CONFIGS_DIR as default when no configsDir is passed', async () => {
+    // env.CONFIGS_DIR is set to the real configs path by global-setup.ts
+    const result = await getTenant('demo')
+
+    expect(result.ok).toBe(true)
+  })
+})

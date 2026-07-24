@@ -1,0 +1,106 @@
+/**
+ * catalog-text-matcher — testes unitários para isReferencedWithAliases
+ *
+ * Testa a tabela de aliases médicos introduzida para que denominações profissionais
+ * como "cardiologista" sejam reconhecidas como referências à especialidade "Cardiologia"
+ * sem alterar o comportamento de isReferenced (que permanece sem aliases).
+ *
+ * Estes são testes puramente unitários — sem MongoDB nem setup de servidor.
+ */
+import { describe, it, expect } from 'vitest'
+import { isReferencedWithAliases, matchEntityFromQuestion, type MatchableCatalog } from '@utils/catalog-text-matcher'
+
+describe('isReferencedWithAliases — alias table matching', () => {
+  it("'cardiologista' corresponde a entidade com name='Cardiologia'", () => {
+    expect(
+      isReferencedWithAliases('quero ver um cardiologista', 'cardiology', 'Cardiologia'),
+    ).toBe(true)
+  })
+
+  it("'dermatologista' corresponde a entidade com name='Dermatologia e Venereologia'", () => {
+    // O target do alias é 'dermatologia' e o nome da entidade contém essa substring
+    expect(
+      isReferencedWithAliases(
+        'consulta com dermatologista',
+        'dermatology-venereology',
+        'Dermatologia e Venereologia',
+      ),
+    ).toBe(true)
+  })
+
+  it("'pediatra' corresponde a entidade com name='Pediatria'", () => {
+    expect(
+      isReferencedWithAliases('preciso de um pediatra para o meu filho', 'pediatrics', 'Pediatria'),
+    ).toBe(true)
+  })
+
+  it("'Cardiologia' (nome directo) ainda corresponde mesmo com a nova função", () => {
+    // isReferencedWithAliases deve preservar o comportamento de isReferenced para nomes directos
+    expect(
+      isReferencedWithAliases('quero uma consulta de cardiologia', 'cardiology', 'Cardiologia'),
+    ).toBe(true)
+  })
+
+  it("'cardio' NÃO corresponde (substring de 'cardiologia' mas não é alias nem nome completo)", () => {
+    // Regressão: match por substring parcial causaria falsos positivos noutras especialidades
+    expect(
+      isReferencedWithAliases('qual a especialidade de cardio', 'cardiology', 'Cardiologia'),
+    ).toBe(false)
+  })
+
+  it("'acupuntura' não tem alias registado — faz match pelo nome directo normalmente", () => {
+    // Garante que a função não quebra entidades sem entrada na tabela de aliases
+    expect(
+      isReferencedWithAliases('quero uma sessão de acupuntura', 'acupuncture', 'Acupuntura'),
+    ).toBe(true)
+  })
+
+  it("'psicologo' NÃO deve corresponder a entidade 'Neuropsicologia' via substring", () => {
+    expect(
+      isReferencedWithAliases('preciso de um psicologo', 'neuro-psych', 'Neuropsicologia'),
+    ).toBe(false)
+  })
+})
+
+// T1-01: matchEntityFromQuestion — identifica a entidade de catálogo referida numa pergunta.
+describe('matchEntityFromQuestion', () => {
+  const catalog: MatchableCatalog = {
+    specialties: [
+      { id: 'esp-medicina-dentaria', name: 'Medicina Dentária' },
+      { id: 'esp-cardiologia', name: 'Cardiologia' },
+    ],
+    services: [
+      { id: 'srv-consulta-geral', name: 'Consulta Geral' },
+    ],
+  }
+
+  it('retorna undefined quando o catálogo não está disponível', () => {
+    expect(matchEntityFromQuestion('têm dentista?', null)).toBeUndefined()
+    expect(matchEntityFromQuestion('têm dentista?', undefined)).toBeUndefined()
+  })
+
+  it('identifica uma especialidade referida via alias (ex: "cardiologista" → Cardiologia)', () => {
+    expect(matchEntityFromQuestion('têm consultas de cardiologista?', catalog)).toEqual({
+      entityType: 'specialty',
+      entityId: 'esp-cardiologia',
+    })
+  })
+
+  it('identifica uma especialidade referida pelo nome directo', () => {
+    expect(matchEntityFromQuestion('quero marcar medicina dentária', catalog)).toEqual({
+      entityType: 'specialty',
+      entityId: 'esp-medicina-dentaria',
+    })
+  })
+
+  it('identifica um serviço quando nenhuma especialidade corresponde', () => {
+    expect(matchEntityFromQuestion('o que inclui a consulta geral?', catalog)).toEqual({
+      entityType: 'service',
+      entityId: 'srv-consulta-geral',
+    })
+  })
+
+  it('retorna undefined quando a pergunta não referencia nenhuma entidade do catálogo', () => {
+    expect(matchEntityFromQuestion('qual o horário de funcionamento?', catalog)).toBeUndefined()
+  })
+})
