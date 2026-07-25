@@ -401,6 +401,58 @@ describe('POST /chat/:tenant — deterministic price context injection (FIX-A/B)
     expect(systemContent).toContain('Consulta de Psicologia Clínica: 70€')
     expect(systemContent).not.toContain('O exame de raio-x custa 45€')
   })
+
+  // Certificação (2026-07-25): o FIX-A injecta o(s) chunk(s) da fonte `tabela-precos` na
+  // íntegra (todas as linhas/especialidades), não uma linha isolada — por construção,
+  // isto garante que a pergunta de preço de QUALQUER especialidade recebe o mesmo
+  // tratamento determinístico, não só Psicologia (caso originalmente reportado). Este
+  // teste varre um leque real de especialidades e frasings (com e sem as palavras
+  // "consulta"/"sessão"/"avaliação") para provar a generalização.
+  it.each([
+    ['quanto custa a consulta de cardiologia?', 'Consulta de Cardiologia: 90€'],
+    ['qual o preço da consulta de dermatologia?', 'Consulta de Dermatologia: 65€'],
+    ['qual o valor da avaliação de nutrição?', 'Consulta de Nutrição Clínica: 55€'],
+    ['quanto custa a sessão de fisioterapia?', 'Consulta de Fisioterapia: 40€'],
+    // Frase sem nenhuma das palavras de CONSULTATION_WORD_REGEX — ainda assim deve
+    // injectar a tabela completa, porque withPriceContext só exige PRICE_INTENT_REGEX.
+    ['quanto custa a pediatria?', 'Consulta de Pediatria: 45€'],
+  ])(
+    'injects the full price table for any specialty price query — "%s"',
+    async (userMessage, expectedLine) => {
+      await ChunkModel.create({
+        text: [
+          'Consulta de Cardiologia: 90€.',
+          'Consulta de Dermatologia: 65€.',
+          'Consulta de Nutrição Clínica: 55€.',
+          'Consulta de Fisioterapia: 40€.',
+          'Consulta de Pediatria: 45€.',
+          'Consulta de Psicologia Clínica: 70€.',
+        ].join(' '),
+        embedding: makeOrthogonalEmbedding(),
+        namespace: TENANT,
+        metadata: { source: 'tabela-precos' },
+        status: 'published',
+      })
+      mockGetTenant.mockImplementation(async (slug: string) => {
+        if (slug === TENANT)
+          return ok(
+            makeTenantConfig({
+              rag: { topK: 5, namespace: TENANT, minScore: 0.2, priceSource: 'tabela-precos' },
+            }),
+          )
+        return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+      })
+
+      const res = await request(app)
+        .post(`/chat/${TENANT}`)
+        .send({ messages: [{ role: 'user', content: userMessage }] })
+
+      expect(res.status).toBe(200)
+      const systemContent = getSystemMessageContent(0)
+      expect(systemContent).toContain(expectedLine)
+      expect(res.headers['x-rag-sources']).toContain('tabela-precos')
+    },
+  )
 })
 
 
