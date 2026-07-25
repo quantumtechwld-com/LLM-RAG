@@ -223,6 +223,12 @@ The `accessToken` is **stateless** (15 min TTL, verified by signature). The `ref
 
 **Token rotation:** each `POST /auth/refresh` revokes the presented token and issues a fresh pair, preventing token reuse attacks.
 
+**Client usage (2026-07-25):** the Admin panel (`client/src/api/auth.ts` / `http.ts`) calls
+`POST /auth/refresh` automatically whenever an admin-scope request receives a 401, so the
+15-minute access token no longer forces a full re-login while the 7-day refresh token remains
+valid. `POST /auth/logout` is called on explicit sign-out. See
+[FEATURES.md](FEATURES.md#f27--persistência-de-sessão-admin-via-refresh-token-silencioso-2026-07-25).
+
 ---
 
 ## Request Flow — Tenant Config Endpoint

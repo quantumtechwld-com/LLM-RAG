@@ -301,13 +301,30 @@ Ver `docs/SECURITY.md` para os 16 padrões completos.
 
 **Contexto:** investigação de produção (Mongo + logs) confirmou feedback do widget a retornar `204` sem gravar documento — rastreado até este guard, cuja condição genérica `length < 10` rejeitava qualquer texto curto, mesmo com letras reais. Ver [project-context.md](project-context.md) para detalhes do diagnóstico e `AGENTS.md`/`memories/repo/demo-engine-roadmap.md` para o histórico completo da investigação.
 
-### F25 — Fix de Sessão Expirada no Admin (2026-07-21)
+### F26 — Fix de Sessão Expirada no Admin (2026-07-21)
 | Componente | Ficheiro | Estado |
 |---|---|---|
 | Evento `admin-session-expired` disparado no 401 de scope admin | `client/src/api/http.ts` | ✅ |
 | Listener em `AdminGate` repõe `loggedIn=false` + aviso de sessão expirada | `client/src/pages/AdminPage.tsx` | ✅ |
 
 > Ver `AGENTS.md` (Incidente 3) — o deploy deste fix expôs o bug do `scp -r dist` aninhado.
+
+### F27 — Persistência de Sessão Admin via Refresh Token Silencioso (2026-07-25)
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| `refreshAdminSession()` — troca o refresh token guardado por um par novo via `POST /api/auth/refresh` (com deduplicação de chamadas concorrentes) | `client/src/api/auth.ts` | ✅ |
+| `storeRefreshToken()` / `clearRefreshToken()` — persistência em `sessionStorage` sob `jwt_refresh_admin_<tenant>` | `client/src/api/auth.ts` | ✅ |
+| `revokeAdminSession()` — revoga o refresh token no servidor (`POST /api/auth/logout`, best-effort) no logout explícito | `client/src/api/auth.ts` | ✅ |
+| No 401 de scope `admin`, tenta `refreshAdminSession` e reenvia o pedido antes de emitir `admin-session-expired` | `client/src/api/http.ts` | ✅ |
+| Login OTP guarda o `refreshToken` recebido; logout revoga a sessão no servidor | `client/src/pages/AdminPage.tsx` | ✅ |
+
+**Contexto:** o mecanismo de refresh token (rotação, TTL 7 dias) já existia por completo no servidor
+(`services/auth.service.ts`, `POST /api/auth/refresh`, `POST /api/auth/logout`) mas nunca tinha sido
+ligado ao cliente Admin — o access token de 15 min expirava e forçava sempre um novo login completo
+(via F26 acima). Esta feature liga o fluxo já existente: a sessão do Admin agora sobrevive
+silenciosamente à expiração do access token, só voltando ao ecrã de login quando o refresh token
+de 7 dias também expira ou é revogado. Nenhuma alteração no servidor foi necessária. 20 novos
+testes unitários (`client/src/api/auth.test.ts`, `client/src/api/http.test.ts`).
 
 ---
 

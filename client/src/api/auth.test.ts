@@ -1,11 +1,23 @@
-import { describe, it, expect, beforeEach } from 'vitest'
-import { storeToken, clearToken, hasToken, storeKey, getKey, clearKey } from './auth'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import {
+  storeToken,
+  clearToken,
+  hasToken,
+  storeKey,
+  getKey,
+  clearKey,
+  storeRefreshToken,
+  clearRefreshToken,
+  refreshAdminSession,
+  revokeAdminSession,
+} from './auth'
 
 const TENANT = 'test-tenant'
 
 beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
+  vi.restoreAllMocks()
 })
 
 // ─── storeToken / hasToken / clearToken ──────────────────────────────────────
@@ -125,5 +137,140 @@ describe('storeKey / getKey / clearKey', () => {
     localStorage.setItem(`demo_key_${TENANT}`, 'not-json')
     expect(getKey(TENANT)).toBeNull()
     expect(localStorage.getItem(`demo_key_${TENANT}`)).toBeNull()
+  })
+})
+
+// ─── storeRefreshToken / clearRefreshToken ───────────────────────────────────
+
+describe('storeRefreshToken / clearRefreshToken', () => {
+  it('persists the refresh token in sessionStorage under a dedicated key', () => {
+    storeRefreshToken(TENANT, 'refresh-abc')
+    expect(sessionStorage.getItem(`jwt_refresh_admin_${TENANT}`)).toBe('refresh-abc')
+  })
+
+  it('clearRefreshToken removes the stored refresh token', () => {
+    storeRefreshToken(TENANT, 'refresh-abc')
+    clearRefreshToken(TENANT)
+    expect(sessionStorage.getItem(`jwt_refresh_admin_${TENANT}`)).toBeNull()
+  })
+
+  it('clearRefreshToken is idempotent when nothing is stored', () => {
+    expect(() => clearRefreshToken(TENANT)).not.toThrow()
+  })
+
+  it('isolates refresh tokens per tenant', () => {
+    storeRefreshToken(TENANT, 'refresh-a')
+    storeRefreshToken('other-tenant', 'refresh-b')
+    expect(sessionStorage.getItem(`jwt_refresh_admin_${TENANT}`)).toBe('refresh-a')
+    expect(sessionStorage.getItem('jwt_refresh_admin_other-tenant')).toBe('refresh-b')
+  })
+})
+
+// ─── refreshAdminSession ──────────────────────────────────────────────────────
+
+describe('refreshAdminSession', () => {
+  it('returns null and does not call fetch when no refresh token is stored', async () => {
+    const mockFetch = vi.spyOn(globalThis, 'fetch')
+    const result = await refreshAdminSession(TENANT)
+    expect(result).toBeNull()
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('exchanges the stored refresh token and persists the new access+refresh pair', async () => {
+    storeRefreshToken(TENANT, 'old-refresh')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ accessToken: 'new-access', refreshToken: 'new-refresh' }), {
+        status: 200,
+      }),
+    )
+
+    const result = await refreshAdminSession(TENANT)
+
+    expect(result).toBe('new-access')
+    expect(sessionStorage.getItem(`jwt_admin_${TENANT}`)).toBe('new-access')
+    expect(sessionStorage.getItem(`jwt_refresh_admin_${TENANT}`)).toBe('new-refresh')
+  })
+
+  it('sends the stored refresh token in the request body to /api/auth/refresh', async () => {
+    storeRefreshToken(TENANT, 'my-refresh')
+    const mockFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ accessToken: 'a', refreshToken: 'b' }), { status: 200 }),
+    )
+
+    await refreshAdminSession(TENANT)
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/api/auth/refresh',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ refreshToken: 'my-refresh' }),
+      }),
+    )
+  })
+
+  it('returns null and clears the stored refresh token when the server rejects it', async () => {
+    storeRefreshToken(TENANT, 'expired-refresh')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 401 }))
+
+    const result = await refreshAdminSession(TENANT)
+
+    expect(result).toBeNull()
+    expect(sessionStorage.getItem(`jwt_refresh_admin_${TENANT}`)).toBeNull()
+  })
+
+  it('returns null when fetch throws (network error)', async () => {
+    storeRefreshToken(TENANT, 'my-refresh')
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network down'))
+
+    const result = await refreshAdminSession(TENANT)
+
+    expect(result).toBeNull()
+  })
+
+  it('deduplicates concurrent calls for the same tenant into a single request', async () => {
+    storeRefreshToken(TENANT, 'my-refresh')
+    const mockFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ accessToken: 'a', refreshToken: 'b' }), { status: 200 }),
+    )
+
+    const [r1, r2] = await Promise.all([refreshAdminSession(TENANT), refreshAdminSession(TENANT)])
+
+    expect(r1).toBe('a')
+    expect(r2).toBe('a')
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ─── revokeAdminSession ───────────────────────────────────────────────────────
+
+describe('revokeAdminSession', () => {
+  it('does nothing (no request) when no refresh token is stored', async () => {
+    const mockFetch = vi.spyOn(globalThis, 'fetch')
+    await revokeAdminSession(TENANT)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('calls /api/auth/logout with the stored refresh token and clears it locally', async () => {
+    storeRefreshToken(TENANT, 'my-refresh')
+    const mockFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
+
+    await revokeAdminSession(TENANT)
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/api/auth/logout',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ refreshToken: 'my-refresh' }),
+      }),
+    )
+    expect(sessionStorage.getItem(`jwt_refresh_admin_${TENANT}`)).toBeNull()
+  })
+
+  it('clears the refresh token locally even when the network request fails', async () => {
+    storeRefreshToken(TENANT, 'my-refresh')
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network down'))
+
+    await expect(revokeAdminSession(TENANT)).resolves.not.toThrow()
+    expect(sessionStorage.getItem(`jwt_refresh_admin_${TENANT}`)).toBeNull()
   })
 })

@@ -76,6 +76,96 @@ export function hasToken(tenant: string, scope: 'chat' | 'admin' = 'chat'): bool
   return !!sessionStorage.getItem(`jwt_${scope}_${tenant}`)
 }
 
+// ─── Admin refresh-token flow ────────────────────────────────────────────────
+// The 15-minute admin access token used to force a full re-login once expired, even
+// though the server already issues a 7-day refresh token on every admin login (shared
+// `issueTokenPair()` in auth.service.ts). These helpers wire that existing server-side
+// mechanism into the client so the admin session survives access-token expiry silently,
+// only requiring a full re-login once the refresh token itself expires/is revoked.
+
+const adminRefreshInflight = new Map<string, Promise<string | null>>()
+
+/** Persists the admin refresh token in sessionStorage (cleared when the tab/window closes). */
+export function storeRefreshToken(tenant: string, refreshToken: string): void {
+  sessionStorage.setItem(`jwt_refresh_admin_${tenant}`, refreshToken)
+}
+
+/** Removes the stored admin refresh token. */
+export function clearRefreshToken(tenant: string): void {
+  sessionStorage.removeItem(`jwt_refresh_admin_${tenant}`)
+}
+
+function getRefreshToken(tenant: string): string | null {
+  return sessionStorage.getItem(`jwt_refresh_admin_${tenant}`)
+}
+
+/**
+ * Exchanges the stored admin refresh token for a fresh access+refresh pair via
+ * `POST /api/auth/refresh`, and persists both (the server rotates the refresh token on
+ * every use — the old one is revoked, so the new one must always replace it in storage).
+ * Deduplicates concurrent calls for the same tenant, so multiple 401s in-flight trigger
+ * only one refresh request.
+ *
+ * Returns the new access token, or `null` if there is no refresh token stored or the
+ * server rejects it (expired or revoked) — callers must fall back to a full re-login
+ * in that case.
+ */
+export async function refreshAdminSession(tenant: string): Promise<string | null> {
+  const existing = adminRefreshInflight.get(tenant)
+  if (existing) return existing
+
+  const promise = (async (): Promise<string | null> => {
+    const refreshToken = getRefreshToken(tenant)
+    if (!refreshToken) return null
+
+    try {
+      const res = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      })
+      if (!res.ok) {
+        clearRefreshToken(tenant)
+        return null
+      }
+      const tokens = (await res.json()) as TokenPair
+      storeToken(tenant, tokens.accessToken, 'admin')
+      storeRefreshToken(tenant, tokens.refreshToken)
+      return tokens.accessToken
+    } catch {
+      return null
+    }
+  })()
+
+  adminRefreshInflight.set(tenant, promise)
+  try {
+    return await promise
+  } finally {
+    adminRefreshInflight.delete(tenant)
+  }
+}
+
+/**
+ * Revokes the stored admin refresh token server-side (best-effort — network failures are
+ * ignored, since local storage is cleared regardless) and clears it locally. Used on
+ * explicit user logout, so a signed-out session can't be silently resurrected via refresh.
+ */
+export async function revokeAdminSession(tenant: string): Promise<void> {
+  const refreshToken = getRefreshToken(tenant)
+  clearRefreshToken(tenant)
+  if (!refreshToken) return
+
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    })
+  } catch {
+    // best-effort — local session is already cleared regardless
+  }
+}
+
 /**
  * Reads the `role` claim from the stored admin JWT, purely for UI purposes (e.g. hiding nav
  * items a role cannot access). This is NOT a security boundary — the server always re-validates

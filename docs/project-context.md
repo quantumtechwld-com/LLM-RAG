@@ -322,6 +322,21 @@ Antes de qualquer chamada ao LLM, o guardrail classifica a mensagem e determina 
 - Suite completa validada após os 3 fixes: 45 ficheiros, 770 testes, 0 falhas; `tsc --noEmit`
   limpo em server e client. Deploy completo para produção (VPS) concluído no mesmo dia.
 
+### Adições confirmadas em 2026-07-25
+
+- **Persistência de sessão Admin via refresh token silencioso (F27)** — o access token de 15 min
+  do Admin deixou de forçar sempre um novo login: `client/src/api/auth.ts` ganhou
+  `refreshAdminSession()` (troca o refresh token guardado por um par novo via
+  `POST /api/auth/refresh`, com deduplicação de chamadas concorrentes), `storeRefreshToken()` /
+  `clearRefreshToken()` e `revokeAdminSession()` (`POST /api/auth/logout` no logout explícito,
+  best-effort). `client/src/api/http.ts` tenta este refresh antes de emitir
+  `admin-session-expired` (F26) no 401 de scope admin. **Sem alterações no servidor** — o
+  mecanismo de rotação de refresh tokens (TTL 7 dias) já existia por completo em
+  `services/auth.service.ts`, só faltava ligá-lo ao cliente. 20 novos testes unitários em
+  `client/src/api/auth.test.ts` e `client/src/api/http.test.ts` (56/56 testes do client
+  passam); `tsc --noEmit` e `npm run build` (client) validados sem regressão. Ver
+  [FEATURES.md](FEATURES.md#f27--persistência-de-sessão-admin-via-refresh-token-silencioso-2026-07-25).
+
 ---
 
 ## Documentação de Referência

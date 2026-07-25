@@ -6,12 +6,13 @@
  *
  * On 401 for chat scope: attempts silent re-login with the stored demo key
  * and retries the request once before giving up.
- * On 401 for admin scope: there is no silent refresh (short-lived access token,
- * no refresh-token flow wired into the client) — emits `ADMIN_SESSION_EXPIRED_EVENT`
- * so the UI can drop back to the login form instead of getting stuck showing a raw
- * "401" error.
+ * On 401 for admin scope: attempts a silent refresh via the stored admin refresh
+ * token (`refreshAdminSession`) and retries the request once with the new access
+ * token. Only when that refresh also fails (refresh token expired/revoked) does it
+ * emit `ADMIN_SESSION_EXPIRED_EVENT`, so the UI drops back to the login form instead
+ * of getting stuck showing a raw "401" error.
  */
-import { ensureChatToken } from './auth'
+import { ensureChatToken, refreshAdminSession } from './auth'
 
 /** CustomEvent name dispatched on `window` when an admin-scope request receives a 401. */
 export const ADMIN_SESSION_EXPIRED_EVENT = 'admin-session-expired'
@@ -54,6 +55,14 @@ export async function apiFetch(
         return fetch(url, { ...options, headers: retryHeaders })
       }
     } else {
+      const refreshedToken = await refreshAdminSession(tenant)
+      if (refreshedToken) {
+        const retryHeaders: Record<string, string> = {
+          Authorization: `Bearer ${refreshedToken}`,
+          ...baseHeaders,
+        }
+        return fetch(url, { ...options, headers: retryHeaders })
+      }
       window.dispatchEvent(new CustomEvent(ADMIN_SESSION_EXPIRED_EVENT, { detail: { tenant } }))
     }
   }

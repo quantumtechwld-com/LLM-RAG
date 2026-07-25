@@ -30,7 +30,7 @@ import { DashboardTab } from '@pages/admin/dashboard/DashboardTab'
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@components/ui/alert'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@components/ui/tooltip'
-import { requestAdminOtp, verifyAdminOtp, storeToken, clearToken, hasToken, getStoredAdminRole } from '@api/auth'
+import { requestAdminOtp, verifyAdminOtp, storeToken, clearToken, hasToken, getStoredAdminRole, storeRefreshToken, revokeAdminSession } from '@api/auth'
 import { ADMIN_SESSION_EXPIRED_EVENT } from '@api/http'
 import {
   fetchAppointments,
@@ -167,6 +167,9 @@ function AdminGate({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
     <Admin
       tenant={tenant}
       onLogout={() => {
+        // Revogação do refresh token é best-effort (rede pode falhar) — o estado local
+        // é sempre limpo de imediato, sem esperar pela resposta do servidor.
+        void revokeAdminSession(tenant)
         clearToken(tenant, 'admin')
         setLoggedIn(false)
       }}
@@ -251,8 +254,9 @@ function AdminLogin({
     setLoading(true)
     setError(null)
     try {
-      const { accessToken } = await verifyAdminOtp(tenant, email, code)
+      const { accessToken, refreshToken } = await verifyAdminOtp(tenant, email, code)
       storeToken(tenant, accessToken, 'admin')
+      storeRefreshToken(tenant, refreshToken)
       onLogin()
     } catch {
       setError(t('admin.login.invalid_credentials'))
