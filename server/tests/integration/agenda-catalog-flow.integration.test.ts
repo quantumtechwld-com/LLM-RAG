@@ -4,7 +4,8 @@ import { WaitlistModel } from '@models/waitlist.model'
 import { AppointmentModel } from '@models/appointment.model'
 import { ProfessionalAbsenceModel } from '@models/professional-absence.model'
 import { agendaTool } from '../../src/tools/agenda.tool'
-import type { ToolCall } from '@shared/types'
+import { SessionModel } from '@models/session.model'
+import type { ToolCall, TenantConfig } from '@shared/types'
 
 /**
  * Integration coverage for the listar_opcoes_agenda → reservar_consulta / entrar_na_fila flow.
@@ -49,6 +50,25 @@ function call(fn: string, args: Record<string, unknown> = {}, sessionId?: string
   return { function: fn, arguments: args, tenantSlug: TENANT, sessionId }
 }
 
+// F-DISAMBIG (2026-07-25): fixture de tenantConfig com a flag catalogDisambiguationMemory activa,
+// para os testes que validam a memória de desambiguação por sessão em listar_opcoes_agenda.
+const memoryTenantConfig: TenantConfig = {
+  slug: TENANT,
+  persona: { name: 'Teste', systemPrompt: 'Assistente de teste' },
+  llm: { model: 'gpt-4o-mini', temperature: 0.3, maxTokens: 1000 },
+  rag: { topK: 5, namespace: TENANT },
+  ui: { logo: '', primaryColor: '#000000', displayName: 'Teste' },
+  agent: { enabled: true, catalogDisambiguationMemory: true },
+}
+
+function callWithMemory(
+  fn: string,
+  args: Record<string, unknown>,
+  sessionId: string,
+): ToolCall {
+  return { function: fn, arguments: args, tenantSlug: TENANT, sessionId, tenantConfig: memoryTenantConfig }
+}
+
 async function seedCatalog(): Promise<void> {
   await OperationalCatalogModel.create({
     tenantSlug: TENANT,
@@ -91,6 +111,122 @@ interface OfertaRef {
   serviceId: string
 }
 
+/** persistResolvedCatalogSelection (agenda.tool.ts) é fire-and-forget — o handler devolve a
+ * resposta ao LLM sem aguardar a escrita em `journey` completar. Em produção isso nunca é um
+ * problema real (há sempre uma volta completa de LLM/rede até à próxima chamada da mesma
+ * sessão), mas nos testes de integração as duas chamadas a agendaTool.handler() acontecem
+ * back-to-back — por isso esperamos explicitamente o campo aparecer na sessão antes de simular
+ * a "próxima chamada" do utilizador. */
+async function waitForJourneyField(sessionId: string, field: string, expected: string): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const doc = await SessionModel.findOne({ sessionId, tenantSlug: TENANT }).lean()
+    const journey = doc?.journey as Record<string, unknown> | undefined
+    if (journey?.[field] === expected) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error(`Timeout aguardando journey.${field}="${expected}" para a sessão ${sessionId}`)
+}
+
+// Reproduz o cenário real reportado em produção: duas especialidades activas cujo nome de uma
+// é substring normalizada da outra ("Psiquiatria" está contida em "Pedopsiquiatria"). Antes do
+// fix de correspondência exacta (isExactCatalogMatch em resolveCatalogFilter), o filtro de texto
+// "Psiquiatria" correspondia ambiguamente às duas — ver matchesCatalogFilter em
+// server/src/utils/catalog-text-matcher.ts. Com o fix, os testes de memória de desambiguação ao
+// nível de ESPECIALIDADE abaixo usam directamente "Psiquiatria"/"Pedopsiquiatria" (já não
+// precisam de contornar o bug). A especialidade "Cardiologia" mantém-se no seed apenas pelo
+// motivo não relacionado de ter DOIS profissionais activos (Dr. Bruno, Dr. Ricardo) na mesma
+// unidade+especialidade, necessário para testar a memória de desambiguação ao nível de
+// PROFISSIONAL (Psiquiatria/Pedopsiquiatria têm só um profissional cada no seed).
+async function seedPsiquiatriaCatalog(): Promise<void> {
+  await OperationalCatalogModel.create({
+    tenantSlug: TENANT,
+    units: [{ id: 'lisboa', name: 'Lisboa', active: true }],
+    specialties: [
+      { id: 'esp-psiquiatria', name: 'Psiquiatria', active: true },
+      { id: 'esp-pedopsiquiatria', name: 'Pedopsiquiatria', active: true },
+      { id: 'esp-cardiologia', name: 'Cardiologia', active: true },
+    ],
+    professionals: [
+      {
+        id: 'dr-eduardo',
+        name: 'Dr. Eduardo',
+        specialtyId: 'esp-psiquiatria',
+        unitIds: ['lisboa'],
+        active: true,
+      },
+      {
+        id: 'dra-marta',
+        name: 'Dra. Marta',
+        specialtyId: 'esp-pedopsiquiatria',
+        unitIds: ['lisboa'],
+        active: true,
+      },
+      {
+        id: 'dr-bruno',
+        name: 'Dr. Bruno',
+        specialtyId: 'esp-cardiologia',
+        unitIds: ['lisboa'],
+        active: true,
+      },
+      {
+        id: 'dr-ricardo',
+        name: 'Dr. Ricardo',
+        specialtyId: 'esp-cardiologia',
+        unitIds: ['lisboa'],
+        active: true,
+      },
+    ],
+    services: [{ id: 'first-consultation', name: 'Primeira Consulta', active: true }],
+    offers: [
+      {
+        id: 'lisboa-psi-eduardo-first',
+        unitId: 'lisboa',
+        specialtyId: 'esp-psiquiatria',
+        professionalId: 'dr-eduardo',
+        serviceId: 'first-consultation',
+        priceCents: 9200,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+        active: true,
+      },
+      {
+        id: 'lisboa-pedopsi-marta-first',
+        unitId: 'lisboa',
+        specialtyId: 'esp-pedopsiquiatria',
+        professionalId: 'dra-marta',
+        serviceId: 'first-consultation',
+        priceCents: 8000,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+        active: true,
+      },
+      {
+        id: 'lisboa-cardio-bruno-first',
+        unitId: 'lisboa',
+        specialtyId: 'esp-cardiologia',
+        professionalId: 'dr-bruno',
+        serviceId: 'first-consultation',
+        priceCents: 7000,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+        active: true,
+      },
+      {
+        id: 'lisboa-cardio-ricardo-first',
+        unitId: 'lisboa',
+        specialtyId: 'esp-cardiologia',
+        professionalId: 'dr-ricardo',
+        serviceId: 'first-consultation',
+        priceCents: 7000,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+        active: true,
+      },
+    ],
+    insuranceCoverages: [],
+  })
+}
+
 interface ListarOpcoesResponse {
   catalogoDisponivel: boolean
   ambiguous?: boolean
@@ -121,6 +257,7 @@ beforeEach(async () => {
     WaitlistModel.deleteMany({ tenantSlug: TENANT }),
     AppointmentModel.deleteMany({ tenantSlug: TENANT }),
     ProfessionalAbsenceModel.deleteMany({ tenantSlug: TENANT }),
+    SessionModel.deleteMany({ tenantSlug: TENANT }),
   ])
 })
 
@@ -206,6 +343,208 @@ describe('listar_opcoes_agenda — real catalog discovery (no mocks)', () => {
         { id: 'unidade-norte', name: 'Unidade Norte' },
       ]),
     )
+  })
+})
+
+// ─── Fix: resolução exacta tem prioridade sobre correspondência parcial ────────────────────────
+// Antes desta correcção, matchesCatalogFilter casava por substring nos dois sentidos, tornando
+// "Psiquiatria"/"Pedopsiquiatria" permanentemente ambíguos entre si (qualquer um dos dois nomes,
+// ou até o próprio ID, correspondia sempre a ambos). resolveCatalogFilter (agenda.tool.ts) agora
+// prioriza uma correspondência EXACTA (id ou nome literalmente igual ao filtro) sobre as
+// meramente parciais — o que resolve este par de forma determinística nos dois sentidos.
+describe('listar_opcoes_agenda — resolução exacta tem prioridade sobre correspondência parcial (fix Psiquiatria/Pedopsiquiatria)', () => {
+  it('filtro "Psiquiatria" resolve de forma única (não é mais ambíguo com "Pedopsiquiatria")', async () => {
+    await seedPsiquiatriaCatalog()
+
+    const result = (await agendaTool.handler(
+      call('listar_opcoes_agenda', { unidade: 'Lisboa', especialidade: 'Psiquiatria' }),
+    )) as ListarOpcoesResponse
+
+    expect(result.ambiguous).toBeFalsy()
+    expect(result.especialidades).toEqual([{ id: 'esp-psiquiatria', name: 'Psiquiatria' }])
+    expect(result.ofertas?.every((o) => o.specialtyId === 'esp-psiquiatria')).toBe(true)
+  })
+
+  it('filtro "Pedopsiquiatria" também resolve de forma única (sentido inverso do bug)', async () => {
+    await seedPsiquiatriaCatalog()
+
+    const result = (await agendaTool.handler(
+      call('listar_opcoes_agenda', { unidade: 'Lisboa', especialidade: 'Pedopsiquiatria' }),
+    )) as ListarOpcoesResponse
+
+    expect(result.ambiguous).toBeFalsy()
+    expect(result.especialidades).toEqual([{ id: 'esp-pedopsiquiatria', name: 'Pedopsiquiatria' }])
+    expect(result.ofertas?.[0]).toMatchObject({ specialtyId: 'esp-pedopsiquiatria', professionalId: 'dra-marta' })
+  })
+
+  it('um fragmento parcial que não corresponde exactamente a nenhuma das duas continua correctamente ambíguo', async () => {
+    await seedPsiquiatriaCatalog()
+
+    // "quiatria" é um fragmento genuinamente parcial — não é uma correspondência exacta com
+    // nenhuma das duas especialidades, por isso o desempate por exactidão não se aplica e a
+    // ambiguidade real (e correcta) entre as duas continua a ser reportada.
+    const result = (await agendaTool.handler(
+      call('listar_opcoes_agenda', { unidade: 'Lisboa', especialidade: 'quiatria' }),
+    )) as ListarOpcoesResponse
+
+    expect(result.ambiguous).toBe(true)
+    expect(result.candidatosAmbiguos?.[0]?.tipo).toBe('especialidade')
+    expect(result.candidatosAmbiguos?.[0]?.opcoes).toEqual(
+      expect.arrayContaining([
+        { id: 'esp-psiquiatria', name: 'Psiquiatria' },
+        { id: 'esp-pedopsiquiatria', name: 'Pedopsiquiatria' },
+      ]),
+    )
+  })
+})
+
+// ─── F-DISAMBIG — memória de desambiguação por sessão (agent.catalogDisambiguationMemory) ─────
+describe('listar_opcoes_agenda — memória de desambiguação por sessão (catalogDisambiguationMemory)', () => {
+  it('reaproveita uma escolha genuinamente ambígua (sem correspondência exacta) guardada em sessão anterior', async () => {
+    await seedPsiquiatriaCatalog()
+    const sessionId = 'sess-mem-fragmento-ambiguo'
+
+    // Fragmento parcial ambíguo — sem a memória, isto pede sempre desambiguação ao utente.
+    const primeira = (await agendaTool.handler(
+      callWithMemory('listar_opcoes_agenda', { unidade: 'Lisboa', especialidade: 'quiatria' }, sessionId),
+    )) as ListarOpcoesResponse
+    expect(primeira.ambiguous).toBe(true)
+
+    // O LLM esclarece com o utente e volta a chamar já com o ID exacto devolvido em
+    // candidatosAmbiguos — isto resolve e persiste a escolha.
+    const segunda = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { unidade: 'Lisboa', especialidade: 'esp-pedopsiquiatria' },
+        sessionId,
+      ),
+    )) as ListarOpcoesResponse
+    expect(segunda.ambiguous).toBeFalsy()
+    await waitForJourneyField(sessionId, 'resolvedSpecialtyId', 'esp-pedopsiquiatria')
+
+    // Terceira chamada, sem filtros — reaproveita a escolha já esclarecida.
+    const terceira = (await agendaTool.handler(
+      callWithMemory('listar_opcoes_agenda', {}, sessionId),
+    )) as ListarOpcoesResponse
+    expect(terceira.ambiguous).toBeFalsy()
+    expect(terceira.ofertas?.[0]).toMatchObject({ specialtyId: 'esp-pedopsiquiatria' })
+  })
+
+  it('com a flag activa, resolve a especialidade uma vez e não volta a pedi-la em chamadas seguintes sem filtro', async () => {
+    await seedPsiquiatriaCatalog()
+    const sessionId = 'sess-mem-especialidade'
+
+    const primeira = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { unidade: 'Lisboa', especialidade: 'Psiquiatria' },
+        sessionId,
+      ),
+    )) as ListarOpcoesResponse
+    expect(primeira.ambiguous).toBeFalsy()
+    expect(primeira.ofertas?.length).toBeGreaterThan(0)
+    expect(primeira.ofertas?.[0]).toMatchObject({
+      unitId: 'lisboa',
+      specialtyId: 'esp-psiquiatria',
+    })
+
+    // Aguarda a persistência fire-and-forget (ver waitForJourneyField) antes de simular a
+    // próxima chamada da mesma sessão.
+    await waitForJourneyField(sessionId, 'resolvedSpecialtyId', 'esp-psiquiatria')
+
+    // Segunda chamada — mesma sessão, SEM indicar unidade nem especialidade. Sem a memória de
+    // sessão, isto devolveria apenas a lista de unidades/especialidades (o mesmo loop do bug
+    // real). Com a memória activa, reaproveita os IDs já resolvidos e avança directamente.
+    const segunda = (await agendaTool.handler(
+      callWithMemory('listar_opcoes_agenda', {}, sessionId),
+    )) as ListarOpcoesResponse
+
+    expect(segunda.ambiguous).toBeFalsy()
+    expect(segunda.ofertas?.length).toBeGreaterThan(0)
+    expect(segunda.ofertas?.every((o) => o.unitId === 'lisboa' && o.specialtyId === 'esp-psiquiatria')).toBe(
+      true,
+    )
+
+    const stored = await SessionModel.findOne({ sessionId, tenantSlug: TENANT }).lean()
+    expect(stored?.journey?.resolvedUnitId).toBe('lisboa')
+    expect(stored?.journey?.resolvedSpecialtyId).toBe('esp-psiquiatria')
+  })
+
+  it('sem a flag activa (comportamento por omissão), a segunda chamada sem filtros volta a pedir unidade e especialidade', async () => {
+    await seedPsiquiatriaCatalog()
+    const sessionId = 'sess-sem-memoria'
+
+    await agendaTool.handler(
+      call('listar_opcoes_agenda', { unidade: 'Lisboa', especialidade: 'Psiquiatria' }, sessionId),
+    )
+
+    const segunda = (await agendaTool.handler(
+      call('listar_opcoes_agenda', {}, sessionId),
+    )) as ListarOpcoesResponse
+
+    // Comportamento antigo preservado: sem unidade/especialidade nesta chamada, só o catálogo
+    // de topo é devolvido — nunca profissionais/ofertas.
+    expect(segunda.ofertas).toBeUndefined()
+    expect(segunda.profissionais).toBeUndefined()
+  })
+
+  it('reaproveita também o profissional já escolhido, sem reabrir a ambiguidade de "mais de um profissional"', async () => {
+    await seedPsiquiatriaCatalog()
+    const sessionId = 'sess-mem-profissional'
+
+    const primeira = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { unidade: 'Lisboa', especialidade: 'Cardiologia', profissional: 'Dr. Bruno' },
+        sessionId,
+      ),
+    )) as ListarOpcoesResponse
+    expect(primeira.ofertas?.[0]).toMatchObject({ professionalId: 'dr-bruno' })
+
+    // Aguarda a persistência fire-and-forget (ver waitForJourneyField) antes de simular a
+    // próxima chamada da mesma sessão.
+    await waitForJourneyField(sessionId, 'resolvedProfessionalId', 'dr-bruno')
+
+    const segunda = (await agendaTool.handler(
+      callWithMemory('listar_opcoes_agenda', {}, sessionId),
+    )) as ListarOpcoesResponse
+
+    // Reaproveita unidade+especialidade+profissional — devolve directamente a oferta do
+    // profissional já escolhido, sem pedir de novo.
+    expect(segunda.ofertas).toHaveLength(1)
+    expect(segunda.ofertas?.[0]).toMatchObject({
+      specialtyId: 'esp-cardiologia',
+      professionalId: 'dr-bruno',
+    })
+  })
+
+  it('auto-invalida a especialidade guardada quando esta deixa de estar activa no catálogo', async () => {
+    await seedPsiquiatriaCatalog()
+    const sessionId = 'sess-mem-invalidacao'
+
+    await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { unidade: 'Lisboa', especialidade: 'Psiquiatria' },
+        sessionId,
+      ),
+    )
+    await waitForJourneyField(sessionId, 'resolvedSpecialtyId', 'esp-psiquiatria')
+
+    // Especialidade deixa de estar activa no catálogo (ex.: descontinuada) depois de resolvida.
+    await OperationalCatalogModel.updateOne(
+      { tenantSlug: TENANT, 'specialties.id': 'esp-psiquiatria' },
+      { $set: { 'specialties.$.active': false } },
+    )
+
+    const segunda = (await agendaTool.handler(
+      callWithMemory('listar_opcoes_agenda', {}, sessionId),
+    )) as ListarOpcoesResponse
+
+    // Nunca deve devolver ofertas com base num ID inválido/inactivo — cai de volta ao catálogo
+    // de topo, pedindo novamente unidade e especialidade.
+    expect(segunda.ofertas).toBeUndefined()
+    expect(segunda.especialidades?.some((e) => e.id === 'esp-psiquiatria')).toBe(false)
   })
 })
 

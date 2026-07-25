@@ -21,6 +21,14 @@ export interface ISessionJourney {
   otpSentAt?: Date
   otpVerifiedAt?: Date
   appointmentReservedAt?: Date
+  // F-DISAMBIG (2026-07-25): IDs canónicos do catálogo operacional já resolvidos nesta sessão
+  // (unidade/especialidade/profissional/serviço) — permite a listar_opcoes_agenda não repetir
+  // perguntas de desambiguação já respondidas em turnos anteriores. Só usados quando o tenant
+  // tem agent.catalogDisambiguationMemory activo (ver shared/types.ts).
+  resolvedUnitId?: string
+  resolvedSpecialtyId?: string
+  resolvedProfessionalId?: string
+  resolvedServiceId?: string
 }
 
 export interface ISession extends Document {
@@ -50,6 +58,10 @@ const SessionJourneySchema = new Schema<ISessionJourney>(
     otpSentAt: { type: Date },
     otpVerifiedAt: { type: Date },
     appointmentReservedAt: { type: Date },
+    resolvedUnitId: { type: String },
+    resolvedSpecialtyId: { type: String },
+    resolvedProfessionalId: { type: String },
+    resolvedServiceId: { type: String },
   },
   { _id: false },
 )

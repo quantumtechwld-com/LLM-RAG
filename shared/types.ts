@@ -64,6 +64,12 @@ export interface TenantAgentConfig {
   escalationIntent?: string
   fallbackIntent?: string
   toolIntents?: string[]
+  // F-DISAMBIG (2026-07-25): quando activo, listar_opcoes_agenda reaproveita unidade/
+  // especialidade/profissional/serviço já resolvidos nesta sessão (journey.resolved*Id) para
+  // não repetir perguntas de desambiguação já respondidas em turnos anteriores. Desactivado por
+  // omissão — retrocompatível — activar por tenant apenas depois de validado (rollout restrito
+  // a listar_opcoes_agenda/entrar_na_fila).
+  catalogDisambiguationMemory?: boolean
 }
 
 export interface TenantCatalogLabels {

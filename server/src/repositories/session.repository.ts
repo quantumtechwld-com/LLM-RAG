@@ -16,6 +16,10 @@ export interface SessionJourneyState {
   otpSentAt?: Date
   otpVerifiedAt?: Date
   appointmentReservedAt?: Date
+  resolvedUnitId?: string
+  resolvedSpecialtyId?: string
+  resolvedProfessionalId?: string
+  resolvedServiceId?: string
 }
 
 export interface UpdateSessionJourneyInput {
@@ -26,6 +30,10 @@ export interface UpdateSessionJourneyInput {
   otpSentAt?: Date
   otpVerifiedAt?: Date
   appointmentReservedAt?: Date
+  resolvedUnitId?: string
+  resolvedSpecialtyId?: string
+  resolvedProfessionalId?: string
+  resolvedServiceId?: string
 }
 
 function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState | null {
@@ -43,6 +51,12 @@ function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState |
     ...(journey.appointmentReservedAt
       ? { appointmentReservedAt: journey.appointmentReservedAt }
       : {}),
+    ...(journey.resolvedUnitId ? { resolvedUnitId: journey.resolvedUnitId } : {}),
+    ...(journey.resolvedSpecialtyId ? { resolvedSpecialtyId: journey.resolvedSpecialtyId } : {}),
+    ...(journey.resolvedProfessionalId
+      ? { resolvedProfessionalId: journey.resolvedProfessionalId }
+      : {}),
+    ...(journey.resolvedServiceId ? { resolvedServiceId: journey.resolvedServiceId } : {}),
   }
 }
 
@@ -151,6 +165,18 @@ export async function updateSessionJourney(
   }
   if (input.appointmentReservedAt !== undefined) {
     updatePayload['journey.appointmentReservedAt'] = input.appointmentReservedAt
+  }
+  if (input.resolvedUnitId !== undefined) {
+    updatePayload['journey.resolvedUnitId'] = input.resolvedUnitId
+  }
+  if (input.resolvedSpecialtyId !== undefined) {
+    updatePayload['journey.resolvedSpecialtyId'] = input.resolvedSpecialtyId
+  }
+  if (input.resolvedProfessionalId !== undefined) {
+    updatePayload['journey.resolvedProfessionalId'] = input.resolvedProfessionalId
+  }
+  if (input.resolvedServiceId !== undefined) {
+    updatePayload['journey.resolvedServiceId'] = input.resolvedServiceId
   }
 
   await SessionModel.findOneAndUpdate(

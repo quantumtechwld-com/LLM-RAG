@@ -107,6 +107,28 @@ export function matchesCatalogFilter(filter: string, id: string, name: string): 
   )
 }
 
+/**
+ * True when `filter` is an EXACT match (after normalization) for the entity's `id` or `name` —
+ * as opposed to `matchesCatalogFilter`'s looser substring-in-either-direction test.
+ *
+ * Used by callers that resolve a filter against a list of candidates (e.g.
+ * `resolveCatalogFilter` in `agenda.tool.ts`) to prioritize an exact match over merely partial
+ * ones. This matters whenever one catalog entity's name is a substring of another's (e.g.
+ * "Psiquiatria" is contained in "Pedopsiquiatria") — `matchesCatalogFilter` alone would report
+ * BOTH as matching either filter text, making the pair permanently ambiguous no matter what the
+ * caller types (including the canonical id, since it also embeds the shorter name). Prioritizing
+ * an exact match resolves this deterministically: `filter="Psiquiatria"` picks only the entity
+ * whose name is literally "Psiquiatria", and `filter="Pedopsiquiatria"` (or its id) picks only
+ * the entity whose name/id is literally "Pedopsiquiatria" — even though `matchesCatalogFilter`
+ * itself still (correctly, for its own looser semantics) reports both as candidates.
+ */
+export function isExactCatalogMatch(filter: string, id: string, name: string): boolean {
+  const normalizedFilter = normalizeCatalogText(filter)
+  return (
+    normalizedFilter === normalizeCatalogText(id) || normalizedFilter === normalizeCatalogText(name)
+  )
+}
+
 /** Minimal shape needed from the operational catalog to match a free-text question. */
 export interface MatchableCatalog {
   specialties: ReadonlyArray<{ id: string; name: string }>

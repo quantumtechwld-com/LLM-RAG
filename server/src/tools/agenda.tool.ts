@@ -26,7 +26,7 @@ import {
   type OperationalCatalog,
 } from '@repositories/operational-catalog.repository'
 import { isProfessionalAbsentOnDate } from '@repositories/professional-absence.repository'
-import { updateSessionJourney } from '@repositories/session.repository'
+import { getSessionJourney, updateSessionJourney } from '@repositories/session.repository'
 import { scorePatient } from '@services/noshow.service'
 import { sendReminder, sendWaitlistNotification } from '@services/notification.service'
 import {
@@ -39,7 +39,7 @@ import {
 import { getPatientProfile, upsertPatientProfile } from '@repositories/patient-profile.repository'
 import { quoteActiveOfferBySelection, type OfferQuote } from '@services/operational-catalog.service'
 import { selectWaitlistReplacement } from '@services/waitlist-replacement.service'
-import { matchesCatalogFilter } from '@utils/catalog-text-matcher'
+import { matchesCatalogFilter, isExactCatalogMatch } from '@utils/catalog-text-matcher'
 import { env } from '../env'
 
 function redactPatient(paciente: string): string {
@@ -60,6 +60,10 @@ async function persistJourneyState(
     otpSentAt?: Date
     otpVerifiedAt?: Date
     appointmentReservedAt?: Date
+    resolvedUnitId?: string
+    resolvedSpecialtyId?: string
+    resolvedProfessionalId?: string
+    resolvedServiceId?: string
   },
 ): Promise<void> {
   if (!call.sessionId) return
@@ -71,6 +75,75 @@ async function persistJourneyState(
       'Não foi possível persistir journey por conflito de actorKey',
     )
   }
+}
+
+// F-DISAMBIG (2026-07-25): guardarrail de estabilidade — reaproveitar unidade/especialidade/
+// profissional/serviço já resolvidos numa sessão evita repetir perguntas de desambiguação já
+// respondidas (bug real: utente confirmava "Psiquiatria" várias vezes e o fluxo nunca avançava).
+// Desactivado por omissão (agent.catalogDisambiguationMemory) — nunca corre para tenants que não
+// activarem explicitamente a flag, e falha sempre em modo "silencioso" (nunca lança, nunca
+// bloqueia a resposta principal) para não introduzir um novo ponto de falha no fluxo de agenda.
+function isCatalogDisambiguationMemoryEnabled(call: ToolCall): boolean {
+  return call.tenantConfig?.agent?.catalogDisambiguationMemory === true && Boolean(call.sessionId)
+}
+
+async function loadDisambiguationMemory(call: ToolCall): Promise<{
+  resolvedUnitId?: string
+  resolvedSpecialtyId?: string
+  resolvedProfessionalId?: string
+  resolvedServiceId?: string
+} | null> {
+  if (!isCatalogDisambiguationMemoryEnabled(call) || !call.sessionId) return null
+  try {
+    const journey = await getSessionJourney(call.sessionId, call.tenantSlug)
+    if (!journey) return null
+    return {
+      ...(journey.resolvedUnitId ? { resolvedUnitId: journey.resolvedUnitId } : {}),
+      ...(journey.resolvedSpecialtyId ? { resolvedSpecialtyId: journey.resolvedSpecialtyId } : {}),
+      ...(journey.resolvedProfessionalId
+        ? { resolvedProfessionalId: journey.resolvedProfessionalId }
+        : {}),
+      ...(journey.resolvedServiceId ? { resolvedServiceId: journey.resolvedServiceId } : {}),
+    }
+  } catch (err) {
+    logger.warn(
+      {
+        event: 'session.journey.read_error',
+        sessionId: call.sessionId,
+        tenantSlug: call.tenantSlug,
+        err,
+      },
+      'Falha ao ler journey da sessão para memória de desambiguação — a prosseguir sem memória',
+    )
+    return null
+  }
+}
+
+/** Persists newly-resolved canonical catalog IDs for future turns. Best-effort/fire-and-forget
+ * semantics: never throws, never blocks the tool response — a failure here only means the next
+ * turn won't benefit from the memory shortcut, it never breaks the current turn. */
+function persistResolvedCatalogSelection(
+  call: ToolCall,
+  fields: {
+    resolvedUnitId?: string
+    resolvedSpecialtyId?: string
+    resolvedProfessionalId?: string
+    resolvedServiceId?: string
+  },
+): void {
+  if (!isCatalogDisambiguationMemoryEnabled(call)) return
+  if (Object.keys(fields).length === 0) return
+  persistJourneyState(call, fields).catch((err: unknown) => {
+    logger.warn(
+      {
+        event: 'session.journey.persist_error',
+        sessionId: call.sessionId,
+        tenantSlug: call.tenantSlug,
+        err,
+      },
+      'Falha ao persistir IDs de catálogo resolvidos — não bloqueia a resposta actual',
+    )
+  })
 }
 
 export interface Slot {
@@ -1379,7 +1452,17 @@ function toCatalogOptionRef(item: { id: string; name: string }): CatalogOptionRe
   return { id: item.id, name: item.name }
 }
 
-/** Resolves an optional free-text filter against a list of active catalog entities. */
+/** Resolves an optional free-text filter against a list of active catalog entities.
+ *
+ * Prioritizes an EXACT match (id or name literally equal to `filter`, after normalization)
+ * over merely partial/substring matches. This is what makes cases like "Psiquiatria" vs.
+ * "Pedopsiquiatria" (one name contained inside the other) resolve deterministically instead of
+ * being permanently ambiguous: `matchesCatalogFilter` alone reports both as candidates for
+ * either filter text, but only one of them can ever be an EXACT match — that one wins and the
+ * merely-partial one is discarded. Only falls back to the full (non-exact) match set when no
+ * candidate is an exact match, preserving the previous behaviour for genuinely partial filters
+ * (e.g. "norte" matching "Unidade Norte", or "Unidade" ambiguously matching two units).
+ */
 function resolveCatalogFilter<T extends { id: string; name: string; active: boolean }>(
   items: T[],
   filter: string | undefined,
@@ -1388,7 +1471,10 @@ function resolveCatalogFilter<T extends { id: string; name: string; active: bool
   if (!filter) return { matches: activeItems, ambiguous: false }
 
   const matches = activeItems.filter((item) => matchesCatalogFilter(filter, item.id, item.name))
-  return { matches, ambiguous: matches.length > 1 }
+  const exactMatches = matches.filter((item) => isExactCatalogMatch(filter, item.id, item.name))
+  const resolved = exactMatches.length > 0 ? exactMatches : matches
+
+  return { matches: resolved, ambiguous: resolved.length > 1 }
 }
 
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type -- retorno é um DTO literal, tipar explicitamente duplicaria a forma sem benefício real
@@ -1568,9 +1654,69 @@ function buildOfertasResponse(
   }
 }
 
+type DisambiguationMemory = {
+  resolvedUnitId?: string
+  resolvedSpecialtyId?: string
+  resolvedProfessionalId?: string
+  resolvedServiceId?: string
+} | null
+
+/** Applies session-memory reuse for unidade/especialidade: only when the caller omitted the
+ * corresponding filter text in THIS call — never re-runs fuzzy text matching, so a stale name
+ * collision (e.g. "Psiquiatria" also matching "Pedopsiquiatria") can never be reproduced by the
+ * memory shortcut. Auto-invalidates silently if the stored ID is no longer active. */
+function applyTopLevelMemory(
+  catalog: OperationalCatalog,
+  memory: DisambiguationMemory,
+  unidade: string | undefined,
+  especialidade: string | undefined,
+  unitResolved: CatalogOptionRef | undefined,
+  specialtyResolved: CatalogOptionRef | undefined,
+): { unitResolved: CatalogOptionRef | undefined; specialtyResolved: CatalogOptionRef | undefined } {
+  const resolvedUnit =
+    unitResolved ??
+    (!unidade && memory?.resolvedUnitId
+      ? catalog.units.find((u) => u.id === memory.resolvedUnitId && u.active)
+      : undefined)
+  const resolvedSpecialty =
+    specialtyResolved ??
+    (!especialidade && memory?.resolvedSpecialtyId
+      ? catalog.specialties.find((s) => s.id === memory.resolvedSpecialtyId && s.active)
+      : undefined)
+  return { unitResolved: resolvedUnit, specialtyResolved: resolvedSpecialty }
+}
+
+/** Same reuse semantics as applyTopLevelMemory, scoped to profissional/serviço. Both resolution
+ * lists are already pre-filtered by the resolved unidade+especialidade, so a stale ID from a
+ * different specialty simply won't be found — self-invalidating without extra logic. */
+function applyNestedMemory(
+  memory: DisambiguationMemory,
+  profissional: string | undefined,
+  servico: string | undefined,
+  professionalResolution: { matches: CatalogOptionRef[] },
+  serviceResolution: { matches: CatalogOptionRef[] },
+  professionalResolved: CatalogOptionRef | undefined,
+  serviceResolved: CatalogOptionRef | undefined,
+): {
+  professionalResolved: CatalogOptionRef | undefined
+  serviceResolved: CatalogOptionRef | undefined
+} {
+  const resolvedProfessional =
+    professionalResolved ??
+    (!profissional && memory?.resolvedProfessionalId
+      ? professionalResolution.matches.find((p) => p.id === memory.resolvedProfessionalId)
+      : undefined)
+  const resolvedService =
+    serviceResolved ??
+    (!servico && memory?.resolvedServiceId
+      ? serviceResolution.matches.find((s) => s.id === memory.resolvedServiceId)
+      : undefined)
+  return { professionalResolved: resolvedProfessional, serviceResolved: resolvedService }
+}
+
 async function handleListarOpcoesAgenda(
   args: Record<string, unknown>,
-  tenantSlug: string,
+  call: ToolCall,
 ): Promise<unknown> {
   const parsed = listarOpcoesAgendaSchema.safeParse(args)
   if (!parsed.success) {
@@ -1580,6 +1726,7 @@ async function handleListarOpcoesAgenda(
     }
   }
   const { unidade, especialidade, profissional, servico } = parsed.data
+  const tenantSlug = call.tenantSlug
 
   const catalog = await getOperationalCatalog(tenantSlug)
   if (!catalog) {
@@ -1589,6 +1736,8 @@ async function handleListarOpcoesAgenda(
         'Não existe catálogo operacional configurado para este atendimento. Não invente unidades, especialidades ou IDs — encaminhe o pedido para confirmação humana antes de agendar.',
     }
   }
+
+  const memory = await loadDisambiguationMemory(call)
 
   const unitResolution = resolveCatalogFilter(catalog.units, unidade)
   const specialtyResolution = resolveCatalogFilter(catalog.specialties, especialidade)
@@ -1605,12 +1754,17 @@ async function handleListarOpcoesAgenda(
   // unidade and especialidade were provided as filters and each resolved unambiguously to
   // exactly one active entity. Otherwise, only the top-level catalog (unidades/especialidades)
   // is disclosed — never a full dump of the catalog.
-  const unitResolved =
-    unidade && unitResolution.matches.length === 1 ? unitResolution.matches[0] : undefined
-  const specialtyResolved =
+  const topLevelResolved = applyTopLevelMemory(
+    catalog,
+    memory,
+    unidade,
+    especialidade,
+    unidade && unitResolution.matches.length === 1 ? unitResolution.matches[0] : undefined,
     especialidade && specialtyResolution.matches.length === 1
       ? specialtyResolution.matches[0]
-      : undefined
+      : undefined,
+  )
+  const { unitResolved, specialtyResolved } = topLevelResolved
 
   if (!unitResolved || !specialtyResolved) {
     return buildUnresolvedCatalogResponse(
@@ -1622,6 +1776,11 @@ async function handleListarOpcoesAgenda(
       specialtyResolved,
     )
   }
+
+  persistResolvedCatalogSelection(call, {
+    resolvedUnitId: unitResolved.id,
+    resolvedSpecialtyId: specialtyResolved.id,
+  })
 
   const { professionalResolution, serviceResolution } = resolveProfessionalAndServiceFilters(
     catalog,
@@ -1639,12 +1798,25 @@ async function handleListarOpcoesAgenda(
     return buildAmbiguousCatalogResponse(nestedAmbiguous)
   }
 
-  const professionalResolved =
+  const nestedResolved = applyNestedMemory(
+    memory,
+    profissional,
+    servico,
+    professionalResolution,
+    serviceResolution,
     profissional && professionalResolution.matches.length === 1
       ? professionalResolution.matches[0]
-      : undefined
-  const serviceResolved =
-    servico && serviceResolution.matches.length === 1 ? serviceResolution.matches[0] : undefined
+      : undefined,
+    servico && serviceResolution.matches.length === 1 ? serviceResolution.matches[0] : undefined,
+  )
+  const { professionalResolved, serviceResolved } = nestedResolved
+
+  if (professionalResolved || serviceResolved) {
+    persistResolvedCatalogSelection(call, {
+      ...(professionalResolved ? { resolvedProfessionalId: professionalResolved.id } : {}),
+      ...(serviceResolved ? { resolvedServiceId: serviceResolved.id } : {}),
+    })
+  }
 
   const ofertas = buildOfertasForSelection(
     catalog,
@@ -1950,7 +2122,7 @@ export const agendaTool: ToolContract = {
   handler: async (call: ToolCall): Promise<unknown> => {
     if (call.function === 'calcular_data') return handleCalcularData(call.arguments)
     if (call.function === 'listar_opcoes_agenda')
-      return handleListarOpcoesAgenda(call.arguments, call.tenantSlug)
+      return handleListarOpcoesAgenda(call.arguments, call)
     if (call.function === 'buscar_disponibilidade')
       return handleBuscarDisponibilidade(call.arguments, call.tenantSlug)
     if (call.function === 'reservar_consulta') return handleReservarConsulta(call.arguments, call)

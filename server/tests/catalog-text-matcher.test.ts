@@ -8,7 +8,12 @@
  * Estes são testes puramente unitários — sem MongoDB nem setup de servidor.
  */
 import { describe, it, expect } from 'vitest'
-import { isReferencedWithAliases, matchEntityFromQuestion, type MatchableCatalog } from '@utils/catalog-text-matcher'
+import {
+  isReferencedWithAliases,
+  matchEntityFromQuestion,
+  isExactCatalogMatch,
+  type MatchableCatalog,
+} from '@utils/catalog-text-matcher'
 
 describe('isReferencedWithAliases — alias table matching', () => {
   it("'cardiologista' corresponde a entidade com name='Cardiologia'", () => {
@@ -102,5 +107,32 @@ describe('matchEntityFromQuestion', () => {
 
   it('retorna undefined quando a pergunta não referencia nenhuma entidade do catálogo', () => {
     expect(matchEntityFromQuestion('qual o horário de funcionamento?', catalog)).toBeUndefined()
+  })
+})
+
+// Fix Psiquiatria/Pedopsiquiatria: isExactCatalogMatch é o desempate usado por
+// resolveCatalogFilter (agenda.tool.ts) para priorizar uma correspondência exacta sobre uma
+// meramente parcial, quando um nome de catálogo está contido dentro doutro.
+describe('isExactCatalogMatch', () => {
+  it('é true quando o filtro é literalmente igual ao nome (ignorando acentos/maiúsculas)', () => {
+    expect(isExactCatalogMatch('psiquiatria', 'esp-psiquiatria', 'Psiquiatria')).toBe(true)
+    expect(isExactCatalogMatch('PSIQUIATRIA', 'esp-psiquiatria', 'Psiquiatria')).toBe(true)
+  })
+
+  it('é true quando o filtro é literalmente igual ao id', () => {
+    expect(isExactCatalogMatch('esp-pedopsiquiatria', 'esp-pedopsiquiatria', 'Pedopsiquiatria')).toBe(
+      true,
+    )
+  })
+
+  it('é false para uma correspondência apenas parcial/substring (mesmo que matchesCatalogFilter a aceite)', () => {
+    // "Psiquiatria" é substring de "Pedopsiquiatria", mas não é uma correspondência exacta.
+    expect(isExactCatalogMatch('psiquiatria', 'esp-pedopsiquiatria', 'Pedopsiquiatria')).toBe(false)
+    // O inverso também: "Pedopsiquiatria" contém "psiquiatria", mas não é igual a "Psiquiatria".
+    expect(isExactCatalogMatch('pedopsiquiatria', 'esp-psiquiatria', 'Psiquiatria')).toBe(false)
+  })
+
+  it('é false para um fragmento genuinamente parcial que não é igual a nada', () => {
+    expect(isExactCatalogMatch('quiatria', 'esp-psiquiatria', 'Psiquiatria')).toBe(false)
   })
 })

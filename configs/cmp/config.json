@@ -30,6 +30,7 @@
     "memoryMaxTokens": 6000,
     "escalationIntent": "escalation",
     "fallbackIntent": "faq",
+    "catalogDisambiguationMemory": true,
     "toolIntents": [
       "scheduling"
     ],
