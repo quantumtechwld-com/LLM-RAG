@@ -326,6 +326,24 @@ silenciosamente à expiração do access token, só voltando ao ecrã de login q
 de 7 dias também expira ou é revogado. Nenhuma alteração no servidor foi necessária. 20 novos
 testes unitários (`client/src/api/auth.test.ts`, `client/src/api/http.test.ts`).
 
+### F28 — Injecção Determinística de Preço + Vocabulário Alargado (2026-07-25)
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| `withPriceContext()` — injecta deterministicamente o chunk de `config.rag.priceSource` quando há intenção de preço, independente do ranking de similaridade | `server/src/routes/chat.route.ts` | ✅ |
+| `CONSULTATION_WORD_REGEX` alargado para `/consulta\|sess[aã]o\|avalia[cç][aã]o/i` | `server/src/routes/chat.route.ts` | ✅ |
+| `dropConflictingPriceChunks` já não exige que o preço estivesse entre os chunks recuperados por similaridade para remover `€` conflituantes de outras fontes | `server/src/routes/chat.route.ts` | ✅ |
+
+**Contexto:** bug reportado — o preço da Psicologia Clínica (70€, existente em `PriceTableModel`)
+não surgia numa pergunta de seguimento ("qual o valor e como funciona a sessão") apesar de o LLM
+saber do assunto via histórico conversacional. Causa-raiz: 4 factores combinados — `topK:5`
+(ADR-004, mitigação de mistura de idiomas reaproveitada globalmente), busca vectorial sem
+reformulação de query conversacional, ausência de injecção determinística para o chunk de preços
+(assimetria face ao catálogo de especialidades) e `CONSULTATION_WORD_REGEX` só reconhecendo
+"consulta" (Psicologia usa "sessão"). 3 testes novos em `server/tests/chat.route.test.ts`. Deploy
+em produção concluído no mesmo dia. Restante (query rewriting, desacoplar `topK`, hybrid
+search/reranking, RAG eval) mapeado como plano pendente em
+`/memories/repo/demo-engine-roadmap.md`. Ver [project-context.md](project-context.md).
+
 ---
 
 ## Features em desenvolvimento / backlog

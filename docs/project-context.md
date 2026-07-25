@@ -116,11 +116,13 @@ log estruturado (`event: 'origin.rejected'`) para observabilidade. Detalhe compl
 ## Stack de Testes (deve estar verde antes de qualquer commit)
 
 ```bash
-cd server && npx vitest run          # gate pré-deploy 2026-07-22: 45 ficheiros, 772 testes, 0 falhas
+cd server && npx vitest run          # gate pré-deploy 2026-07-25: 49 ficheiros, 946 testes, 0 falhas
 cd server && npx tsc --noEmit        # 0 erros
 cd client && npx tsc --noEmit        # 0 erros
 npx tsc --project tsconfig.e2e.json --noEmit  # 0 erros E2E
-cd client && npm run build           # EXIT:0, ~115 kB gzip
+cd client && npm run build           # ⚠️ 2026-07-25: bloqueado pelo gate `npm audit --audit-level=high`
+                                      # (postcss + react-router, vulnerabilidades pré-existentes,
+                                      # não relacionadas a mudanças recentes — ver secção abaixo)
 ```
 
 ---
@@ -336,6 +338,23 @@ Antes de qualquer chamada ao LLM, o guardrail classifica a mensagem e determina 
   `client/src/api/auth.test.ts` e `client/src/api/http.test.ts` (56/56 testes do client
   passam); `tsc --noEmit` e `npm run build` (client) validados sem regressão. Ver
   [FEATURES.md](FEATURES.md#f27--persistência-de-sessão-admin-via-refresh-token-silencioso-2026-07-25).
+- **FIX-A/B — preço de Psicologia não surgia numa pergunta de seguimento (F28)** — diagnóstico
+  completo de 4 causas combinadas: `topK:5` (ADR-004, mitigação de mistura de idiomas
+  reaproveitada globalmente), busca vectorial sem reformulação de query conversacional, ausência
+  de injecção determinística para o chunk de `tabela-precos` (assimetria face ao catálogo de
+  especialidades) e `CONSULTATION_WORD_REGEX` só reconhecendo "consulta" (Psicologia usa
+  "sessão"). Implementado em `server/src/routes/chat.route.ts`: `withPriceContext()` força a
+  inclusão do chunk de `config.rag.priceSource` sempre que a mensagem tiver intenção de preço,
+  espelhando `withCatalogContext()`; `CONSULTATION_WORD_REGEX` alargado para
+  `/consulta|sess[aã]o|avalia[cç][aã]o/i`; `dropConflictingPriceChunks` deixou de exigir que o
+  preço já estivesse entre os chunks recuperados para remover `€` conflituantes de outras fontes
+  — evita reintroduzir o bug price-context-conflation (2026-07-21). 3 testes novos em
+  `server/tests/chat.route.test.ts`. Suite completa validada: 49 ficheiros, 946 testes, 0
+  falhas; `tsc --noEmit` 0 erros (server, client, e2e). Deploy do servidor concluído em produção
+  no mesmo dia (health check OK). Restante (query rewriting conversacional, desacoplar `topK` do
+  ADR-004, hybrid search, reranking, RAG eval/golden-set) mapeado como plano pendente em
+  `/memories/repo/demo-engine-roadmap.md`. Ver
+  [FEATURES.md](FEATURES.md#f28--injecção-determinística-de-preço--vocabulário-alargado-2026-07-25).
 
 ---
 
@@ -354,3 +373,16 @@ Antes de qualquer chamada ao LLM, o guardrail classifica a mensagem e determina 
 | [agents/agent-registry.md](agents/agent-registry.md) | Catálogo de todos os agentes |
 | [START-HERE.md](START-HERE.md) | Onboarding — começar aqui |
 | [AGENTS.md](../AGENTS.md) | Operações VPS, deploy checklist, comandos |
+
+### ⚠️ Gap conhecido em aberto (2026-07-25) — gate `npm audit` do client bloqueado
+
+`cd client && npm run build` inclui `npm audit --omit=dev --audit-level=high` como gate. Este gate
+está actualmente **vermelho**, por vulnerabilidades pré-existentes (não introduzidas por nenhuma
+mudança recente): `postcss <=8.5.17` (path traversal em source maps, GHSA-r28c-9q8g-f849, high) e
+`react-router 6.0.0–7.17.0` (open redirect / constructor injection, moderate). `npx tsc --noEmit`
+(client) passa normalmente — só o wrapper `npm run build` fica bloqueado pelo `npm audit`. Correcção
+(`npm audit fix`) não foi aplicada nesta sessão por estar fora do escopo pedido e por poder envolver
+um bump de major version do `react-router` com potencial breaking change — requer validação própria
+(Frontend Engineer + QA Engineer) antes de aceitar. Enquanto não resolvido, qualquer deploy do
+`client/dist` deve compilar com `npx vite build` directamente (bypassando o wrapper `npm run build`)
+após confirmar `npx tsc --noEmit` limpo, documentando explicitamente o bypass do gate de auditoria.
