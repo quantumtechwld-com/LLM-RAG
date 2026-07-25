@@ -57,6 +57,15 @@ function makeEmbedding(): number[] {
   return v
 }
 
+// Ortogonal ao vector devolvido por `makeEmbedding()` (usado como embedding da query em
+// todos os testes) — cosine similarity = 0, simula um chunk que a busca vectorial nunca
+// devolveria (abaixo de `minScore`), independentemente de `topK`.
+function makeOrthogonalEmbedding(): number[] {
+  const v = new Array(1536).fill(0) as number[]
+  v[1] = 1
+  return v
+}
+
 function makeStream(...tokens: string[]) {
   return {
     async *[Symbol.asyncIterator]() {
@@ -303,6 +312,97 @@ describe('POST /chat/:tenant — deterministic inactive-specialty redaction', ()
     expect(systemContent).toContain('doenças do coração')
   })
 })
+
+// FIX-2026-07-25-A/B — reprodução do bug reportado: uma pergunta de seguimento sobre
+// preço (usando vocabulário de Psicologia, "sessão", não "consulta") não recebia o
+// chunk de `tabela-precos` porque este não vencia o ranking de similaridade vectorial
+// (topK apertado, ver ADR-004). A tabela de preços passa a ser injectada
+// deterministicamente sempre que a mensagem tiver intenção de preço, tal como já
+// acontecia para o catálogo de especialidades.
+describe('POST /chat/:tenant — deterministic price context injection (FIX-A/B)', () => {
+  it('force-injects the price source chunk when the query has price intent, even if it loses the similarity ranking', async () => {
+    await ChunkModel.create({
+      text: 'Consulta de Psicologia Clínica: 70€. Consulta de Cardiologia: 90€.',
+      embedding: makeOrthogonalEmbedding(),
+      namespace: TENANT,
+      metadata: { source: 'tabela-precos' },
+      status: 'published',
+    })
+    await ChunkModel.create({
+      text: 'A Psicologia Clínica oferece sessões individuais de avaliação e acompanhamento.',
+      embedding: makeEmbedding(),
+      namespace: TENANT,
+      metadata: { source: 'especialidades-servicos.md' },
+      status: 'published',
+    })
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) return ok(makeTenantConfig({ rag: { topK: 5, namespace: TENANT, minScore: 0.2, priceSource: 'tabela-precos' } }))
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+
+    const res = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'qual o valor e como funciona a sessão?' }] })
+
+    expect(res.status).toBe(200)
+    const systemContent = getSystemMessageContent(0)
+    expect(systemContent).toContain('Consulta de Psicologia Clínica: 70€')
+    expect(res.headers['x-rag-sources']).toContain('tabela-precos')
+  })
+
+  it('does not inject the price source chunk when the query has no price intent', async () => {
+    await ChunkModel.create({
+      text: 'Consulta de Psicologia Clínica: 70€. Consulta de Cardiologia: 90€.',
+      embedding: makeOrthogonalEmbedding(),
+      namespace: TENANT,
+      metadata: { source: 'tabela-precos' },
+      status: 'published',
+    })
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) return ok(makeTenantConfig({ rag: { topK: 5, namespace: TENANT, minScore: 0.2, priceSource: 'tabela-precos' } }))
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+
+    const res = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'como funciona a sessão de psicologia?' }] })
+
+    expect(res.status).toBe(200)
+    const systemContent = getSystemMessageContent(0)
+    expect(systemContent).not.toContain('Consulta de Psicologia Clínica: 70€')
+  })
+
+  it('drops conflicting euro-mentioning chunks from other sources for a consultation-price query phrased with "sessão"', async () => {
+    await ChunkModel.create({
+      text: 'Tabela de preços oficial: Consulta de Psicologia Clínica: 70€.',
+      embedding: makeEmbedding(),
+      namespace: TENANT,
+      metadata: { source: 'tabela-precos' },
+      status: 'published',
+    })
+    await ChunkModel.create({
+      text: 'O exame de raio-x custa 45€ e deve ser marcado com antecedência.',
+      embedding: makeEmbedding(),
+      namespace: TENANT,
+      metadata: { source: 'exames-diagnostico.md' },
+      status: 'published',
+    })
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) return ok(makeTenantConfig({ rag: { topK: 5, namespace: TENANT, minScore: 0.2, priceSource: 'tabela-precos' } }))
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+
+    const res = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'qual o valor da sessão de psicologia?' }] })
+
+    expect(res.status).toBe(200)
+    const systemContent = getSystemMessageContent(0)
+    expect(systemContent).toContain('Consulta de Psicologia Clínica: 70€')
+    expect(systemContent).not.toContain('O exame de raio-x custa 45€')
+  })
+})
+
 
 describe('POST /chat/:tenant — session management', () => {
   it('uses provided sessionId and echoes it in X-Session-Id', async () => {

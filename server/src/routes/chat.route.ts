@@ -158,11 +158,9 @@ function validateLastUserMessage(res: Response, messages: Message[]): boolean {
     },
     'Prompt injection detectado no chat',
   )
-  res
-    .status(422)
-    .json({
-      error: { code: 'CONTENT_REJECTED', message: 'Mensagem contém conteúdo não permitido' },
-    })
+  res.status(422).json({
+    error: { code: 'CONTENT_REJECTED', message: 'Mensagem contém conteúdo não permitido' },
+  })
   return false
 }
 
@@ -180,25 +178,34 @@ interface RagAssembly {
 // preço de uma consulta e a fonte oficial de preços (`config.rag.priceSource`) foi
 // recuperada, quaisquer outros chunks que também mencionem valores em euros são
 // descartados do contexto dessa interação.
+//
+// FIX-2026-07-25-B: `CONSULTATION_WORD_REGEX` alargado para cobrir sinónimos reais de
+// "consulta" usados por especialidades específicas (ex.: Psicologia chama-lhe sempre
+// "sessão", nunca "consulta", no próprio `especialidades-servicos.md`). Sem isto, uma
+// pergunta de preço formulada com esse vocabulário nunca disparava a resolução de
+// conflito de preços. Deliberadamente NÃO inclui "exame" — exames têm preços numa fonte
+// diferente (`exames-diagnostico.md`), não em `tabela-precos`; incluir esse termo aqui
+// apagaria incorrectamente o preço legítimo de um exame do contexto.
 const PRICE_INTENT_REGEX = /pre[çc]o|valor|quanto custa/i
-const CONSULTATION_WORD_REGEX = /consulta/i
+const CONSULTATION_WORD_REGEX = /consulta|sess[aã]o|avalia[cç][aã]o/i
 const EURO_VALUE_REGEX = /€/
 
 function isConsultationPriceQuery(userMessage: string): boolean {
   return PRICE_INTENT_REGEX.test(userMessage) && CONSULTATION_WORD_REGEX.test(userMessage)
 }
 
+// FIX-2026-07-25-B: deixou de exigir que o chunk de preços já estivesse entre os
+// recuperados por similaridade para disparar a remoção de chunks conflituantes — com o
+// `topK` apertado (ADR-004), o chunk de preços pode não vir da busca vectorial mas ainda
+// assim ser injectado deterministicamente a seguir (`withPriceContext`). Sem esta
+// mudança, um chunk de outra fonte com "€" (ex.: exames) podia permanecer no contexto
+// lado a lado com o preço forçado, reproduzindo o bug price-context-conflation.
 function dropConflictingPriceChunks(
   chunks: RagContext['chunks'],
   priceSource: string | undefined,
   userMessage: string,
 ): RagContext['chunks'] {
   if (!priceSource || !isConsultationPriceQuery(userMessage)) {
-    return chunks
-  }
-
-  const hasPriceSourceChunk = chunks.some((chunk) => chunk.source === priceSource)
-  if (!hasPriceSourceChunk) {
     return chunks
   }
 
@@ -314,6 +321,54 @@ async function withCatalogContext(
   }
 }
 
+/**
+ * FIX-2026-07-25-A: o chunk oficial de preços (`config.rag.priceSource`, ex.:
+ * "tabela-precos") deixa de depender só de vencer o ranking de similaridade vectorial —
+ * mesmo padrão já usado para `catalogo-especialidades` (`withCatalogContext`). Sem isto,
+ * um `topK` apertado (`ADR-004`, 5 chunks) combinado com uma query de busca que usa só a
+ * última mensagem (sem reformulação de histórico) podia deixar o preço fora do contexto
+ * mesmo quando a pergunta era claramente sobre preço (ex.: "qual o valor e como funciona
+ * a sessão", seguimento sem repetir o nome da especialidade) — o LLM sabia do que se
+ * falava (histórico completo sempre presente), mas nunca recebia o dado.
+ */
+async function withPriceContext(
+  base: RagAssembly,
+  tenantSlug: string,
+  namespace: string,
+  priceSource: string | undefined,
+  userMessage: string,
+): Promise<RagAssembly> {
+  if (!priceSource || !PRICE_INTENT_REGEX.test(userMessage)) {
+    return base
+  }
+  if (base.ragSources.includes(priceSource)) {
+    return base
+  }
+
+  const priceChunks = await findPublishedChunksBySource(namespace, priceSource)
+  if (priceChunks.length === 0) {
+    return base
+  }
+
+  const priceScan = scanContent(priceChunks.join('\n\n'))
+  if (!priceScan.safe) {
+    logger.error(
+      { event: 'rag.price_context.injection_detected', tenantSlug, matches: priceScan.matches },
+      'Contexto de preços rejeitado por content-scanner — não foi passado ao LLM',
+    )
+    return base
+  }
+
+  const offset = base.context ? base.context.split('\n\n').length : 0
+  const numbered = priceChunks
+    .map((text, i) => `[${offset + i + 1}] (Fonte: ${priceSource})\n${text}`)
+    .join('\n\n')
+  return {
+    context: base.context ? `${numbered}\n\n${base.context}` : numbered,
+    ragSources: [...base.ragSources, priceSource],
+  }
+}
+
 async function buildChatContext(
   sessionId: string,
   tenantSlug: string,
@@ -333,6 +388,13 @@ async function buildChatContext(
   if (lastUserMessage) {
     assembly = await resolveRagContext(lastUserMessage.content, tenantSlug, config)
     assembly = await withCatalogContext(assembly, tenantSlug, config.rag.namespace)
+    assembly = await withPriceContext(
+      assembly,
+      tenantSlug,
+      config.rag.namespace,
+      config.rag.priceSource,
+      lastUserMessage.content,
+    )
   }
 
   return {
