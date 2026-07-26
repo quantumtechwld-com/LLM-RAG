@@ -100,7 +100,7 @@ export async function setupAdminMocks(page: Page, tenant: string): Promise<void>
   )
 
   // Waitlist
-  await page.route(`**/admin/${t}/waitlist`, (route) =>
+  await page.route(`**/admin/${t}/waitlist**`, (route) =>
     route.fulfill({ status: 200, json: { entries: mockWaitlist } }),
   )
 
@@ -125,10 +125,10 @@ export async function setupAdminMocks(page: Page, tenant: string): Promise<void>
   })
 
   // Knowledge — docs
-  await page.route(`**/knowledge/${t}/docs/drafts`, (route) =>
+  await page.route(`**/knowledge/${t}/docs/drafts**`, (route) =>
     route.fulfill({ status: 200, json: { drafts: mockDocDrafts } }),
   )
-  await page.route(`**/knowledge/${t}/docs/sources`, (route) =>
+  await page.route(`**/knowledge/${t}/docs/sources**`, (route) =>
     route.fulfill({ status: 200, json: { sources: mockActiveSources } }),
   )
   await page.route(`**/knowledge/${t}/docs`, (route) =>
@@ -145,7 +145,7 @@ export async function setupAdminMocks(page: Page, tenant: string): Promise<void>
   )
 
   // Patients
-  await page.route(`**/admin/${t}/patients`, (route) =>
+  await page.route(`**/admin/${t}/patients**`, (route) =>
     route.fulfill({ status: 200, json: { profiles: mockPatients } }),
   )
   await page.route(`**/admin/${t}/gdpr/**`, (route) =>

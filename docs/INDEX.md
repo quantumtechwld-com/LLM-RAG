@@ -36,6 +36,7 @@
 |---|---|
 | [STRATEGY.md](STRATEGY.md) | Posicionamento de produto, diferenciadores, roadmap de moat |
 | [STABILIZATION-GAPS.md](STABILIZATION-GAPS.md) | Análise curta dos gaps para estabilizar a verdade operacional do produto |
+| [PRODUCT-OPPORTUNITIES.md](PRODUCT-OPPORTUNITIES.md) | Catálogo de produtos de IA reaproveitando o engine — o que já existe vs. o que precisa de ser criado, por produto avaliado |
 
 ### ADRs (Architecture Decision Records)
 | ADR | Decisão |

@@ -1448,8 +1448,14 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
               <Table>
                 <TableHeader className="bg-gray-50">
                   <TableRow>
-                    {[t('admin.appointments.col_patient'), t('admin.appointments.col_datetime'), t('admin.appointments.col_phone'), t('admin.appointments.col_professional'), t('admin.appointments.col_unit'), t('admin.appointments.col_status'), t('admin.appointments.col_actions')].map((h) => (
-                      <TableHead key={h} className="px-4 py-3 text-xs text-gray-500 uppercase tracking-wide">
+                    {[t('admin.appointments.col_patient'), t('admin.appointments.col_datetime'), t('admin.appointments.col_phone'), t('admin.appointments.col_professional'), t('admin.appointments.col_unit'), t('admin.appointments.col_status'), t('admin.appointments.col_actions')].map((h, i, arr) => (
+                      <TableHead
+                        key={h}
+                        className={cn(
+                          'px-4 py-3 text-xs text-gray-500 uppercase tracking-wide',
+                          i === arr.length - 1 && 'sticky right-0 z-10 bg-gray-50 shadow-[-4px_0_4px_-2px_rgba(0,0,0,0.08)]'
+                        )}
+                      >
                         {h}
                       </TableHead>
                     ))}
@@ -1472,12 +1478,12 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
                       </TableCell>
                       <TableCell className="px-4 py-3 text-gray-500">{formatUnitName(a.offerSnapshot?.unitName ?? a.unidade) ?? '—'}</TableCell>
                       <TableCell className="px-4 py-3">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-col items-start gap-1">
                           <StatusBadge status={a.status} />
                           <NoShowBadge risk={a.noShowRisk} factors={a.noShowFactors} />
                         </div>
                       </TableCell>
-                      <TableCell className="px-4 py-3">
+                      <TableCell className="px-4 py-3 sticky right-0 z-10 bg-white shadow-[-4px_0_4px_-2px_rgba(0,0,0,0.08)]">
                         {a.status === 'active' && (
                           <div className="flex gap-1">
                             <IconActionButton
