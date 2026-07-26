@@ -1439,7 +1439,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
 
         {/* Appointments table */}
         {!loading && tab === 'appointments' && (
-          <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
+          <div className="bg-white rounded-lg border border-gray-200 overflow-x-auto">
             {appointments.length === 0 ? (
               <p className="text-center py-12 text-gray-400 text-sm">
                 {t('admin.appointments.empty')}
