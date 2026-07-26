@@ -1297,7 +1297,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
           <LanguageSwitcher />
         </header>
 
-        <main className="mx-auto w-full max-w-5xl px-4 py-6">
+        <main className="mx-auto w-full min-w-0 max-w-5xl px-4 py-6">
         {/* Filters (appointments only) */}
         {tab === 'appointments' && (
           <div className="flex flex-wrap gap-3 mb-4">
