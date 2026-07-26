@@ -1464,7 +1464,9 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
                 <TableBody>
                   {appointments.map((a) => (
                     <TableRow key={a._id}>
-                      <TableCell className="px-4 py-3 font-medium text-gray-900">{a.paciente}</TableCell>
+                      <TableCell className="px-4 py-3 font-medium text-gray-900 max-w-45 whitespace-normal wrap-break-word">
+                        {a.paciente}
+                      </TableCell>
                       <TableCell className="px-4 py-3 text-gray-600">
                         <div>{a.date}</div>
                         <div className="text-xs text-gray-400">{a.time}</div>
