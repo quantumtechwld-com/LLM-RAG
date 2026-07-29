@@ -17,6 +17,7 @@ import { waitlistRouter } from './routes/waitlist.route'
 import { adminRouter } from './routes/admin.route'
 import { feedbackRouter } from './routes/feedback.route'
 import { knowledgeRouter } from './routes/knowledge.route'
+import { paymentWebhookRouter, paymentAdminRouter } from './routes/payment.route'
 import { getActiveLocalSmokeEnvironmentMarker } from '@services/local-smoke-environment.service'
 
 // Strict limit for auth endpoints — prevents brute-force on login/refresh
@@ -72,6 +73,18 @@ const generalLimiter = rateLimit({
   },
 })
 
+// Webhook endpoint called by PSPs (Stripe, etc.) — no auth, tighter limit to block replay attacks
+const paymentWebhookLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env['NODE_ENV'] === 'test',
+  message: {
+    error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many webhook requests' },
+  },
+})
+
 export function getHelmetOptions(nodeEnv: string): Parameters<typeof helmet>[0] | undefined {
   if (nodeEnv !== 'production') return undefined
 
@@ -94,6 +107,28 @@ export function createApp(): express.Application {
 
   app.use(helmet(getHelmetOptions(env.NODE_ENV)))
   app.use(cors({ origin: env.CORS_ORIGIN }))
+  // Capture raw body for Stripe webhook signature verification before json middleware consumes it
+  app.use((req, _res, next) => {
+    if (req.path.includes('/webhook/')) {
+      let size = 0
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => {
+        size += chunk.length
+        // PAY-008: use next(err) so Express sends 413 instead of destroying socket without response
+        if (size > 1024 * 1024) {
+          next(new Error('Payload too large'))
+          return
+        }
+        chunks.push(chunk)
+      })
+      req.on('end', () => {
+        ;(req as Request & { rawBody?: Buffer }).rawBody = Buffer.concat(chunks)
+        next()
+      })
+    } else {
+      next()
+    }
+  })
   app.use(express.json({ limit: '1mb' }))
   app.use(pinoHttp({ logger }))
 
@@ -140,6 +175,10 @@ export function createApp(): express.Application {
     feedbackRouter,
   )
   app.use('/knowledge/:tenant', generalLimiter, asyncRoute(authenticate), knowledgeRouter)
+  // Payment webhooks (no auth — called by Stripe) and payment admin endpoints (auth required)
+  // PAY-001: webhook (no auth) and admin routes (with auth) are separate routers
+  app.use('/payments/:tenant/webhook', paymentWebhookLimiter, paymentWebhookRouter)
+  app.use('/payments/:tenant', generalLimiter, asyncRoute(authenticate), paymentAdminRouter)
 
   app.use((_req: Request, res: Response, _next: NextFunction) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } })

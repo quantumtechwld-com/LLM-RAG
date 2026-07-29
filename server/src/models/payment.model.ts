@@ -1,0 +1,76 @@
+import { Schema, model, type Document } from 'mongoose'
+
+export type PaymentStatus =
+  | 'pending'
+  | 'paid'
+  | 'failed'
+  | 'expired'
+  | 'cancelled' // patient cancelled before paying
+  | 'refund_pending'
+  | 'refunded'
+  | 'refund_failed'
+
+export interface IPayment extends Document {
+  tenantSlug: string
+  appointmentId: string
+  provider: string // string — never a closed enum so new adapters need no migration
+  method?: string // 'mb_way' | 'multibanco' | 'card' | 'pix' | ...
+  providerRef: string // Stripe PaymentIntent ID or session ID
+  checkoutUrl?: string // Stripe Checkout Session URL
+  instructions?: string // Multibanco entity/ref formatted for the agent
+  amountCents: number
+  currency: string
+  status: PaymentStatus
+  expiresAt?: Date
+  paidAt?: Date
+  refundedAmountCents?: number
+  refundReason?: string
+  refundedBy?: string // admin actor for audit
+  refundedAt?: Date
+  providerRefundRef?: string
+  createdAt: Date
+  updatedAt: Date
+}
+
+const PaymentSchema = new Schema<IPayment>(
+  {
+    tenantSlug: { type: String, required: true, index: true },
+    appointmentId: { type: String, required: true, index: true },
+    provider: { type: String, required: true },
+    method: { type: String },
+    providerRef: { type: String, required: true },
+    checkoutUrl: { type: String },
+    instructions: { type: String },
+    amountCents: { type: Number, required: true, min: 0 },
+    currency: { type: String, required: true },
+    status: {
+      type: String,
+      enum: [
+        'pending',
+        'paid',
+        'failed',
+        'expired',
+        'cancelled',
+        'refund_pending',
+        'refunded',
+        'refund_failed',
+      ],
+      default: 'pending',
+    },
+    expiresAt: { type: Date },
+    paidAt: { type: Date },
+    refundedAmountCents: { type: Number, min: 0 },
+    refundReason: { type: String },
+    refundedBy: { type: String },
+    refundedAt: { type: Date },
+    providerRefundRef: { type: String },
+  },
+  { timestamps: true },
+)
+
+// idempotency guard — one providerRef per tenant
+PaymentSchema.index({ tenantSlug: 1, providerRef: 1 }, { unique: true })
+// ESR rule: Equality (status) → Range (expiresAt) — cron scans globally, not per-tenant
+PaymentSchema.index({ status: 1, expiresAt: 1 })
+
+export const PaymentModel = model<IPayment>('Payment', PaymentSchema)

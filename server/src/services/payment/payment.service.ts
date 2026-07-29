@@ -1,0 +1,244 @@
+import { logger } from '../../logger'
+import { env } from '../../env'
+import type { TenantPaymentConfig } from '@shared/types'
+import { getPaymentProvider } from './registry'
+import {
+  createPayment,
+  findPaymentByAppointment,
+  findPaymentByProviderRef,
+  updatePaymentStatus,
+  findExpiredPendingPayments,
+} from '@repositories/payment.repository'
+import { updateAppointmentStatus } from '@repositories/appointment.repository'
+import type { IPayment, PaymentStatus } from '@models/payment.model'
+import type { Document } from 'mongoose'
+import type { RefundRequest } from './provider.interface'
+import { RefundNotSupportedError } from './provider.interface'
+
+// PAY-002: || instead of ?? — ?? does not fall back on empty string (env default)
+const BASE_URL =
+  env.APP_BASE_URL || (env.NODE_ENV === 'production' ? '' : `http://localhost:${env.PORT}`)
+
+export interface CreatePaymentForAppointmentInput {
+  tenantSlug: string
+  appointmentId: string
+  paymentConfig: TenantPaymentConfig
+  amountCents: number
+  customerPhone?: string
+}
+
+export interface CreatePaymentResult {
+  payment: IPayment
+  checkoutUrl?: string
+  instructions?: string
+}
+
+export async function createPaymentForAppointment(
+  input: CreatePaymentForAppointmentInput,
+): Promise<CreatePaymentResult> {
+  const { tenantSlug, appointmentId, paymentConfig, amountCents, customerPhone } = input
+
+  const adapter = getPaymentProvider(paymentConfig.provider)
+  if (!adapter) {
+    throw new Error(`Payment provider not registered: ${paymentConfig.provider}`)
+  }
+
+  const expiryMinutes = paymentConfig.expiryMinutes ?? 30
+
+  const result = await adapter.createCheckout({
+    tenantSlug,
+    appointmentId,
+    amountCents,
+    currency: paymentConfig.currency,
+    preferredMethods: paymentConfig.methods ?? ['card'],
+    ...(customerPhone ? { customerPhone } : {}),
+    successUrl: `${BASE_URL}/${tenantSlug}?payment=success&appointmentId=${appointmentId}`,
+    cancelUrl: `${BASE_URL}/${tenantSlug}?payment=cancelled&appointmentId=${appointmentId}`,
+    metadata: { appointmentId },
+  })
+
+  const payment = await createPayment({
+    tenantSlug,
+    appointmentId,
+    provider: paymentConfig.provider,
+    method: paymentConfig.methods?.[0],
+    providerRef: result.providerRef,
+    checkoutUrl: result.checkoutUrl,
+    instructions: result.instructions,
+    amountCents,
+    currency: paymentConfig.currency,
+    status: 'pending',
+    expiresAt: new Date(Date.now() + expiryMinutes * 60 * 1000),
+  } as Omit<IPayment, keyof Document | 'createdAt' | 'updatedAt'>)
+  logger.info(
+    { event: 'payment.created', tenantSlug, appointmentId, providerRef: result.providerRef },
+    'Payment created for appointment',
+  )
+
+  return {
+    payment,
+    ...(result.checkoutUrl ? { checkoutUrl: result.checkoutUrl } : {}),
+    ...(result.instructions ? { instructions: result.instructions } : {}),
+  }
+}
+
+export async function handleWebhook(
+  tenantSlug: string,
+  provider: string,
+  rawBody: Buffer,
+  headers: Record<string, string>,
+): Promise<void> {
+  const adapter = getPaymentProvider(provider)
+  if (!adapter) {
+    logger.warn(
+      { event: 'payment.webhook.unknown_provider', tenantSlug, provider },
+      'Unknown provider',
+    )
+    return
+  }
+
+  const valid = adapter.verifyWebhookSignature(rawBody, headers, env.STRIPE_WEBHOOK_SECRET)
+  if (!valid) {
+    logger.warn(
+      { event: 'payment.webhook.invalid_signature', tenantSlug, provider },
+      'Invalid webhook signature',
+    )
+    throw new Error('Invalid webhook signature')
+  }
+
+  let event
+  try {
+    event = adapter.parseWebhookEvent(rawBody, headers, env.STRIPE_WEBHOOK_SECRET)
+  } catch (err) {
+    // unhandled event types are not errors — just ignore
+    logger.info(
+      { event: 'payment.webhook.ignored', tenantSlug, provider, err },
+      'Webhook event ignored',
+    )
+    return
+  }
+
+  const existing = await findPaymentByProviderRef(tenantSlug, event.providerRef)
+  if (!existing) {
+    logger.warn(
+      { event: 'payment.webhook.not_found', tenantSlug, providerRef: event.providerRef },
+      'Payment not found for webhook',
+    )
+    return
+  }
+
+  // PAY-006: satisfies ensures all terminal statuses are valid PaymentStatus values at compile time
+  const TERMINAL_STATUSES = [
+    'paid',
+    'failed',
+    'expired',
+    'cancelled',
+    'refunded',
+    'refund_pending',
+    'refund_failed',
+  ] as const satisfies readonly PaymentStatus[]
+  if ((TERMINAL_STATUSES as readonly string[]).includes(existing.status)) return
+
+  if (event.status === 'paid') {
+    await updatePaymentStatus(tenantSlug, event.providerRef, 'paid', { paidAt: new Date() })
+    await updateAppointmentStatus(existing.appointmentId, tenantSlug, 'active')
+    logger.info(
+      { event: 'payment.confirmed', tenantSlug, appointmentId: existing.appointmentId },
+      'Payment confirmed — appointment activated',
+    )
+  } else if (event.status === 'failed' || event.status === 'expired') {
+    const paymentStatus = event.status === 'expired' ? 'expired' : 'failed'
+    await updatePaymentStatus(tenantSlug, event.providerRef, paymentStatus)
+    await updateAppointmentStatus(existing.appointmentId, tenantSlug, 'cancelled')
+    logger.info(
+      {
+        event: 'payment.cancelled',
+        tenantSlug,
+        appointmentId: existing.appointmentId,
+        reason: event.status,
+      },
+      'Payment failed/expired — appointment cancelled',
+    )
+  }
+}
+
+export async function refundPayment(
+  tenantSlug: string,
+  providerRef: string,
+  amountCents: number,
+  reason: string,
+  refundedBy: string,
+): Promise<{ status: 'refunded' | 'refund_pending' }> {
+  const payment = await findPaymentByProviderRef(tenantSlug, providerRef)
+  if (!payment) throw new Error('Payment not found')
+  if (payment.status !== 'paid') throw new Error('Payment is not in a paid state')
+  if (amountCents > payment.amountCents)
+    throw new Error(`Refund amount ${amountCents} exceeds original payment ${payment.amountCents}`)
+
+  const adapter = getPaymentProvider(payment.provider)
+  if (!adapter) throw new Error(`Payment provider not registered: ${payment.provider}`)
+
+  const req: RefundRequest = { providerRef, amountCents, reason }
+
+  try {
+    const result = await adapter.refund(req)
+    await updatePaymentStatus(tenantSlug, providerRef, 'refunded', {
+      refundedAmountCents: amountCents,
+      refundReason: reason,
+      refundedBy,
+      refundedAt: new Date(),
+      providerRefundRef: result.providerRefundRef,
+    })
+    logger.info(
+      { event: 'payment.refunded', tenantSlug, providerRef, refundedBy },
+      'Payment refunded',
+    )
+    return { status: 'refunded' }
+  } catch (err) {
+    if (err instanceof RefundNotSupportedError) {
+      await updatePaymentStatus(tenantSlug, providerRef, 'refund_pending', {
+        refundedAmountCents: amountCents,
+        refundReason: reason,
+        refundedBy,
+        refundedAt: new Date(),
+      })
+      logger.info(
+        { event: 'payment.refund_pending', tenantSlug, providerRef },
+        'Refund queued for manual processing',
+      )
+      return { status: 'refund_pending' }
+    }
+    throw err
+  }
+}
+
+/** Called when a patient cancels a pending_payment appointment before paying. */
+export async function cancelPaymentForAppointment(
+  tenantSlug: string,
+  appointmentId: string,
+): Promise<void> {
+  const payment = await findPaymentByAppointment(tenantSlug, appointmentId)
+  if (payment?.status !== 'pending') return
+  await updatePaymentStatus(tenantSlug, payment.providerRef, 'cancelled')
+  logger.info(
+    { event: 'payment.cancelled_by_patient', tenantSlug, appointmentId },
+    'Payment cancelled — patient cancelled before paying',
+  )
+}
+
+/** Called by expiry cron — cancels appointments whose payment window has elapsed. */
+export async function expireStalePayments(): Promise<void> {
+  const stale = await findExpiredPendingPayments(new Date())
+  for (const payment of stale) {
+    await updatePaymentStatus(payment.tenantSlug, payment.providerRef, 'expired')
+    await updateAppointmentStatus(payment.appointmentId, payment.tenantSlug, 'cancelled')
+    logger.info(
+      {
+        event: 'payment.expired',
+        tenantSlug: payment.tenantSlug,
+        appointmentId: payment.appointmentId,
+      },
+      'Payment expired — appointment cancelled',
+    )
+  }
+}

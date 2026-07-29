@@ -5,6 +5,8 @@ const mockIsSlotBooked = vi.hoisted(() => vi.fn())
 const mockGetBookedSlotIds = vi.hoisted(() => vi.fn())
 const mockCancelAppointment = vi.hoisted(() => vi.fn())
 const mockCancelAppointmentByDetails = vi.hoisted(() => vi.fn())
+const mockFindAppointmentStatusForCancel = vi.hoisted(() => vi.fn())
+const mockFindAppointmentStatusByDetails = vi.hoisted(() => vi.fn())
 const mockGetAppointmentsByPatient = vi.hoisted(() => vi.fn())
 const mockGetAppointmentsByPhone = vi.hoisted(() => vi.fn())
 const mockGetNextInQueue = vi.hoisted(() => vi.fn())
@@ -55,6 +57,9 @@ vi.mock('../src/repositories/appointment.repository', () => ({
   cancelAppointmentByDetails: mockCancelAppointmentByDetails,
   getAppointmentsByPatient: mockGetAppointmentsByPatient,
   getAppointmentsByPhone: mockGetAppointmentsByPhone,
+  findAppointmentStatusForCancel: mockFindAppointmentStatusForCancel,
+  findAppointmentStatusByDetails: mockFindAppointmentStatusByDetails,
+  updateAppointmentStatus: vi.fn().mockResolvedValue(true),
 }))
 
 vi.mock('../src/repositories/waitlist.repository', () => ({
@@ -682,7 +687,8 @@ describe('reservar_consulta', () => {
 
 describe('cancelar_consulta', () => {
   it('cancels the appointment and returns success', async () => {
-    mockCancelAppointment.mockResolvedValueOnce({ paciente: 'Maria', date: '2026-07-06', time: '09:00' })
+    mockFindAppointmentStatusForCancel.mockResolvedValueOnce({ id: 'appt-abc', status: 'active' })
+    mockCancelAppointment.mockResolvedValueOnce({ paciente: 'Maria', date: '2026-07-06', time: '09:00', originalStatus: 'active' })
     mockGetNextInQueue.mockResolvedValueOnce(null)
 
     const result = await agendaTool.handler(call('cancelar_consulta', { consultaId: 'appt-abc' })) as { sucesso: boolean }
@@ -690,7 +696,8 @@ describe('cancelar_consulta', () => {
   })
 
   it('notifies the next waitlist patient on cancellation', async () => {
-    mockCancelAppointment.mockResolvedValueOnce({ paciente: 'Maria', date: '2026-07-06', time: '09:00' })
+    mockFindAppointmentStatusForCancel.mockResolvedValueOnce({ id: 'appt-abc', status: 'active' })
+    mockCancelAppointment.mockResolvedValueOnce({ paciente: 'Maria', date: '2026-07-06', time: '09:00', originalStatus: 'active' })
     mockGetNextInQueue.mockResolvedValueOnce({ id: 'wl-1', paciente: 'Fila', telefone: '+351900000001', status: 'waiting', createdAt: new Date() })
 
     await agendaTool.handler(call('cancelar_consulta', { consultaId: 'appt-abc' }))
@@ -704,7 +711,8 @@ describe('cancelar_consulta', () => {
       offerId: 'uc-dermatology-miguel-first', unitId: 'uc', specialtyId: 'dermatology',
       professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
     }
-    mockCancelAppointment.mockResolvedValueOnce({ paciente: 'Maria', date: '2026-07-06', time: '09:00', offer })
+    mockFindAppointmentStatusForCancel.mockResolvedValueOnce({ id: 'appt-canonical', status: 'active' })
+    mockCancelAppointment.mockResolvedValueOnce({ paciente: 'Maria', date: '2026-07-06', time: '09:00', offer, originalStatus: 'active' })
     mockGetNextEligibleInQueue.mockResolvedValueOnce(null)
 
     await agendaTool.handler(call('cancelar_consulta', { consultaId: 'appt-canonical' }))
@@ -718,8 +726,9 @@ describe('cancelar_consulta', () => {
       offerId: 'uc-dermatology-miguel-first', unitId: 'uc', specialtyId: 'dermatology',
       professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
     }
+    mockFindAppointmentStatusByDetails.mockResolvedValueOnce({ id: 'appt-details', status: 'active' })
     mockCancelAppointmentByDetails.mockResolvedValueOnce({
-      id: 'appt-details', paciente: 'Maria', date: '2026-07-06', time: '09:00', offer,
+      id: 'appt-details', paciente: 'Maria', date: '2026-07-06', time: '09:00', offer, originalStatus: 'active',
     })
     mockGetNextEligibleInQueue.mockResolvedValueOnce(null)
 
@@ -732,7 +741,7 @@ describe('cancelar_consulta', () => {
   })
 
   it('returns an error when the appointment is not found', async () => {
-    mockCancelAppointment.mockResolvedValueOnce(null)
+    mockFindAppointmentStatusForCancel.mockResolvedValueOnce(null)
     const result = await agendaTool.handler(call('cancelar_consulta', { consultaId: 'missing' })) as { error: string }
     expect(result.error).toContain('não encontrada')
   })

@@ -9,6 +9,9 @@ import {
   cancelAppointment,
   cancelAppointmentByDetails,
   getAppointmentsByPhone,
+  updateAppointmentStatus,
+  findAppointmentStatusForCancel,
+  findAppointmentStatusByDetails,
 } from '@repositories/appointment.repository'
 import {
   consumeReturnGrantAndCreateAppointment,
@@ -41,6 +44,10 @@ import { quoteActiveOfferBySelection, type OfferQuote } from '@services/operatio
 import { selectWaitlistReplacement } from '@services/waitlist-replacement.service'
 import { matchesCatalogFilter, isExactCatalogMatch } from '@utils/catalog-text-matcher'
 import { env } from '../env'
+import {
+  createPaymentForAppointment,
+  cancelPaymentForAppointment,
+} from '@services/payment/payment.service'
 
 function redactPatient(paciente: string): string {
   return paciente ? 'redacted' : 'unknown'
@@ -673,13 +680,19 @@ async function createReservationRecord(
     }
   }
 
+  const paymentConfig = call.tenantConfig?.payment
+  const needsPayment = paymentConfig?.enabled && paymentConfig?.mandatory
   const reservation = buildAppointmentReservation(input, slotId, noShowScore, quote)
 
   try {
     const created = isReturnEligible
       ? // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- guarded above
         await createReturnEligibleReservation(call, input, input.telefone!, quote, reservation)
-      : await createAppointment(reservation)
+      : await createAppointment({
+          ...reservation,
+          // create directly as pending_payment when payment is mandatory — no race condition window
+          ...(needsPayment ? { initialStatus: 'pending_payment' as const } : {}),
+        })
     return { consultaId: created.id, shortCode: created.shortCode }
   } catch (error) {
     return mapReservationError(error, input)
@@ -872,7 +885,6 @@ async function handleReservarConsulta(
   const today = new Date().toISOString().slice(0, 10)
   const existentes = effectiveInput.telefone
     ? await getAppointmentsByPhone(effectiveInput.telefone, effectiveInput.tenantSlug, {
-        status: 'active',
         dateFrom: today,
       })
     : []
@@ -906,6 +918,46 @@ async function handleReservarConsulta(
   }
   const { consultaId, shortCode } = reservationResult
 
+  // Payment gate — create directly as pending_payment when mandatory to eliminate race condition
+  const paymentConfig = call.tenantConfig?.payment
+  if (paymentConfig?.enabled && paymentConfig?.mandatory) {
+    try {
+      const paymentResult = await createPaymentForAppointment({
+        tenantSlug: call.tenantSlug,
+        appointmentId: consultaId,
+        paymentConfig,
+        amountCents: quote.patientPriceCents,
+        ...(effectiveInput.telefone ? { customerPhone: effectiveInput.telefone } : {}),
+      })
+      return {
+        sucesso: true,
+        consultaId,
+        status: 'pending_payment',
+        mensagem:
+          'Pré-marcação criada. O horário está reservado por 30 minutos enquanto aguarda pagamento.',
+        pagamento: {
+          checkoutUrl: paymentResult.checkoutUrl,
+          instrucoes: paymentResult.instructions,
+          expira_em_minutos: paymentConfig.expiryMinutes ?? 30,
+        },
+        instrucao_assistente: paymentResult.checkoutUrl
+          ? `Partilha este link de pagamento com o paciente: ${paymentResult.checkoutUrl}. A consulta SÓ fica confirmada após o pagamento ser concluído. NUNCA digas que a consulta está confirmada antes do pagamento.`
+          : `Partilha estas instruções de pagamento com o paciente: ${paymentResult.instructions}. A consulta SÓ fica confirmada após o pagamento ser efectuado. NUNCA digas que a consulta está confirmada antes do pagamento.`,
+      }
+    } catch (err) {
+      logger.error(
+        { event: 'payment.create_failed', consultaId, tenantSlug: call.tenantSlug, err },
+        'Payment creation failed — cancelling appointment',
+      )
+      await updateAppointmentStatus(consultaId, call.tenantSlug, 'cancelled')
+      return {
+        error: 'PAYMENT_UNAVAILABLE',
+        mensagem:
+          'Não foi possível iniciar o pagamento. O horário foi libertado. Tente novamente em breve.',
+      }
+    }
+  }
+
   await persistReservedJourney(call, effectiveInput.telefone, effectiveInput.especialidade)
 
   notifyReservationSideEffects(call, effectiveInput, consultaId, shortCode, quote, noShowScore)
@@ -928,19 +980,47 @@ async function handleCancelarConsulta(
     return { error: 'Forneça consultaId OU (paciente + data + hora) para cancelar' }
   }
 
-  // SEC-AUD-001: cancelar_consulta afecta o registo de outro paciente — exige a mesma
-  // verificação de identidade (OTP) que reservar_consulta/consultar_minhas_consultas. O
-  // telefone resolvido (arg ou sessão já verificada) é aplicado como filtro atómico na
-  // própria query de cancelamento, para que só a consulta desse telefone possa ser cancelada.
+  // SEC-AUD-001: mesmo gate OTP que reservar_consulta — telefone verificado aplicado como filtro atómico.
   const otpGate = await ensureOtpGateForReservation(call, telefoneArg)
-  if ('error' in otpGate) {
-    return otpGate
+  if ('error' in otpGate) return otpGate
+
+  // STEP 1: lookup status BEFORE any write — avoids cancel-then-revert anti-pattern
+  let preStatus: { id: string; status: string } | null = null
+  if (consultaId) {
+    preStatus = await findAppointmentStatusForCancel(consultaId, tenantSlug, otpGate.telefone)
+  } else if (paciente && data && hora) {
+    preStatus = await findAppointmentStatusByDetails(
+      paciente,
+      data,
+      hora,
+      tenantSlug,
+      otpGate.telefone,
+    )
   }
 
+  if (!preStatus) return { error: 'Consulta não encontrada ou já cancelada.' }
+
+  // STEP 2: decision tree based on status + tenant payment config
+  const tenantHasPayment = call.tenantConfig?.payment?.enabled
+  if (preStatus.status === 'active' && tenantHasPayment) {
+    return {
+      error: 'PAYMENT_CONFIRMED',
+      mensagem:
+        'Esta consulta já tem pagamento confirmado. Para cancelar, contacte diretamente a clínica ou o serviço de apoio ao cliente.',
+      instrucao_assistente:
+        'Informa o paciente que a consulta foi paga e só pode ser cancelada pelo administrativo. Fornece o contacto da clínica se disponível.',
+    }
+  }
+  if (!['active', 'pending_payment'].includes(preStatus.status)) {
+    return { error: 'Consulta não encontrada ou já cancelada.' }
+  }
+
+  // STEP 3: atomic cancel
   let cancelled: {
     paciente: string
     date: string
     time: string
+    originalStatus: 'active' | 'pending_payment'
     offer?: {
       offerId: string
       unitId: string
@@ -957,7 +1037,10 @@ async function handleCancelarConsulta(
     if (res) cancelled = res
   }
 
+  // Race condition guard: appointment changed between lookup and cancel
   if (!cancelled) return { error: 'Consulta não encontrada ou já cancelada.' }
+
+  const wasPendingPayment = cancelled.originalStatus === 'pending_payment'
 
   // Notify next patient in waitlist for this date
   const next = await selectWaitlistReplacement(tenantSlug, cancelled)
@@ -975,6 +1058,18 @@ async function handleCancelarConsulta(
   }
 
   const waitlistNote = next ? ` ${next.paciente} da lista de espera foi notificado.` : ''
+
+  if (wasPendingPayment) {
+    // GAP-07: use preStatus.id (MongoDB _id) since Payment stores appointmentId as ObjectId
+    cancelPaymentForAppointment(tenantSlug, preStatus.id).catch((err: unknown) =>
+      logger.error({ err }, 'Failed to cancel payment record on appointment cancel'),
+    )
+    return {
+      sucesso: true,
+      mensagem: `Marcação de ${cancelled.paciente} em ${cancelled.date} às ${cancelled.time} cancelada. O pagamento não foi processado e o horário foi libertado sem encargos.${waitlistNote}`,
+    }
+  }
+
   return {
     sucesso: true,
     mensagem: `Consulta de ${cancelled.paciente} em ${cancelled.date} às ${cancelled.time} foi cancelada. O horário está disponível novamente.${waitlistNote}`,

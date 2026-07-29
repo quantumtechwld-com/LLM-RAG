@@ -201,6 +201,9 @@ interface BookingState {
   attempted: boolean
   /** Alguma invocação de `reservar_consulta` devolveu `sucesso:true` com um `consultaId` real. */
   confirmed: boolean
+  /** true quando a reserva está em pending_payment — o LLM deve partilhar o link; a guardrail
+   * não substitui o texto (que contém o checkoutUrl), mas bloqueia falsas confirmações. */
+  paymentPending?: boolean
   /** Mensagem determinística (já construída pela tool, com dados reais) da reserva confirmada — usada
    *  como fallback em português quando `details` não está disponível. */
   message?: string
@@ -320,6 +323,12 @@ function resolveBookingAwareFinalText(
   }
   if (bookingState.confirmed && bookingState.message) {
     return bookingState.message
+  }
+  if (bookingState.paymentPending) {
+    if (!looksLikeUnverifiedBookingConfirmation(llmText)) return llmText
+    return detectedLanguage === 'en'
+      ? 'Your appointment slot is reserved and awaiting payment. Please complete the payment to confirm your booking.'
+      : 'A sua pré-marcação está pendente de pagamento. Complete o pagamento para confirmar a consulta.'
   }
   if (looksLikeUnverifiedBookingConfirmation(llmText)) {
     return bookingState.lastError
@@ -479,14 +488,19 @@ async function* chunkGenerator(
           typeof r.consultaId === 'string' &&
           typeof r.mensagem === 'string'
         ) {
-          currentBookingState.confirmed = true
-          currentBookingState.message = r.mensagem
-          if (r.detalhes) currentBookingState.details = r.detalhes
-          currentBookingState.warnings = {
-            ...(r.aviso_consulta_existente?.quantidade
-              ? { existingCount: r.aviso_consulta_existente.quantidade }
-              : {}),
-            ...(r.aviso_risco?.nivel === 'Alto' ? { highNoShowRisk: true } : {}),
+          // pending_payment: slot reserved but not confirmed — preserve LLM text (has checkoutUrl)
+          if ((r as { status?: string }).status === 'pending_payment') {
+            currentBookingState.paymentPending = true
+          } else {
+            currentBookingState.confirmed = true
+            currentBookingState.message = r.mensagem
+            if (r.detalhes) currentBookingState.details = r.detalhes
+            currentBookingState.warnings = {
+              ...(r.aviso_consulta_existente?.quantidade
+                ? { existingCount: r.aviso_consulta_existente.quantidade }
+                : {}),
+              ...(r.aviso_risco?.nivel === 'Alto' ? { highNoShowRisk: true } : {}),
+            }
           }
         } else {
           currentBookingState.lastError =

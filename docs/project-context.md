@@ -1,6 +1,6 @@
 # demo-engine — Context Package
 
-> **Última actualização:** 2026-07-22 | Mantido por: `@knowledge-manager`
+> **Última actualização:** 2026-07-29 | Mantido por: `@knowledge-manager`
 > Este ficheiro é o **ponto de entrada de contexto** para todos os agentes e engenheiros.
 > A contagem de testes abaixo é a **fonte canónica** do projecto — outros documentos (`START-HERE.md`, `FEATURES.md`, `TESTING.md`, `DEPLOYMENT.md`, `STABILIZATION-GAPS.md`) devem referenciar este ficheiro em vez de repetir o número, para evitar desactualização espalhada.
 
@@ -116,7 +116,7 @@ log estruturado (`event: 'origin.rejected'`) para observabilidade. Detalhe compl
 ## Stack de Testes (deve estar verde antes de qualquer commit)
 
 ```bash
-cd server && npx vitest run          # gate pré-deploy 2026-07-25: 49 ficheiros, 946 testes, 0 falhas
+cd server && npx vitest run          # 2026-07-29: 51 ficheiros, 974 testes, 0 falhas (inclui módulo de pagamento)
 cd server && npx tsc --noEmit        # 0 erros
 cd client && npx tsc --noEmit        # 0 erros
 npx tsc --project tsconfig.e2e.json --noEmit  # 0 erros E2E
@@ -239,7 +239,7 @@ Antes de qualquer chamada ao LLM, o guardrail classifica a mensagem e determina 
 | [ADR-009](adr/009-rag-catalog-knowledge-sources.md) | 6 fontes de conhecimento RAG/Catálogo + regra de fronteira (factos operacionais vs. conteúdo narrativo) | Accepted |
 | [ADR-010](adr/010-dashboard-architecture.md) | Dashboard admin padrão engine-level: Recharts + TanStack Table + sidebar + registo de widgets config-driven | Accepted |
 | [ADR-011](adr/011-google-calendar-per-professional.md) | Integração Google Calendar por profissional (OAuth2), best-effort, minimização GDPR no título do evento | Accepted |
-| [ADR-012](adr/012-payment-provider-adapter.md) | Módulo de pagamento engine-level via Payment Provider Adapter (multi-PSP, multi-país, refund-ready) | Proposed |
+| [ADR-012](adr/012-payment-provider-adapter.md) | Módulo de pagamento engine-level via Payment Provider Adapter (multi-PSP, multi-país, refund-ready) | **Accepted** (Stripe implementado 2026-07-29) |
 
 ---
 
@@ -355,6 +355,68 @@ Antes de qualquer chamada ao LLM, o guardrail classifica a mensagem e determina 
   ADR-004, hybrid search, reranking, RAG eval/golden-set) mapeado como plano pendente em
   `/memories/repo/demo-engine-roadmap.md`. Ver
   [FEATURES.md](FEATURES.md#f28--injecção-determinística-de-preço--vocabulário-alargado-2026-07-25).
+
+---
+
+## Módulo de Pagamento — Estado 2026-07-29
+
+### O que está implementado (Sprint 1 — código em produção, feature OFF)
+
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| `TenantPaymentConfig` em `shared/types.ts` | `shared/types.ts` | ✅ |
+| `PaymentProviderAdapter` interface | `services/payment/provider.interface.ts` | ✅ |
+| Stripe adapter (MB WAY, Multibanco, Pix, Cartão) | `services/payment/stripe.adapter.ts` | ✅ |
+| Payment registry (lazy init) | `services/payment/registry.ts` | ✅ |
+| Payment service (checkout, webhook, refund, expiry, cancel) | `services/payment/payment.service.ts` | ✅ |
+| Payment model + índices | `models/payment.model.ts` | ✅ |
+| Payment repository | `repositories/payment.repository.ts` | ✅ |
+| Payment routes (webhook + admin refund) | `routes/payment.route.ts` | ✅ |
+| `pending_payment` no `AppointmentStatus` | `models/appointment.model.ts` | ✅ |
+| Índice slot renomeado (`uniq_bookable_*`) | `models/appointment.model.ts` | ✅ GAP-26 |
+| `isSlotBooked` + `getBookedSlotIds` incluem `pending_payment` | `repositories/appointment.repository.ts` | ✅ |
+| `cancelAppointment` check-before-cancel com mensagem por estado | `tools/agenda.tool.ts` | ✅ |
+| `reservar_consulta` cria `pending_payment` + checkout | `tools/agenda.tool.ts` | ✅ |
+| `llm.service.ts` — branch `paymentPending` anti-alucinação | `services/llm.service.ts` | ✅ GAP-03 |
+| Rate limiter dedicado para webhook | `app.ts` | ✅ GAP-13 |
+| `APP_BASE_URL` em `env.ts` (engine-level) | `env.ts` | ✅ PAY-005 |
+| Aviso startup Stripe secrets em produção | `env.ts` | ✅ PAY-003 |
+| Terminal status guard no webhook (PAY-002) | `payment.service.ts` | ✅ |
+| `cancelPaymentForAppointment` (GAP-07) | `payment.service.ts` | ✅ |
+| Script PM2 cron de expiração | `scripts/expire-payments.ts` | ✅ TASK-09 / DB-005 |
+| Orphan appointment fallback no cron | `scripts/expire-payments.ts` | ✅ DB-006 |
+| PM2 entry `demo-engine-payment-expiry` | `deploy/ecosystem.config.cjs` | ✅ |
+| Integration test do ciclo completo (13 testes) | `tests/integration/payment-cycle.integration.test.ts` | ✅ Passo 3 protocolo |
+
+### Pendente (Sprint 2 — não bloqueante para o código ir a produção)
+
+| Item | Descrição |
+|---|---|
+| **TASK-07/08** | Admin UI — tab "Pagamentos" no `AdminPage.tsx` + rotas admin de listagem |
+| **GAP-09** | `expireStalePayments` notificar waitlist após expirar slot (cron já existe, falta chamar `selectWaitlistReplacement`) |
+| **GAP-10** | `consultar_minhas_consultas` mostrar `pending_payment` com data de expiração |
+| **TASK-10** | Activar tenant `cmp` — adicionar bloco `"payment"` ao `config.json` no VPS + configurar `STRIPE_WEBHOOK_SECRET` |
+
+### Pré-requisitos antes do primeiro deploy
+
+- [ ] Criar conta Stripe em stripe.com e obter `sk_live_*` + `whsec_*`
+- [ ] Configurar `STRIPE_SECRET_KEY` e `STRIPE_WEBHOOK_SECRET` no `.env` do VPS
+- [ ] Após deploy: `mongosh --eval 'db.appointments.dropIndex("uniq_active_appointment_slot_per_tenant")'`
+- [ ] Reviews ainda pendentes: **`@code-reviewer`** + **`@knowledge-manager`** + Engineering Manager sign-off
+
+### Reviews concluídos
+
+| Review | Estado | Issues resolvidos |
+|---|---|---|
+| Security Engineer | ✅ Concluído 2026-07-29 | PAY-001 a PAY-009 (todos) |
+| Database Engineer | ✅ Concluído 2026-07-29 | DB-001, DB-005, DB-006 (todos críticos/altos) |
+| Code Reviewer | ✅ Concluído 2026-07-29 | PAY-001 (crítico) a PAY-010 (todos) |
+
+---
+
+### Adições confirmadas em 2026-07-29
+
+- **Módulo de Pagamento — Sprint 1 (ADR-012, Stripe adapter)** — implementação completa do ciclo `pending_payment → checkout → webhook → active → refund/cancel`. Provider Stripe suporta MB WAY, Multibanco (Portugal), Pix (Brasil) e cartão (global). Feature off por defeito — activada por tenant via `config.payment.enabled`. Passa o Protocolo de Auditoria Pré-Implementação completo (tsc + grep + 13 integration tests). Todos os issues de Security Engineer (9) e Database Engineer (críticos/altos) resolvidos. Script PM2 de expiração (`expire-payments.ts`) criado seguindo padrão Incidente 2. Índice MongoDB renomeado para `uniq_bookable_appointment_slot_per_tenant` (GAP-26) para evitar `IndexKeySpecsConflict` no deploy. 51 ficheiros de teste, 974 testes, 0 falhas.
 
 ---
 

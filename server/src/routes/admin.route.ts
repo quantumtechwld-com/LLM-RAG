@@ -56,17 +56,18 @@ import {
 } from '@services/professional-absence.service'
 import { paginationQueryFields, resolvePagination } from '@core/pagination'
 
-const VALID_STATUSES = ['active', 'attended', 'no_show', 'cancelled'] as const
+const QUERY_STATUSES = ['active', 'attended', 'no_show', 'cancelled', 'pending_payment'] as const
+const UPDATE_STATUSES = ['active', 'attended', 'no_show', 'cancelled'] as const
 
 const AppointmentsQuerySchema = z.object({
   dateFrom: z.string().optional(),
   dateTo: z.string().optional(),
-  status: z.enum(VALID_STATUSES).optional(),
+  status: z.enum(QUERY_STATUSES).optional(),
   ...paginationQueryFields,
 })
 
 const UpdateAppointmentStatusBodySchema = z.object({
-  status: z.enum(VALID_STATUSES),
+  status: z.enum(UPDATE_STATUSES),
   notify: z.boolean().optional(),
 })
 
@@ -179,14 +180,12 @@ router.get(
     const tenant = req.params['tenant'] ?? ''
     const query = AppointmentsQuerySchema.safeParse(req.query)
     if (!query.success) {
-      res
-        .status(400)
-        .json({
-          error: {
-            code: 'BAD_REQUEST',
-            message: `status inválido. Valores aceites: ${VALID_STATUSES.join(', ')}`,
-          },
-        })
+      res.status(400).json({
+        error: {
+          code: 'BAD_REQUEST',
+          message: `status inválido. Valores aceites: ${QUERY_STATUSES.join(', ')}`,
+        },
+      })
       return
     }
 
@@ -215,14 +214,12 @@ router.patch(
     const id = req.params['id'] ?? ''
     const body = UpdateAppointmentStatusBodySchema.safeParse(req.body)
     if (!body.success) {
-      res
-        .status(400)
-        .json({
-          error: {
-            code: 'BAD_REQUEST',
-            message: `status obrigatório. Valores aceites: ${VALID_STATUSES.join(', ')}`,
-          },
-        })
+      res.status(400).json({
+        error: {
+          code: 'BAD_REQUEST',
+          message: `status obrigatório. Valores aceites: ${UPDATE_STATUSES.join(', ')}`,
+        },
+      })
       return
     }
 
@@ -231,14 +228,12 @@ router.patch(
     if (status === 'cancelled') {
       const cancelled = await cancelAppointment(id, tenant)
       if (!cancelled) {
-        res
-          .status(404)
-          .json({
-            error: {
-              code: 'NOT_FOUND',
-              message: `Consulta ${id} não encontrada para o tenant ${tenant}`,
-            },
-          })
+        res.status(404).json({
+          error: {
+            code: 'NOT_FOUND',
+            message: `Consulta ${id} não encontrada para o tenant ${tenant}`,
+          },
+        })
         return
       }
       if (notify && cancelled.telefone) {
@@ -265,14 +260,12 @@ router.patch(
         ? await markAppointmentAttended(id, tenant, actor)
         : await updateAppointmentStatus(id, tenant, status)
     if (!updated) {
-      res
-        .status(404)
-        .json({
-          error: {
-            code: 'NOT_FOUND',
-            message: `Consulta ${id} não encontrada para o tenant ${tenant}`,
-          },
-        })
+      res.status(404).json({
+        error: {
+          code: 'NOT_FOUND',
+          message: `Consulta ${id} não encontrada para o tenant ${tenant}`,
+        },
+      })
       return
     }
 
@@ -305,14 +298,12 @@ router.get(
     const tenant = req.params['tenant'] ?? ''
     const query = AvailableSlotsQuerySchema.safeParse(req.query)
     if (!query.success) {
-      res
-        .status(400)
-        .json({
-          error: {
-            code: 'BAD_REQUEST',
-            message: query.error.issues[0]?.message ?? 'Parâmetros inválidos.',
-          },
-        })
+      res.status(400).json({
+        error: {
+          code: 'BAD_REQUEST',
+          message: query.error.issues[0]?.message ?? 'Parâmetros inválidos.',
+        },
+      })
       return
     }
 
@@ -333,14 +324,12 @@ router.post(
     const tenant = req.params['tenant'] ?? ''
     const body = CreateManualAppointmentBodySchema.safeParse(req.body)
     if (!body.success) {
-      res
-        .status(400)
-        .json({
-          error: {
-            code: 'BAD_REQUEST',
-            message: body.error.issues[0]?.message ?? 'Dados de consulta inválidos.',
-          },
-        })
+      res.status(400).json({
+        error: {
+          code: 'BAD_REQUEST',
+          message: body.error.issues[0]?.message ?? 'Dados de consulta inválidos.',
+        },
+      })
       return
     }
 
@@ -373,14 +362,12 @@ router.patch(
     const id = req.params['id'] ?? ''
     const body = RescheduleAppointmentBodySchema.safeParse(req.body)
     if (!body.success) {
-      res
-        .status(400)
-        .json({
-          error: {
-            code: 'BAD_REQUEST',
-            message: body.error.issues[0]?.message ?? 'Dados de reagendamento inválidos.',
-          },
-        })
+      res.status(400).json({
+        error: {
+          code: 'BAD_REQUEST',
+          message: body.error.issues[0]?.message ?? 'Dados de reagendamento inválidos.',
+        },
+      })
       return
     }
 
@@ -461,14 +448,12 @@ router.delete(
 
     const cancelled = await cancelWaitlistEntry(tenant, id)
     if (!cancelled) {
-      res
-        .status(404)
-        .json({
-          error: {
-            code: 'NOT_FOUND',
-            message: `Entrada ${id} não encontrada ou já não está activa.`,
-          },
-        })
+      res.status(404).json({
+        error: {
+          code: 'NOT_FOUND',
+          message: `Entrada ${id} não encontrada ou já não está activa.`,
+        },
+      })
       return
     }
 
@@ -501,27 +486,23 @@ router.post(
     const id = req.params['id'] ?? ''
     const body = NotifyWaitlistBodySchema.safeParse(req.body)
     if (!body.success) {
-      res
-        .status(400)
-        .json({
-          error: {
-            code: 'BAD_REQUEST',
-            message: body.error.issues[0]?.message ?? 'Dados inválidos.',
-          },
-        })
+      res.status(400).json({
+        error: {
+          code: 'BAD_REQUEST',
+          message: body.error.issues[0]?.message ?? 'Dados inválidos.',
+        },
+      })
       return
     }
 
     const entry = await getWaitlistEntryById(tenant, id)
     if (!entry || entry.status === 'booked' || entry.status === 'cancelled') {
-      res
-        .status(404)
-        .json({
-          error: {
-            code: 'NOT_FOUND',
-            message: `Entrada ${id} não encontrada ou já não está activa.`,
-          },
-        })
+      res.status(404).json({
+        error: {
+          code: 'NOT_FOUND',
+          message: `Entrada ${id} não encontrada ou já não está activa.`,
+        },
+      })
       return
     }
 
@@ -608,6 +589,11 @@ router.delete(
       deletePatientProfile(normalized, tenant),
       WaitlistModel.deleteMany({ ...tenantFilter, telefone: { $regex: phoneRegex } }),
       FeedbackModel.deleteMany({ ...tenantFilter, question: { $regex: phoneRegex } }),
+      // GAP-16: PaymentModel records are intentionally NOT deleted here.
+      // Legal basis: RGPD Art. 17(3)(b) — retention required for compliance with a legal obligation
+      // (Código Comercial Art. 40 — 10-year fiscal retention obligation for financial records).
+      // Sprint 2 mitigation: pseudonymise the telefone field in Payment records (replace with
+      // a hashed token) so financial data is retained without linking back to the data subject.
     ])
 
     // Expurge phone from session messages (best-effort)
@@ -667,27 +653,23 @@ router.post(
     const tenant = req.params['tenant'] ?? ''
     const body = CreateUserBodySchema.safeParse(req.body)
     if (!body.success) {
-      res
-        .status(400)
-        .json({
-          error: {
-            code: 'BAD_REQUEST',
-            message: `nome, email válido e role (${ADMIN_USER_ROLES.join('|')}) são obrigatórios`,
-          },
-        })
+      res.status(400).json({
+        error: {
+          code: 'BAD_REQUEST',
+          message: `nome, email válido e role (${ADMIN_USER_ROLES.join('|')}) são obrigatórios`,
+        },
+      })
       return
     }
 
     const existing = await findUserByEmail(tenant, body.data.email)
     if (existing) {
-      res
-        .status(409)
-        .json({
-          error: {
-            code: 'CONFLICT',
-            message: 'Já existe um utilizador com este email para este tenant.',
-          },
-        })
+      res.status(409).json({
+        error: {
+          code: 'CONFLICT',
+          message: 'Já existe um utilizador com este email para este tenant.',
+        },
+      })
       return
     }
 
@@ -712,11 +694,9 @@ router.patch(
     const id = req.params['id'] ?? ''
     const body = UpdateUserBodySchema.safeParse(req.body)
     if (!body.success) {
-      res
-        .status(400)
-        .json({
-          error: { code: 'BAD_REQUEST', message: 'role, active e/ou name devem ser fornecidos' },
-        })
+      res.status(400).json({
+        error: { code: 'BAD_REQUEST', message: 'role, active e/ou name devem ser fornecidos' },
+      })
       return
     }
 
@@ -734,14 +714,12 @@ router.patch(
       ((body.data.role !== undefined && body.data.role !== 'super_admin') ||
         body.data.active === false)
     if (losesActiveSuperAdmin && (await countActiveSuperAdmins(tenant)) <= 1) {
-      res
-        .status(409)
-        .json({
-          error: {
-            code: 'CONFLICT',
-            message: 'Não é possível remover o último super_admin activo do tenant.',
-          },
-        })
+      res.status(409).json({
+        error: {
+          code: 'CONFLICT',
+          message: 'Não é possível remover o último super_admin activo do tenant.',
+        },
+      })
       return
     }
 
@@ -780,14 +758,12 @@ router.delete(
       target.active &&
       (await countActiveSuperAdmins(tenant)) <= 1
     ) {
-      res
-        .status(409)
-        .json({
-          error: {
-            code: 'CONFLICT',
-            message: 'Não é possível remover o último super_admin activo do tenant.',
-          },
-        })
+      res.status(409).json({
+        error: {
+          code: 'CONFLICT',
+          message: 'Não é possível remover o último super_admin activo do tenant.',
+        },
+      })
       return
     }
 
@@ -884,28 +860,24 @@ router.post(
     const tenant = req.params['tenant'] ?? ''
     const body = CreateAbsenceBodySchema.safeParse(req.body)
     if (!body.success) {
-      res
-        .status(400)
-        .json({
-          error: {
-            code: 'BAD_REQUEST',
-            message: body.error.issues[0]?.message ?? 'Dados de ausência inválidos.',
-          },
-        })
+      res.status(400).json({
+        error: {
+          code: 'BAD_REQUEST',
+          message: body.error.issues[0]?.message ?? 'Dados de ausência inválidos.',
+        },
+      })
       return
     }
 
     const catalog = await getOperationalCatalog(tenant)
     const professional = catalog?.professionals.find((p) => p.id === body.data.professionalId)
     if (!professional) {
-      res
-        .status(404)
-        .json({
-          error: {
-            code: 'NOT_FOUND',
-            message: `Profissional ${body.data.professionalId} não encontrado no catálogo.`,
-          },
-        })
+      res.status(404).json({
+        error: {
+          code: 'NOT_FOUND',
+          message: `Profissional ${body.data.professionalId} não encontrado no catálogo.`,
+        },
+      })
       return
     }
 
@@ -957,14 +929,12 @@ router.delete(
 
     const removed = await removeProfessionalAbsence(tenant, id)
     if (!removed) {
-      res
-        .status(404)
-        .json({
-          error: {
-            code: 'NOT_FOUND',
-            message: `Ausência ${id} não encontrada para o tenant ${tenant}.`,
-          },
-        })
+      res.status(404).json({
+        error: {
+          code: 'NOT_FOUND',
+          message: `Ausência ${id} não encontrada para o tenant ${tenant}.`,
+        },
+      })
       return
     }
 

@@ -1,9 +1,9 @@
 # Features — Inventário Completo
 
-## Estado do sistema (actualizado 2026-07-22)
+## Estado do sistema (actualizado 2026-07-29)
 
 **Stack:** Node.js 20 + TypeScript + Express + MongoDB + React 18 + Vite
-**Testes:** ver contagem actual em [project-context.md](project-context.md) (fonte canónica — confirmado 2026-07-22: 45 ficheiros, 772 testes, 0 falhas)
+**Testes:** ver contagem actual em [project-context.md](project-context.md) (fonte canónica — confirmado 2026-07-29: 51 ficheiros, 974 testes, 0 falhas)
 **TypeScript:** 0 erros (server + client)
 **Produção:** `demo.quantumtechwld.com` (HostGator VPS)
 
@@ -343,6 +343,30 @@ reformulação de query conversacional, ausência de injecção determinística 
 em produção concluído no mesmo dia. Restante (query rewriting, desacoplar `topK`, hybrid
 search/reranking, RAG eval) mapeado como plano pendente em
 `/memories/repo/demo-engine-roadmap.md`. Ver [project-context.md](project-context.md).
+
+---
+
+### F29 — Módulo de Pagamento — Sprint 1 (2026-07-29)
+
+| Componente | Ficheiro | Estado |
+|---|---|---|
+| `TenantPaymentConfig` em `shared/types.ts` | `shared/types.ts` | ✅ |
+| `PaymentProviderAdapter` interface (PSP-agnóstica) | `services/payment/provider.interface.ts` | ✅ |
+| `StripeAdapter` — MB WAY, Multibanco (PT), Pix (BR), Cartão (global) | `services/payment/stripe.adapter.ts` | ✅ |
+| Payment registry com lazy init (sem crash se secrets não configurados) | `services/payment/registry.ts` | ✅ |
+| `payment.service.ts` — checkout, webhook, refund, cancel, expiry | `services/payment/payment.service.ts` | ✅ |
+| `PaymentModel` com `PaymentStatus` completo (8 estados) | `models/payment.model.ts` | ✅ |
+| `appointment.model.ts` — status `pending_payment` + índice renomeado (GAP-26) | `models/appointment.model.ts` | ✅ |
+| `reservar_consulta` cria appointment como `pending_payment` + retorna checkout | `tools/agenda.tool.ts` | ✅ |
+| `cancelar_consulta` check-before-cancel com mensagem específica por estado | `tools/agenda.tool.ts` | ✅ |
+| `llm.service.ts` — guardrail `paymentPending` (anti-alucinação) | `services/llm.service.ts` | ✅ |
+| Rate limiter dedicado para webhook (`paymentWebhookLimiter`) | `app.ts` | ✅ |
+| Routers separados: webhook (sem auth) e admin (com auth) | `routes/payment.route.ts` + `app.ts` | ✅ |
+| Script PM2 cron `expire-payments.ts` (a cada 5 min) | `scripts/expire-payments.ts` | ✅ |
+| Novo processo PM2 `demo-engine-payment-expiry` | `deploy/ecosystem.config.cjs` | ✅ |
+| 13 integration tests do ciclo completo | `tests/integration/payment-cycle.integration.test.ts` | ✅ |
+
+**Feature off por defeito** — activada por tenant via `config.payment.enabled = true`. Nenhum tenant activo actualmente. Sprint 2 pendente: Admin UI de pagamentos, `consultar_minhas_consultas` com `pending_payment`, activação do tenant `cmp`.
 
 ---
 

@@ -45,7 +45,7 @@ export interface IAppointment extends Document {
   serviceId?: string
   offerSnapshot?: IAppointmentOfferSnapshot
   commercialSnapshot?: IAppointmentCommercialSnapshot
-  status: 'active' | 'attended' | 'no_show' | 'cancelled'
+  status: 'pending_payment' | 'active' | 'attended' | 'no_show' | 'cancelled'
   attendedAt?: Date
   statusChangedBy?: string
   noShowScore?: number
@@ -101,7 +101,7 @@ const AppointmentSchema = new Schema<IAppointment>(
     commercialSnapshot: { type: AppointmentCommercialSnapshotSchema },
     status: {
       type: String,
-      enum: ['active', 'attended', 'no_show', 'cancelled'],
+      enum: ['pending_payment', 'active', 'attended', 'no_show', 'cancelled'],
       default: 'active',
     },
     attendedAt: { type: Date },
@@ -120,8 +120,9 @@ AppointmentSchema.index(
   { tenantSlug: 1, slotId: 1 },
   {
     unique: true,
-    partialFilterExpression: { status: 'active' },
-    name: 'uniq_active_appointment_slot_per_tenant',
+    // renamed from uniq_active_appointment_slot_per_tenant — partialFilterExpression changed; old index must be dropped manually post-deploy
+    partialFilterExpression: { status: { $in: ['active', 'pending_payment'] } },
+    name: 'uniq_bookable_appointment_slot_per_tenant',
   },
 )
 

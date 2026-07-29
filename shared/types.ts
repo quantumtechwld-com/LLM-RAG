@@ -107,6 +107,20 @@ export interface TenantConfig {
   // to request a public chat token for this tenant. When absent/empty, no origin check is
   // enforced (retrocompatible with existing public-chat tenants using the SPA directly).
   allowedOrigins?: string[]
+  payment?: TenantPaymentConfig
+}
+
+export interface TenantPaymentConfig {
+  enabled: boolean
+  mandatory?: boolean           // when true, reservar_consulta blocks until paid
+  provider: string              // 'stripe' — extensible via registry
+  currency: string              // ISO 4217 — 'EUR' | 'BRL' | 'USD'
+  methods?: string[]            // hints: 'mb_way' | 'multibanco' | 'card' | 'pix'
+  expiryMinutes?: number        // how long slot is held in pending_payment (default 30)
+  refund?: { autoSupported: boolean }
+  stripe?: {
+    amountIncludesIof?: 'never' | 'always'  // Pix IOF handling for non-BR accounts
+  }
 }
 
 // ─── Tool Contract ─────────────────────────────────────────────────────────────

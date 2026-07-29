@@ -25,6 +25,7 @@ import type {
   IAppointmentCommercialSnapshot,
   IAppointmentOfferSnapshot,
 } from '@models/appointment.model'
+import type { TenantConfig } from '@shared/types'
 
 export type ManualAppointmentResult =
   | { ok: true; appointmentId: string }
@@ -68,6 +69,7 @@ export async function listAvailableSlotsForAdmin(
 
 function buildOfferSnapshotAndCommercial(
   quote: NonNullable<Awaited<ReturnType<typeof quoteActiveOffer>>>,
+  tenantConfig?: TenantConfig,
 ): {
   offerSnapshot: IAppointmentOfferSnapshot
   commercialSnapshot: IAppointmentCommercialSnapshot
@@ -86,7 +88,7 @@ function buildOfferSnapshotAndCommercial(
       coveragePercent: quote.insurer?.coveragePercent ?? 0,
       coverageCents: quote.coverageCents,
       patientCopaymentCents: quote.patientPriceCents,
-      currency: 'EUR',
+      currency: tenantConfig?.payment?.currency ?? 'EUR',
       regime: 'private',
       effectiveAt: new Date(),
     },
@@ -102,6 +104,7 @@ function buildOfferSnapshotAndCommercial(
 export async function createManualAppointment(
   tenantSlug: string,
   input: CreateManualAppointmentInput,
+  tenantConfig?: TenantConfig,
 ): Promise<ManualAppointmentResult> {
   const quote = await quoteActiveOffer(tenantSlug, input.offerId)
   const resolved = resolveOfferForReservation(quote)
@@ -123,7 +126,10 @@ export async function createManualAppointment(
     date: input.data,
     time: input.hora,
   })
-  const { offerSnapshot, commercialSnapshot } = buildOfferSnapshotAndCommercial(resolved)
+  const { offerSnapshot, commercialSnapshot } = buildOfferSnapshotAndCommercial(
+    resolved,
+    tenantConfig,
+  )
 
   let appointmentId: string
   let shortCode: string

@@ -1,7 +1,11 @@
 # ADR-012 — Módulo de Pagamento Engine-Level via Payment Provider Adapter
 
 **Date:** 2026-07-23
-**Status:** Proposed (desenho aprovado — implementação futura, nenhum código ainda escrito)
+**Status:** Accepted (Sprint 1 implementado 2026-07-29 — Stripe adapter, MB WAY + Multibanco + Pix + Cartão)
+
+**Sprint 1 entregue:** `PaymentProviderAdapter` + `StripeAdapter` + `payment.service.ts` + ciclo completo `pending_payment → webhook → active → refund/cancel`. 13 integration tests verdes. Security + Database + Code Review concluídos.
+
+**Sprint 2 pendente (feature off):** Admin UI de pagamentos, `consultar_minhas_consultas` com `pending_payment`, activar tenant `cmp` (`TASK-10`).
 
 ---
 
@@ -32,7 +36,8 @@ AppointmentSchema.index(
   {
     unique: true,
     partialFilterExpression: { status: { $in: ['active', 'pending_payment'] } },
-    name: 'uniq_active_appointment_slot_per_tenant',
+    // GAP-26: renamed from uniq_active_appointment_slot_per_tenant to avoid IndexKeySpecsConflict
+    name: 'uniq_bookable_appointment_slot_per_tenant',
   },
 )
 ```
@@ -91,10 +96,10 @@ export interface PaymentProviderAdapter {
 
 ```ts
 // server/src/services/payment/registry.ts
-const registry: Record<string, PaymentProviderAdapter> = {
-  sibs: sibsAdapter,
-  // stripe / mercadopago / outros — adicionados no futuro sem tocar no resto do motor
-}
+// Sprint 1: Stripe implementado (MB WAY, Multibanco, Pix, Cartão)
+// SIBS / Mercado Pago / outros — adicionados quando necessário (zero alterações ao motor)
+const registry: Record<string, PaymentProviderAdapter> = {}
+try { registry['stripe'] = new StripeAdapter() } catch { /* STRIPE_SECRET_KEY not set */ }
 
 export function getPaymentProvider(name: string): PaymentProviderAdapter | undefined {
   return registry[name]
@@ -104,20 +109,22 @@ export function getPaymentProvider(name: string): PaymentProviderAdapter | undef
 ### 4. Configuração por tenant (`configs/<slug>/config.json`)
 
 ```jsonc
+// Sprint 1 — Stripe (Portugal: MB WAY + Multibanco; Brasil: Pix; Global: Cartão)
 "payment": {
   "enabled": true,
   "mandatory": true,
-  "provider": "sibs",
+  "provider": "stripe",
   "currency": "EUR",
-  "methods": ["mbway", "multibanco"],
+  "methods": ["mb_way", "multibanco"],
   "expiryMinutes": 30,
-  "refund": { "autoSupported": false }
+  "refund": { "autoSupported": true }
 }
 ```
 
-Exemplos de outros países usam o mesmo bloco só com valores diferentes (`provider: "mercadopago"`, `currency: "BRL"`, `methods: ["pix","boleto"]` para o Brasil; `provider: "stripe"`, `currency: "GBP"`, `methods: ["card"]` para o Reino Unido) — zero mudança de código do motor entre tenants.
-
-**Fix necessário no código actual:** `appointment-admin.service.ts` tem `currency: 'EUR'` hardcoded em `buildOfferSnapshotAndCommercial()`. Deve passar a ler `config.payment.currency` (fallback `'EUR'` apenas para tenants existentes sem o bloco `payment`, por retrocompatibilidade).
+Exemplo Brasil (mesmo bloco, valores diferentes):
+```jsonc
+"payment": { "provider": "stripe", "currency": "BRL", "methods": ["pix"], "stripe": { "amountIncludesIof": "never" } }
+```
 
 ### 5. Modelo de dados de pagamento — genérico, já preparado para reembolso
 

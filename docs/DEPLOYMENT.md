@@ -290,6 +290,12 @@ mkdir -p /var/log/demo-engine
 pm2 start deploy/ecosystem.config.cjs --env production
 pm2 save    # guardar para arranque automático
 pm2 status  # verificar que está running
+# Esperado: demo-engine (online) + demo-engine-reminders (stopped/cron) + demo-engine-payment-expiry (stopped/cron)
+
+# ⚠️ Após o primeiro deploy com o módulo de pagamento: remover índice MongoDB antigo
+# (ver docs/adr/012-payment-provider-adapter.md — GAP-26)
+# ssh -p <VPS_SSH_PORT> root@<VPS_IP> \
+#   "mongosh \$MONGODB_URI --eval 'db.appointments.dropIndex(\"uniq_active_appointment_slot_per_tenant\")'"
 ```
 
 ---
@@ -340,7 +346,7 @@ node -e "const c=JSON.parse(require('fs').readFileSync('configs/cmp/config.json'
 
 # 2. Testes do servidor verdes
 cd server && npx vitest run
-# Esperado antes de produção: suite completa verde (contagem canónica em docs/project-context.md; confirmado 2026-07-22: 45 ficheiros, 772 testes, 0 falhas)
+# Esperado antes de produção: suite completa verde (contagem canónica em docs/project-context.md; confirmado 2026-07-29: 51 ficheiros, 974 testes, 0 falhas)
 
 # 3. TypeScript sem erros
 cd server && npx tsc --noEmit && cd ../client && npx tsc --noEmit
@@ -471,6 +477,10 @@ TWILIO_ACCOUNT_SID=ACc64379...    # Conta Twilio paga
 TWILIO_AUTH_TOKEN=...             # Novo token (regenerado 2026-07-12)
 TWILIO_SMS_FROM=+13502210335      # Número Twilio (E.164)
 TWILIO_VERIFY_SERVICE_SID=VA10c883...  # Serviço Verify para OTP
+# — Stripe (pagamento) — necessário quando qualquer tenant tiver payment.enabled=true
+# STRIPE_SECRET_KEY=sk_live_...       # Chave Stripe (sk_test_... em sandbox)
+# STRIPE_WEBHOOK_SECRET=whsec_...     # Segredo de assinatura do webhook Stripe
+# APP_BASE_URL=https://demo.quantumtechwld.com  # URL base para success_url/cancel_url do checkout
 ```
 
 ### URLs de produção

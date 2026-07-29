@@ -42,7 +42,8 @@ export function isActiveSlotConflict(error: unknown): boolean {
 
   const message = duplicateKeyError.message ?? ''
   return (
-    message.includes('uniq_active_appointment_slot_per_tenant') ||
+    message.includes('uniq_bookable_appointment_slot_per_tenant') ||
+    message.includes('uniq_active_appointment_slot_per_tenant') || // old name — safe to keep for backward compat during transition
     message.includes('tenantSlug_1_slotId_1') ||
     message.includes('dup key')
   )
@@ -102,11 +103,15 @@ export async function createAppointment(data: {
   noShowScore?: number
   noShowRisk?: NoShowRisk
   noShowFactors?: string[]
+  // when payment is mandatory the appointment must be created directly in pending_payment
+  initialStatus?: 'pending_payment' | 'active'
 }): Promise<{ id: string; shortCode: string }> {
   await AppointmentModel.init()
+  const { initialStatus, ...rest } = data
+  const docData = initialStatus ? { ...rest, status: initialStatus } : rest
   for (let attempt = 1; attempt <= MAX_SHORT_CODE_CREATE_ATTEMPTS; attempt++) {
     try {
-      const doc = await AppointmentModel.create(data)
+      const doc = await AppointmentModel.create(docData)
       return { id: doc._id.toString(), shortCode: doc.shortCode }
     } catch (error) {
       if (isActiveSlotConflict(error)) {
@@ -118,17 +123,24 @@ export async function createAppointment(data: {
       throw error
     }
   }
-  // Inatingível — o loop acima sempre retorna ou lança antes de sair naturalmente.
   throw new Error('createAppointment: número máximo de tentativas de geração de shortCode excedido')
 }
 
 export async function isSlotBooked(tenantSlug: string, slotId: string): Promise<boolean> {
-  const count = await AppointmentModel.countDocuments({ tenantSlug, slotId, status: 'active' })
+  const count = await AppointmentModel.countDocuments({
+    tenantSlug,
+    slotId,
+    status: { $in: ['active', 'pending_payment'] },
+  })
   return count > 0
 }
 
 export async function getBookedSlotIds(tenantSlug: string, date: string): Promise<string[]> {
-  const docs = await AppointmentModel.find({ tenantSlug, date, status: 'active' })
+  const docs = await AppointmentModel.find({
+    tenantSlug,
+    date,
+    status: { $in: ['active', 'pending_payment'] },
+  })
     .select('slotId')
     .lean()
     .exec()
@@ -172,7 +184,7 @@ export async function getAppointmentsByPatient(
   if (filters.status) {
     query['status'] = filters.status
   } else {
-    query['status'] = { $in: ['active', 'attended', 'no_show', 'cancelled'] }
+    query['status'] = { $in: ['active', 'attended', 'no_show', 'cancelled', 'pending_payment'] }
   }
   if (filters.dateFrom) query['date'] = { $gte: filters.dateFrom }
 
@@ -204,7 +216,7 @@ export async function getAppointmentsByPhone(
   if (filters.status) {
     query['status'] = filters.status
   } else {
-    query['status'] = { $in: ['active', 'attended', 'no_show', 'cancelled'] }
+    query['status'] = { $in: ['active', 'attended', 'no_show', 'cancelled', 'pending_payment'] }
   }
   if (filters.dateFrom) query['date'] = { $gte: filters.dateFrom }
 
@@ -274,7 +286,7 @@ export async function listAppointments(
 export async function updateAppointmentStatus(
   appointmentId: string,
   tenantSlug: string,
-  status: 'active' | 'attended' | 'no_show' | 'cancelled',
+  status: 'pending_payment' | 'active' | 'attended' | 'no_show' | 'cancelled',
 ): Promise<boolean> {
   let id: Types.ObjectId
   try {
@@ -301,6 +313,38 @@ export async function getAppointmentStats(tenantSlug: string): Promise<Record<st
   return map
 }
 
+/** Read-only lookup used by cancelAppointment logic to check status BEFORE writing. */
+export async function findAppointmentStatusForCancel(
+  appointmentIdOrShortCode: string,
+  tenantSlug: string,
+  telefone?: string,
+): Promise<{ id: string; status: IAppointment['status'] } | null> {
+  let filter: Record<string, unknown>
+  try {
+    filter = { _id: new Types.ObjectId(appointmentIdOrShortCode), tenantSlug }
+  } catch {
+    filter = { shortCode: appointmentIdOrShortCode, tenantSlug }
+  }
+  if (telefone) filter['telefone'] = telefone
+  const doc = await AppointmentModel.findOne(filter).select('_id status').lean().exec()
+  if (!doc) return null
+  return { id: (doc._id as { toString(): string }).toString(), status: doc.status }
+}
+
+export async function findAppointmentStatusByDetails(
+  paciente: string,
+  date: string,
+  time: string,
+  tenantSlug: string,
+  telefone?: string,
+): Promise<{ id: string; status: IAppointment['status'] } | null> {
+  const filter: Record<string, unknown> = { paciente, date, time, tenantSlug }
+  if (telefone) filter['telefone'] = telefone
+  const doc = await AppointmentModel.findOne(filter).select('_id status').lean().exec()
+  if (!doc) return null
+  return { id: (doc._id as { toString(): string }).toString(), status: doc.status }
+}
+
 export async function cancelAppointment(
   // Aceita o ObjectId de 24 caracteres (uso interno/Admin) OU o shortCode amigável mostrado ao
   // paciente (uso típico via chat, ver agenda.tool.ts::handleCancelarConsulta) — resolvido de
@@ -316,6 +360,7 @@ export async function cancelAppointment(
   paciente: string
   date: string
   time: string
+  originalStatus: 'active' | 'pending_payment'
   telefone?: string
   offer?: {
     offerId: string
@@ -327,10 +372,17 @@ export async function cancelAppointment(
 } | null> {
   let filter: Record<string, unknown>
   try {
-    filter = { _id: new Types.ObjectId(appointmentIdOrShortCode), tenantSlug, status: 'active' }
+    filter = {
+      _id: new Types.ObjectId(appointmentIdOrShortCode),
+      tenantSlug,
+      status: { $in: ['active', 'pending_payment'] },
+    }
   } catch {
-    // Não é um ObjectId válido — trata como shortCode (o formato mostrado ao paciente).
-    filter = { shortCode: appointmentIdOrShortCode, tenantSlug, status: 'active' }
+    filter = {
+      shortCode: appointmentIdOrShortCode,
+      tenantSlug,
+      status: { $in: ['active', 'pending_payment'] },
+    }
   }
   if (telefone) filter['telefone'] = telefone
 
@@ -358,6 +410,7 @@ export async function cancelAppointment(
     paciente: doc.paciente,
     date: doc.date,
     time: doc.time,
+    originalStatus: doc.status as 'active' | 'pending_payment',
     ...(doc.telefone ? { telefone: doc.telefone } : {}),
     ...(offer ? { offer } : {}),
   }
@@ -375,6 +428,7 @@ export async function cancelAppointmentByDetails(
   paciente: string
   date: string
   time: string
+  originalStatus: 'active' | 'pending_payment'
   offer?: {
     offerId: string
     unitId: string
@@ -383,7 +437,13 @@ export async function cancelAppointmentByDetails(
     serviceId: string
   }
 } | null> {
-  const filter: Record<string, unknown> = { paciente, date, time, tenantSlug, status: 'active' }
+  const filter: Record<string, unknown> = {
+    paciente,
+    date,
+    time,
+    tenantSlug,
+    status: { $in: ['active', 'pending_payment'] },
+  }
   if (telefone) filter['telefone'] = telefone
 
   const doc = await AppointmentModel.findOneAndUpdate(
@@ -410,8 +470,26 @@ export async function cancelAppointmentByDetails(
     paciente: doc.paciente,
     date: doc.date,
     time: doc.time,
+    originalStatus: doc.status as 'active' | 'pending_payment',
     ...(offer ? { offer } : {}),
   }
+}
+
+/** DB-006/PAY-003: finds pending_payment appointments older than cutoff with no associated Payment (orphans). */
+export async function findOrphanPendingPaymentAppointments(
+  cutoff: Date,
+): Promise<Array<{ id: string; tenantSlug: string }>> {
+  const docs = await AppointmentModel.find({
+    status: 'pending_payment',
+    createdAt: { $lt: cutoff },
+  })
+    .select('_id tenantSlug')
+    .lean()
+    .exec()
+  return docs.map((d) => ({
+    id: (d._id as { toString(): string }).toString(),
+    tenantSlug: d.tenantSlug,
+  }))
 }
 
 /**

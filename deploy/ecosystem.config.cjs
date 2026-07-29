@@ -68,5 +68,28 @@ module.exports = {
       log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
       merge_logs: true,
     },
+    {
+      // ── Cron job: expiração de pagamentos pendentes (a cada 5 min) ──────────
+      name: 'demo-engine-payment-expiry',
+      script: './server/dist/server/src/scripts/expire-payments.js',
+      cwd: '/home/deploy/demo-engine',
+
+      cron_restart: '*/5 * * * *',
+      autorestart: false,
+      watch: false,
+      instances: 1,
+      exec_mode: 'fork',
+
+      env_production: {
+        NODE_ENV: 'production',
+        PORT: 3001,
+        HOST: '127.0.0.1',
+      },
+
+      error_file: '/var/log/demo-engine/payment-expiry-error.log',
+      out_file:   '/var/log/demo-engine/payment-expiry.log',
+      log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
+      merge_logs: true,
+    },
   ],
 }

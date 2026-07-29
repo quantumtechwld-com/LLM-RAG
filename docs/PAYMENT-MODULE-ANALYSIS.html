@@ -1,0 +1,2194 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Módulo de Pagamento — Levantamento Completo</title>
+  <style>
+    :root {
+      --blue:    #1d4ed8;
+      --blue-lt: #eff6ff;
+      --blue-bd: #bfdbfe;
+      --green:   #15803d;
+      --green-lt:#f0fdf4;
+      --green-bd:#bbf7d0;
+      --amber:   #b45309;
+      --amber-lt:#fffbeb;
+      --amber-bd:#fde68a;
+      --red:     #b91c1c;
+      --red-lt:  #fef2f2;
+      --red-bd:  #fecaca;
+      --gray:    #374151;
+      --gray-lt: #f9fafb;
+      --gray-bd: #e5e7eb;
+      --purple:  #6d28d9;
+      --purple-lt:#f5f3ff;
+      --purple-bd:#ddd6fe;
+      --text:    #111827;
+      --muted:   #6b7280;
+      --border:  #d1d5db;
+      --radius:  8px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      color: var(--text);
+      background: #f3f4f6;
+      line-height: 1.6;
+    }
+
+    /* ── Layout ─────────────────────────────────────── */
+    .page { max-width: 1100px; margin: 0 auto; padding: 32px 24px 80px; }
+
+    /* ── Header ─────────────────────────────────────── */
+    .header {
+      background: linear-gradient(135deg, #1e3a5f 0%, #1d4ed8 100%);
+      color: white;
+      border-radius: 12px;
+      padding: 36px 40px;
+      margin-bottom: 32px;
+    }
+    .header h1 { font-size: 26px; font-weight: 700; margin-bottom: 6px; }
+    .header .meta { font-size: 13px; opacity: .75; display: flex; gap: 20px; flex-wrap: wrap; }
+    .header .meta span { display: flex; align-items: center; gap: 6px; }
+    .badge-header {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: rgba(255,255,255,.15); border-radius: 20px;
+      padding: 4px 12px; font-size: 12px; font-weight: 600;
+      margin-top: 12px;
+    }
+
+    /* ── Section ─────────────────────────────────────── */
+    .section { margin-bottom: 32px; }
+    .section-title {
+      font-size: 18px; font-weight: 700; color: #1e3a5f;
+      border-left: 4px solid var(--blue); padding-left: 12px;
+      margin-bottom: 16px;
+    }
+    .section-sub {
+      font-size: 15px; font-weight: 600; color: var(--gray);
+      margin: 20px 0 10px;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .section-sub::after {
+      content: ''; flex: 1; height: 1px; background: var(--border);
+    }
+
+    /* ── Cards ─────────────────────────────────────── */
+    .card {
+      background: white;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      margin-bottom: 12px;
+    }
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    .card-sm { padding: 14px 16px; }
+    .card-title { font-weight: 600; font-size: 14px; margin-bottom: 6px; color: #1e3a5f; }
+    .card-desc { font-size: 13px; color: var(--muted); line-height: 1.55; }
+
+    /* ── Status badges ─────────────────────────────── */
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 10px; border-radius: 20px; font-size: 12px; font-weight: 600;
+    }
+    .badge-blue   { background: var(--blue-lt);   color: var(--blue);   border: 1px solid var(--blue-bd);   }
+    .badge-green  { background: var(--green-lt);  color: var(--green);  border: 1px solid var(--green-bd);  }
+    .badge-amber  { background: var(--amber-lt);  color: var(--amber);  border: 1px solid var(--amber-bd);  }
+    .badge-red    { background: var(--red-lt);    color: var(--red);    border: 1px solid var(--red-bd);    }
+    .badge-purple { background: var(--purple-lt); color: var(--purple); border: 1px solid var(--purple-bd); }
+    .badge-gray   { background: var(--gray-lt);   color: var(--gray);   border: 1px solid var(--gray-bd);   }
+
+    /* ── Tables ─────────────────────────────────────── */
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { background: #f8fafc; text-align: left; padding: 9px 12px; font-weight: 600; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--border); }
+    td { padding: 9px 12px; border-bottom: 1px solid var(--gray-bd); vertical-align: top; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #fafafa; }
+    .table-wrap { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 16px; }
+
+    /* ── Code blocks ─────────────────────────────────── */
+    pre {
+      background: #0f172a; color: #e2e8f0;
+      border-radius: var(--radius); padding: 16px;
+      font-size: 12.5px; line-height: 1.65;
+      overflow-x: auto; margin: 10px 0;
+      font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+    }
+    pre .comment { color: #64748b; }
+    pre .key     { color: #7dd3fc; }
+    pre .val     { color: #86efac; }
+    pre .str     { color: #fca5a5; }
+    pre .kw      { color: #c4b5fd; }
+    pre .type    { color: #fcd34d; }
+    code {
+      font-family: 'Fira Code', 'Consolas', monospace;
+      background: #f1f5f9; border: 1px solid #e2e8f0;
+      padding: 1px 5px; border-radius: 4px; font-size: 12px; color: #1e293b;
+    }
+
+    /* ── Flow diagrams ─────────────────────────────── */
+    .flow {
+      background: var(--gray-lt); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 20px; margin: 12px 0;
+    }
+    .flow-title {
+      font-size: 13px; font-weight: 700; color: #1e3a5f;
+      margin-bottom: 14px; display: flex; align-items: center; gap: 8px;
+    }
+    .flow-steps { display: flex; flex-direction: column; gap: 6px; }
+    .flow-step {
+      display: flex; align-items: flex-start; gap: 12px;
+    }
+    .flow-step-num {
+      min-width: 24px; height: 24px; border-radius: 50%;
+      background: var(--blue); color: white;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 11px; font-weight: 700; flex-shrink: 0; margin-top: 1px;
+    }
+    .flow-step-num.orange { background: #f97316; }
+    .flow-step-num.green  { background: #16a34a; }
+    .flow-step-num.red    { background: var(--red); }
+    .flow-step-num.gray   { background: #9ca3af; }
+    .flow-step-body { flex: 1; }
+    .flow-step-label { font-weight: 600; font-size: 13px; color: var(--text); }
+    .flow-step-desc  { font-size: 12px; color: var(--muted); margin-top: 1px; }
+    .flow-arrow {
+      text-align: center; color: var(--border);
+      font-size: 18px; line-height: 1; padding-left: 12px;
+      font-weight: 300;
+    }
+    .flow-branch {
+      margin-left: 36px; margin-top: 4px;
+      border-left: 2px solid var(--border); padding-left: 12px;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .flow-branch-item {
+      font-size: 12px; padding: 4px 8px; border-radius: 4px;
+      background: white; border: 1px solid var(--border);
+    }
+    .flow-branch-item.ok    { border-color: var(--green-bd);  background: var(--green-lt);  color: var(--green); }
+    .flow-branch-item.fail  { border-color: var(--red-bd);    background: var(--red-lt);    color: var(--red);   }
+    .flow-branch-item.warn  { border-color: var(--amber-bd);  background: var(--amber-lt);  color: var(--amber); }
+
+    /* ── Alert boxes ─────────────────────────────────── */
+    .alert {
+      border-radius: var(--radius); padding: 14px 16px;
+      margin: 12px 0; font-size: 13px; display: flex; gap: 12px;
+    }
+    .alert-icon { font-size: 18px; flex-shrink: 0; line-height: 1.4; }
+    .alert-body { flex: 1; }
+    .alert-title { font-weight: 700; margin-bottom: 3px; }
+    .alert-blue   { background: var(--blue-lt);   border: 1px solid var(--blue-bd);   color: #1e40af; }
+    .alert-green  { background: var(--green-lt);  border: 1px solid var(--green-bd);  color: #166534; }
+    .alert-amber  { background: var(--amber-lt);  border: 1px solid var(--amber-bd);  color: #92400e; }
+    .alert-red    { background: var(--red-lt);    border: 1px solid var(--red-bd);    color: #991b1b; }
+    .alert-purple { background: var(--purple-lt); border: 1px solid var(--purple-bd); color: #5b21b6; }
+
+    /* ── Sprint plan ─────────────────────────────────── */
+    .task-list { display: flex; flex-direction: column; gap: 8px; }
+    .task {
+      display: flex; align-items: flex-start; gap: 12px;
+      padding: 12px 14px; border-radius: var(--radius);
+      border: 1px solid var(--border); background: white;
+    }
+    .task-tag {
+      font-size: 11px; font-weight: 700; padding: 2px 8px;
+      border-radius: 4px; white-space: nowrap; flex-shrink: 0; margin-top: 2px;
+    }
+    .task-tag.sprint1 { background: #dbeafe; color: #1d4ed8; }
+    .task-tag.sprint2 { background: #d1fae5; color: #065f46; }
+    .task-tag.future  { background: #f3e8ff; color: #6d28d9; }
+    .task-body { flex: 1; }
+    .task-title { font-weight: 600; font-size: 13px; color: var(--text); }
+    .task-desc  { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .task-files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+    .task-file {
+      font-size: 11px; background: #f8fafc; border: 1px solid var(--border);
+      border-radius: 4px; padding: 1px 6px; font-family: monospace; color: #475569;
+    }
+    .task-size {
+      font-size: 11px; font-weight: 600; padding: 2px 8px;
+      border-radius: 4px; background: #fef9c3; color: #854d0e;
+      flex-shrink: 0; margin-top: 2px;
+    }
+
+    /* ── Status lifecycle ─────────────────────────────── */
+    .lifecycle {
+      display: flex; align-items: center; gap: 0;
+      flex-wrap: wrap; margin: 16px 0;
+    }
+    .lifecycle-state {
+      padding: 8px 14px; font-size: 12px; font-weight: 600;
+      border-radius: var(--radius); text-align: center; min-width: 120px;
+    }
+    .lifecycle-arrow {
+      color: var(--border); font-size: 20px; padding: 0 4px; flex-shrink: 0;
+    }
+    .ls-start    { background: #dbeafe; color: #1e40af; border: 1.5px solid #93c5fd; }
+    .ls-pending  { background: #fef3c7; color: #92400e; border: 1.5px solid #fcd34d; }
+    .ls-active   { background: #dcfce7; color: #14532d; border: 1.5px solid #86efac; }
+    .ls-attended { background: #d1fae5; color: #064e3b; border: 1.5px solid #6ee7b7; }
+    .ls-cancelled{ background: #fee2e2; color: #7f1d1d; border: 1.5px solid #fca5a5; }
+    .ls-expired  { background: #fce7f3; color: #831843; border: 1.5px solid #f9a8d4; }
+    .ls-noshow   { background: #ffedd5; color: #7c2d12; border: 1.5px solid #fdba74; }
+
+    /* ── Config example ─────────────────────────────── */
+    .config-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin: 12px 0;
+    }
+    .config-card {
+      border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border);
+    }
+    .config-card-header {
+      padding: 10px 14px; font-size: 12px; font-weight: 700;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .config-card-header.pt { background: #e0f2fe; color: #0369a1; }
+    .config-card-header.br { background: #dcfce7; color: #15803d; }
+    .config-card-header.uk { background: #f0fdf4; color: #166534; }
+
+    /* ── TOC ─────────────────────────────────────────── */
+    .toc {
+      background: white; border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 18px 20px; margin-bottom: 28px;
+    }
+    .toc-title { font-weight: 700; font-size: 13px; color: var(--muted); margin-bottom: 10px; text-transform: uppercase; letter-spacing: .05em; }
+    .toc-list  { list-style: none; display: flex; flex-direction: column; gap: 4px; }
+    .toc-list a { font-size: 13px; color: var(--blue); text-decoration: none; }
+    .toc-list a:hover { text-decoration: underline; }
+    .toc-list li { display: flex; align-items: center; gap: 8px; }
+    .toc-num { font-size: 11px; font-weight: 700; color: var(--muted); min-width: 20px; }
+  </style>
+</head>
+<body>
+<div class="page">
+
+  <!-- ═══════════════════════════════════════════════════════
+       HEADER
+  ═══════════════════════════════════════════════════════ -->
+  <div class="header">
+    <h1>💳 Módulo de Pagamento — Levantamento Completo</h1>
+    <div class="meta">
+      <span>📅 2026-07-28</span>
+      <span>📁 demo-engine</span>
+      <span>📄 ADR-012</span>
+    </div>
+    <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+      <span class="badge-header">🔴 Nenhum código implementado</span>
+      <span class="badge-header">⚙️ Engine-level · Multi-tenant · Multi-PSP</span>
+    <span class="badge-header">🎯 Pagamento = feature principal · Depósito sobre patientCopaymentCents · Reembolso = futuro</span>
+    </div>
+  </div>
+
+  <!-- TOC -->
+  <div class="toc">
+    <div class="toc-title">Índice</div>
+    <ul class="toc-list">
+      <li><span class="toc-num">1</span><a href="#baseline">Estado actual (baseline)</a></li>
+      <li><span class="toc-num">2</span><a href="#lifecycle">Ciclo de vida da consulta com pagamento</a></li>
+      <li><span class="toc-num">3</span><a href="#architecture">Arquitectura do módulo</a></li>
+      <li><span class="toc-num">4</span><a href="#config">Configuração por tenant (multi-PSP + depósito)</a></li>
+      <li><span class="toc-num">5</span><a href="#flows">Fluxos detalhados (cliente + servidor)</a></li>
+      <li><span class="toc-num">6</span><a href="#admin">Área de Pagamentos no Admin</a></li>
+      <li><span class="toc-num">7</span><a href="#rules">Regras de negócio</a></li>
+      <li><span class="toc-num">8</span><a href="#impacted">Código existente a alterar</a></li>
+      <li><span class="toc-num">9</span><a href="#sprints">Plano de implementação (sprints)</a></li>
+      <li><span class="toc-num">10</span><a href="#gaps">Análise de lacunas (28 gaps)</a></li>
+      <li><span class="toc-num">11</span><a href="#viability">Viabilidade e confiabilidade</a></li>
+      <li><span class="toc-num">12</span><a href="#deploy">Fluxo de deploy sem regressão + rollback</a></li>
+      <li><span class="toc-num">13</span><a href="#protocol">Protocolo de auditoria pré-implementação (standard)</a></li>
+    </ul>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       1. BASELINE
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="baseline">
+    <div class="section-title">1 · Estado actual (baseline)</div>
+
+    <div class="alert alert-amber">
+      <div class="alert-icon">⚠️</div>
+      <div class="alert-body">
+        <div class="alert-title">Nenhum código de pagamento existe</div>
+        Zero em <code>admin.route.ts</code>, <code>AdminPage.tsx</code>, <code>appointment.model.ts</code> ou <code>configs/cmp/config.json</code>. O ADR-012 define apenas o desenho — está <strong>Proposed, não implementado</strong>.
+      </div>
+    </div>
+
+    <div class="card-grid">
+      <div class="card card-sm">
+        <div class="card-title">appointment.model.ts</div>
+        <div class="card-desc">Status disponíveis hoje:<br>
+          <span class="badge badge-green" style="margin:3px 2px">active</span>
+          <span class="badge badge-blue" style="margin:3px 2px">attended</span>
+          <span class="badge badge-amber" style="margin:3px 2px">no_show</span>
+          <span class="badge badge-gray" style="margin:3px 2px">cancelled</span><br>
+          Sem <code>pending_payment</code>. O índice único de slot só cobre <code>status: 'active'</code>.
+        </div>
+      </div>
+      <div class="card card-sm">
+        <div class="card-title">reservar_consulta</div>
+        <div class="card-desc">Cria consulta directamente em <code>status: 'active'</code>. Sem nenhum passo de cobrança. O <code>commercialSnapshot</code> (preço, seguro, copagamento) é apenas informativo.</div>
+      </div>
+      <div class="card card-sm">
+        <div class="card-title">Admin — tabs existentes</div>
+        <div class="card-desc">
+          dashboard · appointments · waitlist · analytics · feedback · knowledge · patients · absences · users · audit<br><br>
+          <strong>Sem tab "Pagamentos".</strong>
+        </div>
+      </div>
+      <div class="card card-sm">
+        <div class="card-title">configs/cmp/config.json</div>
+        <div class="card-desc">Sem bloco <code>"payment"</code>. O tenant <code>cmp</code> (Grupo Saúde Plus, Portugal) é o primeiro candidato a activar SIBS/MB WAY.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       2. LIFECYCLE
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="lifecycle">
+    <div class="section-title">2 · Ciclo de vida da consulta com pagamento</div>
+
+    <div class="card">
+      <div class="card-title" style="margin-bottom:12px">Diagrama de estados</div>
+
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Sem pagamento (hoje)</div>
+      <div class="lifecycle">
+        <div class="lifecycle-state ls-start">reservar_consulta()</div>
+        <div class="lifecycle-arrow">→</div>
+        <div class="lifecycle-state ls-active">active</div>
+        <div class="lifecycle-arrow">→</div>
+        <div class="lifecycle-state ls-attended">attended</div>
+        <div style="color:var(--border);font-size:12px;padding:0 8px;">ou</div>
+        <div class="lifecycle-state ls-noshow">no_show</div>
+        <div style="color:var(--border);font-size:12px;padding:0 8px;">ou</div>
+        <div class="lifecycle-state ls-cancelled">cancelled</div>
+      </div>
+
+      <div style="font-size:12px;color:var(--muted);margin-bottom:8px;margin-top:16px;">Com pagamento (<code>payment.enabled = true</code>)</div>
+      <div class="lifecycle" style="flex-wrap:wrap;gap:6px;">
+        <div class="lifecycle-state ls-start">reservar_consulta()</div>
+        <div class="lifecycle-arrow">→</div>
+        <div class="lifecycle-state ls-pending">pending_payment<br><span style="font-size:10px;font-weight:400">slot reservado, aguarda PSP</span></div>
+        <div class="lifecycle-arrow">→</div>
+        <div class="lifecycle-state ls-active">active<br><span style="font-size:10px;font-weight:400">webhook paid</span></div>
+        <div class="lifecycle-arrow">→</div>
+        <div class="lifecycle-state ls-attended">attended</div>
+      </div>
+      <div class="lifecycle" style="margin-top:6px;flex-wrap:wrap;gap:6px;">
+        <div style="min-width:168px"></div>
+        <div class="lifecycle-arrow" style="opacity:0">→</div>
+        <div style="display:flex;flex-direction:column;gap:4px;margin-top:0">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <div class="lifecycle-arrow" style="font-size:14px">↓</div>
+            <div class="lifecycle-state ls-expired" style="min-width:100px;font-size:11px">expired<br><span style="font-size:10px;font-weight:400">cron expirou</span></div>
+            <div class="lifecycle-arrow">→</div>
+            <div class="lifecycle-state ls-cancelled" style="font-size:11px">cancelled<br><span style="font-size:10px;font-weight:400">slot libertado</span></div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <div class="lifecycle-arrow" style="font-size:14px">↓</div>
+            <div class="lifecycle-state ls-cancelled" style="min-width:100px;font-size:11px">cancelled<br><span style="font-size:10px;font-weight:400">utente cancelou</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="alert alert-blue" style="margin-top:16px;">
+        <div class="alert-icon">🔒</div>
+        <div class="alert-body">
+          <div class="alert-title">Índice único alargado</div>
+          O índice <code>uniq_active_appointment_slot_per_tenant</code> passa a cobrir <code>{ status: { $in: ['active', 'pending_payment'] } }</code> — o slot fica protegido durante toda a janela de pagamento, sem lógica adicional.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       3. ARCHITECTURE
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="architecture">
+    <div class="section-title">3 · Arquitectura do módulo</div>
+
+    <div class="alert alert-purple">
+      <div class="alert-icon">🧩</div>
+      <div class="alert-body">
+        <div class="alert-title">Princípio: Adapter Pattern — igual a tools/registry.ts</div>
+        O motor nunca conhece SIBS, Stripe ou Mercado Pago. Chama apenas <code>getPaymentProvider(config.payment.provider)</code> e invoca o contrato comum <code>PaymentProviderAdapter</code>. Adicionar um novo PSP = criar um ficheiro + registar — zero alterações no motor.
+      </div>
+    </div>
+
+    <div class="section-sub">Ficheiros novos a criar</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Ficheiro</th><th>Responsabilidade</th><th>Depende de</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>services/payment/provider.interface.ts</code></td>
+            <td>Contrato <code>PaymentProviderAdapter</code> — <code>createCheckout()</code>, <code>verifyWebhookSignature()</code>, <code>parseWebhookEvent()</code>, <code>refund()</code></td>
+            <td>—</td>
+          </tr>
+          <tr>
+            <td><code>services/payment/registry.ts</code></td>
+            <td>Mapa <code>provider_name → adapter</code>; <code>getPaymentProvider(name)</code></td>
+            <td>provider.interface</td>
+          </tr>
+          <tr>
+            <td><code>services/payment/sibs.adapter.ts</code></td>
+            <td>Integração SIBS: MB WAY + Multibanco. <code>refund()</code> lança <code>RefundNotSupportedError</code></td>
+            <td>provider.interface, env.ts (SIBS_WEBHOOK_SECRET)</td>
+          </tr>
+          <tr>
+            <td><code>services/payment/payment.service.ts</code></td>
+            <td><code>createPaymentForAppointment()</code>, <code>handleWebhook()</code>, <code>expirePayments()</code> (cron), <code>refundPayment()</code></td>
+            <td>registry, payment.model, appointment.model</td>
+          </tr>
+          <tr>
+            <td><code>models/payment.model.ts</code></td>
+            <td>Entidade <code>IPayment</code> com todos os estados (<code>pending | paid | failed | expired | refund_*</code>)</td>
+            <td>—</td>
+          </tr>
+          <tr>
+            <td><code>routes/payment.route.ts</code></td>
+            <td><code>POST /payments/:tenant/webhook/:provider</code> — recebe confirmação do PSP</td>
+            <td>payment.service, registry, env.ts</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section-sub">Contrato do adapter (independente de PSP)</div>
+    <pre><span class="comment">// server/src/services/payment/provider.interface.ts</span>
+
+<span class="kw">export interface</span> <span class="type">PaymentCheckoutRequest</span> {
+  <span class="key">tenantSlug</span>:      <span class="val">string</span>
+  <span class="key">appointmentId</span>:  <span class="val">string</span>
+  <span class="key">amountCents</span>:    <span class="val">number</span>
+  <span class="key">currency</span>:       <span class="val">string</span>   <span class="comment">// ISO 4217 — vem de config.payment.currency, nunca hardcoded</span>
+  <span class="key">preferredMethod</span>?: <span class="val">string</span>  <span class="comment">// 'mbway' | 'card' | 'pix' — o adapter decide o default</span>
+  <span class="key">customerPhone</span>?: <span class="val">string</span>
+}
+
+<span class="kw">export interface</span> <span class="type">PaymentCheckoutResult</span> {
+  <span class="key">providerRef</span>:    <span class="val">string</span>
+  <span class="key">checkoutUrl</span>?:  <span class="val">string</span>    <span class="comment">// Stripe, PayPal — URL de checkout hospedado</span>
+  <span class="key">instructions</span>?: <span class="val">string</span>    <span class="comment">// Multibanco — "Entidade: 21724 | Ref: 123..."</span>
+  <span class="key">expiresAt</span>:     <span class="val">Date</span>
+}
+
+<span class="kw">export interface</span> <span class="type">PaymentProviderAdapter</span> {
+  <span class="kw">readonly</span> <span class="key">name</span>: <span class="val">string</span>
+  <span class="key">createCheckout</span>(req: <span class="type">PaymentCheckoutRequest</span>): <span class="type">Promise</span>&lt;<span class="type">PaymentCheckoutResult</span>&gt;
+  <span class="key">verifyWebhookSignature</span>(rawBody: <span class="type">Buffer</span>, headers: <span class="type">Record</span>&lt;<span class="val">string</span>, <span class="val">string</span>&gt;, secret: <span class="val">string</span>): <span class="val">boolean</span>
+  <span class="key">parseWebhookEvent</span>(rawBody: <span class="type">Buffer</span>): <span class="type">PaymentWebhookEvent</span>
+  <span class="key">refund</span>(req: <span class="type">RefundRequest</span>): <span class="type">Promise</span>&lt;<span class="type">RefundResult</span>&gt; <span class="comment">// lança RefundNotSupportedError no SIBS v1</span>
+}</pre>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       4. CONFIG
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="config">
+    <div class="section-title">4 · Configuração por tenant (multi-PSP)</div>
+
+    <p style="font-size:13px;color:var(--muted);margin-bottom:12px;">
+      O bloco <code>"payment"</code> em <code>configs/&lt;slug&gt;/config.json</code> controla tudo. Ausente = pagamento desligado (retrocompatível com todos os tenants actuais).
+    </p>
+
+    <div class="config-grid">
+      <div class="config-card">
+        <div class="config-card-header pt">🇵🇹 Portugal — SIBS (cmp)</div>
+        <pre style="border-radius:0;margin:0;font-size:11.5px;">"payment": {
+  "enabled":       true,
+  "mandatory":     true,
+  "provider":      "sibs",
+  "currency":      "EUR",
+  "methods":       ["mbway","multibanco"],
+  "expiryMinutes": 30,
+  "refund":        { "autoSupported": false }
+}</pre>
+      </div>
+      <div class="config-card">
+        <div class="config-card-header br">🇧🇷 Brasil — Mercado Pago</div>
+        <pre style="border-radius:0;margin:0;font-size:11.5px;">"payment": {
+  "enabled":       true,
+  "mandatory":     true,
+  "provider":      "mercadopago",
+  "currency":      "BRL",
+  "methods":       ["pix","boleto"],
+  "expiryMinutes": 60,
+  "refund":        { "autoSupported": true }
+}</pre>
+      </div>
+      <div class="config-card">
+        <div class="config-card-header uk">🇬🇧 UK / Internacional — Stripe</div>
+        <pre style="border-radius:0;margin:0;font-size:11.5px;">"payment": {
+  "enabled":       true,
+  "mandatory":     true,
+  "provider":      "stripe",
+  "currency":      "GBP",
+  "methods":       ["card"],
+  "expiryMinutes": 60,
+  "refund":        { "autoSupported": true }
+}</pre>
+      </div>
+    </div>
+
+    <div class="alert alert-green">
+      <div class="alert-icon">✅</div>
+      <div class="alert-body">
+        <strong>Zero alterações de código do motor entre tenants.</strong> Adicionar um novo país = criar <code>novo-psp.adapter.ts</code> + registar no <code>registry.ts</code> + configurar o <code>config.json</code> do tenant.
+      </div>
+    </div>
+
+    <div class="section-sub" style="margin-top:20px;">Configuração de depósito (pagamento parcial)</div>
+    <div class="card">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+        <div>
+          <div class="card-title" style="margin-bottom:8px;">Config opcional por tenant</div>
+          <pre style="font-size:12px;margin:0;">"payment": {
+  "enabled":  true,
+  "provider": "sibs",
+  "currency": "EUR",
+  "methods":  ["mbway","multibanco"],
+  "deposit": {
+    "enabled": true,
+    "mode":    "percent", <span class="comment">// "percent" | "fixed"</span>
+    "value":   50         <span class="comment">// 50% ou valor em cêntimos</span>
+  }
+}</pre>
+          <div style="font-size:12px;color:var(--muted);margin-top:8px;">
+            Ausente ou <code>"enabled": false</code> → pagamento completo. Retrocompatível.
+          </div>
+        </div>
+        <div>
+          <div class="card-title" style="margin-bottom:8px;">Princípio fundamental</div>
+          <div class="alert alert-blue" style="margin:0;">
+            <div class="alert-icon">📐</div>
+            <div class="alert-body" style="font-size:12px;">
+              <strong>Valor principal = <code>patientCopaymentCents</code></strong><br>
+              Este campo já incorpora a cobertura de seguro. O módulo de pagamento nunca precisa de saber se há seguro — só vê um número e aplica o depósito sobre ele. A dinâmica é sempre a mesma.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top:16px;">
+        <div class="card-title" style="margin-bottom:10px;">Exemplos — mesma lógica com ou sem seguro (depósito 50%)</div>
+        <div class="table-wrap" style="margin:0;">
+          <table>
+            <thead>
+              <tr>
+                <th>Caso</th>
+                <th>privatePriceCents</th>
+                <th>coverageCents</th>
+                <th><strong>patientCopaymentCents</strong> (base)</th>
+                <th>Depósito (50%)</th>
+                <th>Saldo na clínica</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Particular</td>
+                <td>€45,00</td>
+                <td>€0</td>
+                <td><strong>€45,00</strong></td>
+                <td>€22,50</td>
+                <td>€22,50</td>
+              </tr>
+              <tr>
+                <td>ADSE (30%)</td>
+                <td>€45,00</td>
+                <td>€13,50</td>
+                <td><strong>€31,50</strong></td>
+                <td>€15,75</td>
+                <td>€15,75</td>
+              </tr>
+              <tr>
+                <td>Seguro (50%)</td>
+                <td>€45,00</td>
+                <td>€22,50</td>
+                <td><strong>€22,50</strong></td>
+                <td>€11,25</td>
+                <td>€11,25</td>
+              </tr>
+              <tr style="background:var(--green-lt);">
+                <td>Isento/staff</td>
+                <td>€45,00</td>
+                <td>€45,00</td>
+                <td><strong>€0</strong></td>
+                <td colspan="2" style="text-align:center;color:var(--green);font-weight:600;">Sem checkout PSP → <code>paid</code> directo</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div style="margin-top:16px;">
+        <div class="card-title" style="margin-bottom:8px;">Função central em payment.service.ts</div>
+        <pre style="font-size:12px;margin:0;"><span class="kw">function</span> <span class="type">resolvePaymentAmount</span>(
+  commercial: <span class="type">IAppointmentCommercialSnapshot</span>,
+  depositConfig?: <span class="type">DepositConfig</span>
+): <span class="type">PaymentAmounts</span> {
+  <span class="kw">const</span> total = commercial.<span class="key">patientCopaymentCents</span>  <span class="comment">// valor principal — único número que importa</span>
+
+  <span class="kw">if</span> (total === <span class="val">0</span>)
+    <span class="kw">return</span> { amountCents: <span class="val">0</span>, totalAmountCents: <span class="val">0</span>, isDeposit: <span class="val">false</span>, balanceDueCents: <span class="val">0</span> }
+
+  <span class="kw">if</span> (!depositConfig?.enabled)
+    <span class="kw">return</span> { amountCents: total, totalAmountCents: total, isDeposit: <span class="val">false</span>, balanceDueCents: <span class="val">0</span> }
+
+  <span class="kw">const</span> deposit = depositConfig.mode === <span class="str">'percent'</span>
+    ? Math.round(total * depositConfig.value / <span class="val">100</span>)
+    : Math.min(depositConfig.value, total)   <span class="comment">// fixed — nunca excede o total</span>
+
+  <span class="kw">return</span> { amountCents: deposit, totalAmountCents: total, isDeposit: <span class="val">true</span>, balanceDueCents: total - deposit }
+}</pre>
+      </div>
+
+      <div style="margin-top:16px;display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <div>
+          <div class="card-title" style="margin-bottom:8px;">IPayment — campos de depósito</div>
+          <pre style="font-size:12px;margin:0;"><span class="key">amountCents</span>:       <span class="val">number</span>   <span class="comment">// cobrado agora</span>
+<span class="key">totalAmountCents</span>:  <span class="val">number</span>   <span class="comment">// patientCopaymentCents</span>
+<span class="key">isDeposit</span>:         <span class="val">boolean</span>
+<span class="key">balanceDueCents</span>:   <span class="val">number</span>   <span class="comment">// 0 se pago na totalidade</span>
+<span class="key">balancePaidAt</span>?:    <span class="val">Date</span>     <span class="comment">// admin liquida na clínica</span>
+<span class="key">balancePaidBy</span>?:    <span class="val">string</span>   <span class="comment">// actor (audit)</span></pre>
+        </div>
+        <div>
+          <div class="card-title" style="margin-bottom:8px;">Admin — tab Pagamentos com depósito</div>
+          <div class="table-wrap" style="margin:0;">
+            <table>
+              <thead><tr><th>Coluna extra</th><th>Exemplo</th></tr></thead>
+              <tbody>
+                <tr><td>Tipo</td><td><span class="badge badge-amber">Depósito</span> / <span class="badge badge-green">Total</span></td></tr>
+                <tr><td>Cobrado agora</td><td>€15,75</td></tr>
+                <tr><td>Saldo em dívida</td><td>€15,75</td></tr>
+                <tr><td>Liquidado em</td><td>— ou data/actor</td></tr>
+                <tr><td>Acção</td><td>Botão <em>"Marcar como liquidado"</em> (só se <code>balanceDueCents &gt; 0</code>)</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div style="font-size:11px;color:var(--muted);margin-top:6px;">Colunas de depósito só aparecem se <code>config.payment.deposit.enabled = true</code>.</div>
+        </div>
+      </div>
+
+      <div style="margin-top:14px;">
+        <div class="card-title" style="margin-bottom:8px;">Admin — criação manual (campo Pagamento)</div>
+        <div class="table-wrap" style="margin:0;">
+          <table>
+            <thead><tr><th>Opção</th><th>IPayment criado</th><th>isDeposit</th><th>balanceDueCents</th></tr></thead>
+            <tbody>
+              <tr><td><strong>Isento</strong></td><td><code>method:'exempt'</code>, <code>amountCents:0</code></td><td>false</td><td>0</td></tr>
+              <tr><td><strong>Depósito pago</strong> (input valor)</td><td><code>method:'external'</code>, <code>amountCents:X</code></td><td>true</td><td>total − X</td></tr>
+              <tr><td><strong>Pago na totalidade</strong> (input valor)</td><td><code>method:'external'</code>, <code>amountCents:X</code></td><td>false</td><td>0</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div style="font-size:12px;color:var(--muted);margin-top:6px;">Campo pré-preenchido com <code>patientCopaymentCents</code>, editável. Nova rota: <code>PATCH /admin/:tenant/payments/:id/settle-balance</code>.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       5. FLOWS
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="flows">
+    <div class="section-title">5 · Fluxos detalhados <span style="font-size:13px;font-weight:400;color:var(--muted);">— canal principal: widget + SMS</span></div>
+
+    <!-- Fluxo 1 -->
+    <div class="section-sub">Fluxo 1 — Marcação via Chat (canal principal)</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+      <div class="flow">
+        <div class="flow-title">❌ Hoje (sem pagamento)</div>
+        <div class="flow-steps">
+          <div class="flow-step">
+            <div class="flow-step-num">1</div>
+            <div class="flow-step-body">
+              <div class="flow-step-label">Utente pede marcação</div>
+              <div class="flow-step-desc">Agente coleta dados, OTP verificado</div>
+            </div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-step-num green">2</div>
+            <div class="flow-step-body">
+              <div class="flow-step-label">reservar_consulta()</div>
+              <div class="flow-step-desc">Cria directamente <code>status: 'active'</code></div>
+            </div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-step-num green">3</div>
+            <div class="flow-step-body">
+              <div class="flow-step-label">Chat mostra confirmação</div>
+              <div class="flow-step-desc">"Consulta confirmada! ID: ABC123"</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="flow">
+        <div class="flow-title">✅ Com pagamento (<code>payment.enabled=true</code>)</div>
+        <div class="flow-steps">
+          <div class="flow-step">
+            <div class="flow-step-num">1</div>
+            <div class="flow-step-body">
+              <div class="flow-step-label">Utente pede marcação</div>
+              <div class="flow-step-desc">Agente coleta dados, OTP verificado</div>
+            </div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-step-num orange">2</div>
+            <div class="flow-step-body">
+              <div class="flow-step-label">reservar_consulta() → createCheckout()</div>
+              <div class="flow-step-desc">Cria <code>pending_payment</code> + chama PSP</div>
+            </div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-step-num orange">3</div>
+            <div class="flow-step-body">
+              <div class="flow-step-label">Chat + SMS simultâneo com instruções (texto puro)</div>
+              <div class="flow-step-desc">
+                <strong>Widget/chat:</strong> <em>"Entidade: 21724 | Ref: 123 456 789 | €45,00"</em> (Multibanco) ou <em>"Abra MB WAY, seleccione Pagar e confirme €45,00"</em><br>
+                <strong>SMS:</strong> enviado imediatamente com as mesmas instruções + prazo de expiração<br>
+                <strong>T-10min:</strong> SMS de aviso amigável se pagamento ainda pendente
+              </div>
+            </div>
+          </div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step">
+            <div class="flow-step-num green">4</div>
+            <div class="flow-step-body">
+              <div class="flow-step-label">PSP envia webhook → SMS de confirmação final</div>
+              <div class="flow-step-desc"><code>appointment.status = 'active'</code> + SMS <em>"A sua consulta está confirmada! ID: ABC123"</em></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="alert alert-green" style="margin-top:12px;">
+      <div class="alert-icon">📱</div>
+      <div class="alert-body">
+        <div class="alert-title">MVP — Widget: texto puro + SMS (zero código novo no widget)</div>
+        O widget usa <code>textContent</code> — sem renderização HTML. A estratégia MVP não altera o widget:
+        <ul style="margin-top:6px;padding-left:18px;font-size:12px;line-height:1.8;">
+          <li><strong>Multibanco:</strong> LLM emite em texto puro — <em>"Entidade: 21724 | Referência: 123 456 789 | Valor: 45,00€"</em> — utente abre app do banco e paga.</li>
+          <li><strong>MB WAY:</strong> LLM instrui — <em>"Abra a app MB WAY → Pagamentos → introduza o número {telefone} e confirme €45,00."</em></li>
+          <li><strong>SMS imediato:</strong> enviado no mesmo instante que o <code>pending_payment</code> é criado, com as mesmas instruções e o prazo. Garante que o utente tem os dados mesmo que feche o widget.</li>
+          <li><strong>SMS T-10min:</strong> aviso amigável antes de expirar — <em>"O seu pagamento ainda não foi confirmado. Ainda tem alguns minutos..."</em></li>
+        </ul>
+        <div style="margin-top:6px;font-size:12px;font-weight:600;color:#166534;">Widget com botão CTA clicável → TASK-F2 (futuro, após MVP estabilizado).</div>
+      </div>
+    </div>
+
+    <!-- SMS Templates -->
+    <div class="section-sub" style="margin-top:20px;">Templates SMS de pagamento — notification.service.ts</div>
+    <div class="card">
+      <div class="card-title" style="margin-bottom:12px;">3 novos templates (padrão <code>interpolate()</code> existente + override por tenant em <code>config.notifications</code>)</div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div style="border-radius:6px;overflow:hidden;border:1px solid var(--blue-bd);">
+          <div style="background:var(--blue-lt);padding:8px 12px;font-size:12px;font-weight:700;color:#1d4ed8;">1 · paymentPending — enviado imediatamente após reserva (pending_payment)</div>
+          <pre style="border-radius:0;margin:0;font-size:12px;">'Olá, {name}! Reserva recebida para {date} às {time}. Para confirmar, pague {amount}:\n' +
+'{instructions}\n' +   <span class="comment">// "Entidade: 21724 | Ref: 123..." ou "MB WAY: confirme {phone}"</span>
+'Válido até às {expiresAt}. ID da reserva: {id}.'</pre>
+        </div>
+        <div style="border-radius:6px;overflow:hidden;border:1px solid var(--amber-bd);">
+          <div style="background:var(--amber-lt);padding:8px 12px;font-size:12px;font-weight:700;color:#92400e;">2 · paymentExpiryWarning — T-10min antes de expirar</div>
+          <pre style="border-radius:0;margin:0;font-size:12px;">'Olá, {name}! O pagamento da reserva {id} ainda não foi confirmado.\n' +
+'Ainda tem alguns minutos: {instructions}\n' +
+'Se não conseguir, pode fazer nova marcação a qualquer momento.'</pre>
+        </div>
+        <div style="border-radius:6px;overflow:hidden;border:1px solid var(--green-bd);">
+          <div style="background:var(--green-lt);padding:8px 12px;font-size:12px;font-weight:700;color:#166534;">3 · paymentExpired — no momento da expiração (cron)</div>
+          <pre style="border-radius:0;margin:0;font-size:12px;">'Olá, {name}! A sua reserva para {date} às {time} expirou.\n' +
+'Não se preocupe — pode fazer nova marcação sempre que quiser.\n' +
+'Estamos à disposição.'</pre>
+        </div>
+      </div>
+      <div class="alert alert-blue" style="margin-top:10px;">
+        <div class="alert-icon">ℹ️</div>
+        <div class="alert-body"><strong>Retrocompatibilidade total:</strong> <code>TenantNotificationTemplates</code> em <code>shared/types.ts</code> ganha 3 chaves opcionais (<code>paymentPending?</code>, <code>paymentExpiryWarning?</code>, <code>paymentExpired?</code>). Tenants sem pagamento ignoram-nas. A variável <code>{instructions}</code> é montada pelo <code>payment.service</code> conforme <code>config.payment.methods</code> — Multibanco gera entidade/referência/valor; MB WAY gera instrução de app.</div>
+      </div>
+    </div>
+
+    <!-- Fluxo 2 -->
+    <div class="section-sub" style="margin-top:20px;">Fluxo 2 — llm.service.ts (anti-alucinação)</div>
+    <div class="flow">
+      <div class="flow-title">resolveBookingAwareFinalText — lógica actual vs. necessária</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        <div>
+          <div style="font-size:12px;font-weight:600;color:var(--red);margin-bottom:6px;">Hoje (2 casos)</div>
+          <pre style="font-size:11.5px;margin:0;">if (sucesso === true)
+  → exibe mensagem verbatim
+  → "Consulta confirmada! ID: ..."
+
+if (sucesso === false)
+  → exibe erro</pre>
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:600;color:var(--green);margin-bottom:6px;">Necessário (3 casos)</div>
+          <pre style="font-size:11.5px;margin:0;">if (status === 'active')
+  → "Consulta confirmada! ID: ..."
+
+if (status === 'pending_payment')
+  → "Aguarda pagamento. Link: ..."
+  → "Expira em: ..."
+
+if (sucesso === false)
+  → exibe erro</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="alert alert-red" style="margin-top:8px;">
+      <div class="alert-icon">🚨</div>
+      <div class="alert-body">
+        <div class="alert-title">Alteração crítica obrigatória</div>
+        Sem esta mudança em <code>llm.service.ts</code>, o LLM pode exibir "Consulta confirmada!" mesmo quando a resposta da tool diz <code>status: 'pending_payment'</code> — violação directa do princípio anti-alucinação já implementado.
+      </div>
+    </div>
+
+    <!-- Fluxo 3 -->
+    <div class="section-sub" style="margin-top:20px;">Fluxo 3 — consultar_minhas_consultas (utente vê pendentes)</div>
+    <div class="flow">
+      <div class="flow-title">Resposta da tool com pending_payment</div>
+      <pre style="font-size:12px;margin:0;">{
+  consultasActivas: [
+    { id: "ABC123", especialidade: "Cardiologia",  data: "2026-08-01", hora: "10:00",
+      status: "active",          mensagem: "Confirmada" },
+    { id: "DEF456", especialidade: "Ortopedia",    data: "2026-08-03", hora: "14:30",
+      status: "pending_payment", mensagem: "Aguarda pagamento",
+      paymentUrl: "https://...", expiresAt: "2026-07-28T16:00:00Z" }
+  ]
+}</pre>
+      <div class="flow-branch" style="margin-top:8px;border:none;padding:0;">
+        <div class="flow-branch-item ok">✅ O LLM apresenta prazo restante em linguagem natural, não ISO 8601</div>
+        <div class="flow-branch-item warn">⚠️ Se o utente perguntar "já confirmaste?" sobre um pending_payment → nunca confirmar</div>
+      </div>
+    </div>
+
+    <!-- Fluxo 4 -->
+    <div class="section-sub" style="margin-top:20px;">Fluxo 4 — Expiração pelo cron PM2</div>
+    <div class="flow">
+      <div class="flow-title">Script standalone (padrão cron-scheduler existente)</div>
+      <div class="flow-steps">
+        <div class="flow-step">
+          <div class="flow-step-num">1</div>
+          <div class="flow-step-body">
+            <div class="flow-step-label">dotenv.config() + conectar MongoDB</div>
+            <div class="flow-step-desc">Obrigatório — PM2 não herda .env automaticamente (Incidente 2 AGENTS.md)</div>
+          </div>
+        </div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-step">
+          <div class="flow-step-num">2</div>
+          <div class="flow-step-body">
+            <div class="flow-step-label">Scan appointments pending_payment com expiresAt &lt; now</div>
+          </div>
+        </div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-step">
+          <div class="flow-step-num orange">3</div>
+          <div class="flow-step-body">
+            <div class="flow-step-label">Para cada um: cancelar + payment.status = 'expired'</div>
+            <div class="flow-step-desc">Slot libertado → waitlist promovida (fluxo existente)</div>
+          </div>
+        </div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-step">
+          <div class="flow-step-num orange">4</div>
+          <div class="flow-step-body">
+            <div class="flow-step-label">SMS ao utente</div>
+            <div class="flow-step-desc">"A sua reserva DEF456 foi cancelada por não ter sido efectuado pagamento."</div>
+          </div>
+        </div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-step">
+          <div class="flow-step-num gray">5</div>
+          <div class="flow-step-body">
+            <div class="flow-step-label">process.exit(0)</div>
+            <div class="flow-step-desc">O agendamento é feito pelo <code>cron_restart</code> do ecosystem.config.cjs, não por node-cron interno</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Fluxo 5 -->
+    <div class="section-sub" style="margin-top:20px;">Fluxo 5 — Admin cria consulta manualmente</div>
+    <div class="flow">
+      <div class="flow-title">Bypass de pagamento — sempre active</div>
+      <div class="flow-branch" style="border:none;padding:0;margin:0;">
+        <div class="flow-branch-item ok">✅ <code>createManualAppointment()</code> cria directamente <code>status: 'active'</code> — sem chamar <code>payment.service</code></div>
+        <div class="flow-branch-item ok">✅ Admin é actor confiável: pagamento em balcão, acordo com seguradora, cortesia clínica</div>
+        <div class="flow-branch-item warn">⚠️ Na tab Pagamentos do Admin, essas consultas aparecem com coluna "Pagamento = N/A (criação manual)"</div>
+      </div>
+    </div>
+
+    <!-- Fluxo 6 — Webhook -->
+    <div class="section-sub" style="margin-top:20px;">Fluxo 6 — Webhook PSP (confirmação de pagamento)</div>
+    <div class="flow">
+      <div class="flow-title">POST /payments/:tenant/webhook/:provider</div>
+      <div class="flow-steps">
+        <div class="flow-step">
+          <div class="flow-step-num">1</div>
+          <div class="flow-step-body">
+            <div class="flow-step-label">Validar provider da URL == config.payment.provider do tenant</div>
+            <div class="flow-step-desc">Rejeita webhook de PSP não configurado para este tenant (A05 OWASP)</div>
+          </div>
+        </div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-step">
+          <div class="flow-step-num">2</div>
+          <div class="flow-step-body">
+            <div class="flow-step-label">verifyWebhookSignature() com secret de env.ts</div>
+            <div class="flow-step-desc">Secret nunca hardcoded — <code>SIBS_WEBHOOK_SECRET</code>, <code>STRIPE_WEBHOOK_SECRET</code></div>
+          </div>
+        </div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-step">
+          <div class="flow-step-num">3</div>
+          <div class="flow-step-body">
+            <div class="flow-step-label">Idempotência por providerRef</div>
+            <div class="flow-step-desc">Webhooks duplicados ignorados. Webhook após expiração ignorado.</div>
+          </div>
+        </div>
+        <div class="flow-arrow">↓</div>
+        <div class="flow-step">
+          <div class="flow-step-num green">4</div>
+          <div class="flow-step-body">
+            <div class="flow-step-label">paid → appointment.status = 'active' + SMS confirmação</div>
+          </div>
+        </div>
+        <div class="flow-step" style="margin-top:4px;">
+          <div class="flow-step-num red">4b</div>
+          <div class="flow-step-body">
+            <div class="flow-step-label">failed/expired → appointment.status = 'cancelled' + SMS aviso</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       6. ADMIN
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="admin">
+    <div class="section-title">6 · Área de Pagamentos no Admin</div>
+
+    <div class="section-sub">Nova tab "Pagamentos" na sidebar</div>
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
+        <span style="font-size:20px;">💳</span>
+        <div>
+          <div style="font-weight:700;font-size:14px;">Tab Pagamentos</div>
+          <div style="font-size:12px;color:var(--muted);">Ícone Lucide <code>CreditCard</code> · Visível para <code>knowledge_manager+</code></div>
+        </div>
+        <span class="badge badge-amber" style="margin-left:auto;">Visível apenas se payment.enabled = true</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Funcionalidade</th><th>Prioridade</th><th>Descrição</th><th>Role mínimo</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Listagem de pagamentos</strong></td>
+              <td><span class="badge badge-red">MVP</span></td>
+              <td>Tabela paginada: Paciente | Data consulta | Valor | Método | Status | Criado em | Acções</td>
+              <td><code>knowledge_manager</code></td>
+            </tr>
+            <tr>
+              <td><strong>Filtros</strong></td>
+              <td><span class="badge badge-red">MVP</span></td>
+              <td>Por status (pending / paid / failed / expired) · Data De/Até · Método (mbway / multibanco / card / pix)</td>
+              <td><code>knowledge_manager</code></td>
+            </tr>
+            <tr>
+              <td><strong>Detalhe de pagamento</strong></td>
+              <td><span class="badge badge-red">MVP</span></td>
+              <td>Dialog: providerRef, link de checkout (se existir), instruções Multibanco, data de expiração, histórico de estados</td>
+              <td><code>knowledge_manager</code></td>
+            </tr>
+            <tr>
+              <td><strong>Cancelar expirado/falhado</strong></td>
+              <td><span class="badge badge-amber">Sprint 2</span></td>
+              <td>Acção manual para processar pagamentos <code>expired/failed</code> antes do cron</td>
+              <td><code>knowledge_manager</code></td>
+            </tr>
+            <tr>
+              <td><strong>Reembolso manual</strong></td>
+              <td><span class="badge badge-purple">Futuro</span></td>
+              <td>Botão "Reembolsar" visível apenas quando <code>refund.autoSupported = true</code> no config — não aparece para SIBS v1</td>
+              <td><code>super_admin</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="section-sub">Badge na tab Consultas existente</div>
+    <div class="card">
+      <div class="card-title" style="margin-bottom:8px;">Coluna "Status" da tabela de Consultas — nova linha para pending_payment</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+        <span class="badge badge-blue">Activa</span>
+        <span class="badge badge-green">Compareceu</span>
+        <span class="badge badge-red">Falta</span>
+        <span class="badge badge-gray">Cancelada</span>
+        <span class="badge badge-amber">⏳ Aguarda pagamento</span>
+      </div>
+      <div style="font-size:12px;color:var(--muted);">
+        O filtro de status no dropdown também passa a incluir "Aguarda pagamento" para facilitar o controlo de reservas em aberto.
+      </div>
+    </div>
+
+    <div class="section-sub">Rotas backend Admin a criar</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Método</th><th>Rota</th><th>Descrição</th><th>Role</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="badge badge-blue">GET</span></td>
+            <td><code>/admin/:tenant/payments</code></td>
+            <td>Listagem paginada com filtros (status, dateFrom, dateTo, method)</td>
+            <td><code>knowledge_manager</code></td>
+          </tr>
+          <tr>
+            <td><span class="badge badge-blue">GET</span></td>
+            <td><code>/admin/:tenant/payments/:id</code></td>
+            <td>Detalhe de um pagamento</td>
+            <td><code>knowledge_manager</code></td>
+          </tr>
+          <tr>
+            <td><span class="badge badge-amber">POST</span></td>
+            <td><code>/admin/:tenant/payments/:id/refund</code></td>
+            <td>Inicia reembolso (futuro — só disponível com adapter que suporta)</td>
+            <td><code>super_admin</code></td>
+          </tr>
+          <tr>
+            <td><span class="badge badge-amber">PATCH</span></td>
+            <td><code>/admin/:tenant/payments/:id/refund-confirm</code></td>
+            <td>Confirma reembolso manual após processamento fora do sistema (futuro)</td>
+            <td><code>super_admin</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       7. BUSINESS RULES
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="rules">
+    <div class="section-title">7 · Regras de negócio</div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Situação</th><th>Comportamento</th><th>Nota</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>payment.enabled = false</code> no tenant</td>
+            <td>Fluxo actual inalterado — cria <code>active</code> directamente</td>
+            <td>Retrocompatível. Todos os tenants existentes sem o bloco funcionam normalmente.</td>
+          </tr>
+          <tr>
+            <td><code>mandatory = true</code>, PSP disponível</td>
+            <td>Cria <code>pending_payment</code> + retorna link/instruções ao utente</td>
+            <td>Slot reservado durante toda a janela de pagamento.</td>
+          </tr>
+          <tr>
+            <td><code>mandatory = true</code>, PSP indisponível</td>
+            <td>Falha com mensagem ao utente. <strong>Slot NÃO é reservado.</strong></td>
+            <td>Nunca confirmar consulta sem pagamento real.</td>
+          </tr>
+          <tr>
+            <td><code>mandatory = false</code></td>
+            <td>Cria <code>active</code> directamente. Link de pagamento é opcional.</td>
+            <td>Caso de uso: seguradoras que pagam directamente à clínica.</td>
+          </tr>
+          <tr>
+            <td>Utente cancela <code>pending_payment</code></td>
+            <td>Cancela sem reembolso. Slot libertado. Waitlist promovida.</td>
+            <td>Nunca houve cobrança — sem reembolso necessário.</td>
+          </tr>
+          <tr>
+            <td>Cron expira <code>pending_payment</code></td>
+            <td>Cancela. SMS ao utente com mensagem amigável. Slot libertado. Waitlist promovida.</td>
+            <td>Template <code>paymentExpired</code>: <em>"A sua reserva expirou. Não se preocupe — pode fazer uma nova marcação sempre que quiser."</em> Nunca mencionar "cancelada" ou "falta de pagamento".</td>
+          </tr>
+          <tr>
+            <td>Admin cria consulta manual</td>
+            <td>Sempre <code>active</code>. Sem passagem pelo <code>payment.service</code>.</td>
+            <td>Admin é actor confiável (balcão, acordo seguradora, cortesia).</td>
+          </tr>
+          <tr>
+            <td>Webhook chega com <code>providerRef</code> já processado</td>
+            <td>Ignorado (idempotência).</td>
+            <td>PSPs reenviam webhooks em caso de timeout — protecção obrigatória.</td>
+          </tr>
+          <tr>
+            <td>Webhook chega após expiração/cancelamento</td>
+            <td>Ignorado. Appointment já <code>cancelled</code>.</td>
+            <td>Utente pagou tarde — sem reactivação automática do slot.</td>
+          </tr>
+          <tr>
+            <td>2 utentes tentam mesmo slot simultaneamente</td>
+            <td>Segundo recebe conflito de slot (índice único MongoDB).</td>
+            <td>O índice único cobre <code>active</code> + <code>pending_payment</code> — sem corrida.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       8. IMPACTED CODE
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="impacted">
+    <div class="section-title">8 · Código existente a alterar</div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Ficheiro</th><th>O que muda</th><th>Risco</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>models/appointment.model.ts</code></td>
+            <td>Adicionar <code>'pending_payment'</code> ao enum <code>status</code>. Alargar índice único de slot para cobrir ambos os estados.</td>
+            <td><span class="badge badge-amber">Médio</span> Migração de índice MongoDB em produção</td>
+          </tr>
+          <tr>
+            <td><code>tools/agenda.tool.ts</code> (<code>reservar_consulta</code>)</td>
+            <td>Branching por <code>config.payment.enabled</code>: se true → chamar <code>payment.service.createPaymentForAppointment()</code>. Alterar <code>buildReservationResponse()</code> para incluir <code>paymentUrl</code> e <code>expiresAt</code>.</td>
+            <td><span class="badge badge-red">Alto</span> Caminho crítico de marcação</td>
+          </tr>
+          <tr>
+            <td><code>services/llm.service.ts</code> (<code>resolveBookingAwareFinalText</code>)</td>
+            <td>Adicionar terceiro caso: <code>status === 'pending_payment'</code> → texto de pagamento pendente. Sem isto o LLM pode alucionar confirmação.</td>
+            <td><span class="badge badge-red">Alto</span> Anti-alucinação</td>
+          </tr>
+          <tr>
+            <td><code>services/appointment-admin.service.ts</code></td>
+            <td>Remover <code>currency: 'EUR'</code> hardcoded em <code>buildOfferSnapshotAndCommercial()</code> → ler de <code>config.payment.currency</code> com fallback <code>'EUR'</code>.</td>
+            <td><span class="badge badge-blue">Baixo</span> Fix isolado</td>
+          </tr>
+          <tr>
+            <td><code>repositories/appointment.repository.ts</code> (<code>getBookedSlotIds</code>)</td>
+            <td>Incluir <code>pending_payment</code> como estado "slot ocupado" para evitar double-booking.</td>
+            <td><span class="badge badge-amber">Médio</span></td>
+          </tr>
+          <tr>
+            <td><code>repositories/appointment.repository.ts</code> (<code>getAppointmentStats</code>)</td>
+            <td>Decidir se <code>pending_payment</code> conta nos analytics como "confirmado" (não) ou "reservado" (sim — novo contador separado).</td>
+            <td><span class="badge badge-blue">Baixo</span></td>
+          </tr>
+          <tr>
+            <td><code>routes/admin.route.ts</code></td>
+            <td>Filtro de status existente nos endpoints de appointments precisa de aceitar <code>pending_payment</code>. Adicionar novas rotas <code>/payments/*</code>.</td>
+            <td><span class="badge badge-blue">Baixo</span></td>
+          </tr>
+          <tr>
+            <td><code>client/src/pages/AdminPage.tsx</code></td>
+            <td>Adicionar tab <code>'payments'</code> ao <code>ADMIN_NAV_ITEMS</code> + <code>STATUS_COLOR</code> para <code>pending_payment</code> + componente da tab.</td>
+            <td><span class="badge badge-blue">Baixo</span></td>
+          </tr>
+          <tr>
+            <td><code>configs/cmp/config.json</code></td>
+            <td>Adicionar bloco <code>"payment"</code> para activar o módulo no tenant cmp. Adicionar template SMS de expiração em <code>"notifications"</code>.</td>
+            <td><span class="badge badge-blue">Baixo</span></td>
+          </tr>
+          <tr>
+            <td><code>server/src/env.ts</code></td>
+            <td>Adicionar <code>SIBS_WEBHOOK_SECRET</code> como variável obrigatória quando <code>payment.provider = 'sibs'</code>.</td>
+            <td><span class="badge badge-blue">Baixo</span></td>
+          </tr>
+          <tr>
+            <td><code>services/notification.service.ts</code></td>
+            <td>3 novas funções + 3 novos defaults: <code>buildPaymentPendingMessage()</code>, <code>buildPaymentExpiryWarningMessage()</code>, <code>buildPaymentExpiredMessage()</code>. Variável <code>{instructions}</code> montada conforme <code>config.payment.methods</code>.</td>
+            <td><span class="badge badge-blue">Baixo</span></td>
+          </tr>
+          <tr>
+            <td><code>shared/types.ts</code> (<code>TenantNotificationTemplates</code>)</td>
+            <td>3 chaves opcionais: <code>paymentPending?</code>, <code>paymentExpiryWarning?</code>, <code>paymentExpired?</code>. Retrocompatível.</td>
+            <td><span class="badge badge-blue">Baixo</span></td>
+          </tr>
+          <tr>
+            <td><code>deploy/ecosystem.config.cjs</code></td>
+            <td>Novo processo <code>demo-engine-payment-expiry</code> com <code>autorestart: false</code>, <code>cron_restart: '*/5 * * * *'</code>.</td>
+            <td><span class="badge badge-blue">Baixo</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       9. SPRINT PLAN
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="sprints">
+    <div class="section-title">9 · Plano de implementação (revisto com gaps)</div>
+
+    <div class="alert alert-amber">
+      <div class="alert-icon">⚙️</div>
+      <div class="alert-body">
+        <div class="alert-title">Pré-condição antes de iniciar</div>
+        <code>cd server && npx vitest run</code> (946 testes, 0 falhas) · <code>npx tsc --noEmit</code> (0 erros server + client) · Stack verde confirmada.
+      </div>
+    </div>
+
+    <div class="alert alert-green" style="margin-top:12px;">
+      <div class="alert-icon">🛡️</div>
+      <div class="alert-body">
+        <div class="alert-title">Risco de regressão no sistema actual: ZERO</div>
+        Todo o código novo está atrás de <code>config.payment?.enabled === true</code>. Tenants existentes sem esse bloco são completamente intocados — mesmos fluxos, mesmas queries, mesmos testes a passar.
+      </div>
+    </div>
+
+    <!-- DEPENDENCY DIAGRAM -->
+    <div class="section-sub" style="margin-top:20px;">Mapa de dependências obrigatórias</div>
+    <div class="card">
+      <pre style="font-size:12px;margin:0;background:#0f172a;color:#e2e8f0;">
+<span class="comment">// Ordem obrigatória — uma task só pode começar quando as suas dependências estiverem concluídas</span>
+
+<span class="type">TASK-00</span> (GAP-01+02: tipos + Zod)
+    │
+    ├──→ <span class="type">TASK-01</span> (payment.model + appointment index + GAP-06 + GAP-06b)
+    │        │
+    │        └──→ <span class="type">TASK-03</span> (payment.service)
+    │                  │
+    │                  ├──→ <span class="type">TASK-04</span> (webhook route + GAP-13)
+    │                  │
+    │                  └──→ <span class="type">TASK-05a</span> (repository fixes: GAP-07 + GAP-10)
+    │                            │
+    │                            └──→ <span class="type">TASK-05b</span> (agenda.tool + llm.service: GAP-03+04+05+08)
+    │                                      │
+    └──→ <span class="type">TASK-02</span> (interface + registry)            │
+              │                                      │
+              └──→ <span class="type">TASK-06</span> (sibs.adapter + SMS: GAP-14+15) │
+                        │                            │
+                        └────────────────────────────┘
+                                   │
+                              <span class="val">Sprint 2</span>
+                                   │
+                    ┌──────────────┼──────────────┐
+                    ↓              ↓              ↓
+               <span class="type">TASK-07</span>        <span class="type">TASK-09</span>      <span class="type">TASK-08</span>
+             (admin routes)   (cron+GAP-09)  (admin UI)
+                    │              │              │
+                    └──────────────┴──────────────┘
+                                   │
+                              <span class="type">TASK-10</span> ← ÚLTIMO
+                        (activar cmp + GAP-08)
+</pre>
+    </div>
+
+    <!-- FASE 0 — PREREQUISITE -->
+    <div class="section-sub" style="margin-top:20px;">Fase 0 — Pré-requisito obrigatório <span style="font-size:12px;color:var(--red);font-weight:400;">(GAP-01 + GAP-02 — sem isto nada compila)</span></div>
+    <div class="task-list">
+      <div class="task" style="border-color:var(--red-bd);background:var(--red-lt);">
+        <span class="task-tag sprint1" style="background:#fecaca;color:#991b1b;">Fase 0</span>
+        <div class="task-body">
+          <div class="task-title">TASK-00 · Tipos TypeScript + schema Zod para bloco payment</div>
+          <div class="task-desc">
+            <strong>GAP-01 + GAP-02.</strong> Sem esta task, qualquer acesso a <code>config.payment</code> falha na compilação TypeScript e é silenciosamente stripped pelo Zod.<br>
+            — <code>shared/types.ts</code>: adicionar <code>TenantPaymentConfig</code>, <code>TenantDepositConfig</code>, <code>PaymentAmounts</code>. Adicionar <code>payment?: TenantPaymentConfig</code> a <code>TenantConfig</code>.<br>
+            — <code>tenant.service.ts</code>: adicionar <code>payment: z.object({...}).optional()</code> ao <code>TenantConfigSchema</code>. Padrão idêntico já existe para <code>notifications</code>, <code>catalogLabels</code>, <code>agent</code>.
+          </div>
+          <div class="task-files">
+            <span class="task-file">shared/types.ts</span>
+            <span class="task-file">tenant.service.ts</span>
+          </div>
+        </div>
+        <span class="task-size">S</span>
+      </div>
+    </div>
+
+    <!-- SPRINT 1 -->
+    <div class="section-sub" style="margin-top:20px;">Sprint 1 — Fundação backend</div>
+    <div class="task-list">
+      <div class="task">
+        <span class="task-tag sprint1">Sprint 1</span>
+        <div class="task-body">
+          <div class="task-title">TASK-01 · payment.model.ts + appointment.model + repository (GAP-06 + GAP-06b)</div>
+          <div class="task-desc">
+            Criar <code>IPayment</code> com todos os campos incluindo depósito (<code>isDeposit</code>, <code>balanceDueCents</code>, <code>balancePaidAt</code>, <code>balancePaidBy</code>, <code>totalAmountCents</code>).<br>
+            Adicionar <code>pending_payment</code> ao enum de <code>AppointmentSchema</code>. Alargar índice único de slot para <code>{ $in: ['active', 'pending_payment'] }</code>.<br>
+            <strong>GAP-06:</strong> alterar <code>isSlotBooked()</code> e <code>getBookedSlotIds()</code> para incluir <code>pending_payment</code> no filtro.<br>
+            <strong>GAP-06b:</strong> verificar e estender o filtro de <code>cancelAppointment()</code> para também cancelar <code>pending_payment</code>. Adicionar <code>previousStatus</code> ao valor de retorno.
+          </div>
+          <div class="task-files">
+            <span class="task-file">models/payment.model.ts</span>
+            <span class="task-file">models/appointment.model.ts</span>
+            <span class="task-file">repositories/appointment.repository.ts</span>
+          </div>
+        </div>
+        <span class="task-size">M</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint1">Sprint 1</span>
+        <div class="task-body">
+          <div class="task-title">TASK-02 · provider.interface.ts + registry.ts</div>
+          <div class="task-desc">Contrato <code>PaymentProviderAdapter</code>. Registry com <code>getPaymentProvider()</code>. Sem adapter real ainda — estrutura apenas. Pode correr em paralelo com TASK-01.</div>
+          <div class="task-files">
+            <span class="task-file">services/payment/provider.interface.ts</span>
+            <span class="task-file">services/payment/registry.ts</span>
+          </div>
+        </div>
+        <span class="task-size">S</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint1">Sprint 1</span>
+        <div class="task-body">
+          <div class="task-title">TASK-03 · payment.service.ts — lógica de negócio core</div>
+          <div class="task-desc"><code>resolvePaymentAmount()</code> (depósito vs. total sobre <code>patientCopaymentCents</code>) · <code>createPaymentForAppointment()</code> · <code>handleWebhook()</code> (idempotência + validação cruzada de provider) · <code>expirePayments()</code> · <code>cancelPaymentForAppointment()</code> (chamado pelo GAP-07). Depende de TASK-01 + TASK-02.</div>
+          <div class="task-files">
+            <span class="task-file">services/payment/payment.service.ts</span>
+          </div>
+        </div>
+        <span class="task-size">L</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint1">Sprint 1</span>
+        <div class="task-body">
+          <div class="task-title">TASK-04 · payment.route.ts (webhook) + rate limiter (GAP-13)</div>
+          <div class="task-desc"><code>POST /payments/:tenant/webhook/:provider</code>. Validação de assinatura. <strong>GAP-13:</strong> adicionar <code>paymentWebhookLimiter</code> em <code>app.ts</code> (padrão idêntico aos 3 limiters existentes). Sem <code>requireRole</code>. Depende de TASK-03.</div>
+          <div class="task-files">
+            <span class="task-file">routes/payment.route.ts</span>
+            <span class="task-file">app.ts</span>
+          </div>
+        </div>
+        <span class="task-size">S</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint1">Sprint 1</span>
+        <div class="task-body">
+          <div class="task-title">TASK-05a · Repository fixes (GAP-07 + GAP-10)</div>
+          <div class="task-desc">
+            <strong>GAP-07:</strong> em <code>handleCancelarConsulta</code> (<code>agenda.tool.ts</code>), após <code>cancelAppointment()</code>, se <code>previousStatus === 'pending_payment'</code> chamar <code>payment.service.cancelPaymentForAppointment(appointmentId)</code>.<br>
+            <strong>GAP-10:</strong> alterar o handler de <code>consultar_minhas_consultas</code> para incluir <code>pending_payment</code> nos resultados com mensagem distinta por estado ("Aguarda pagamento até às {expiresAt}").
+          </div>
+          <div class="task-files">
+            <span class="task-file">tools/agenda.tool.ts</span>
+          </div>
+        </div>
+        <span class="task-size">S</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint1">Sprint 1</span>
+        <div class="task-body">
+          <div class="task-title">TASK-05b · agenda.tool.ts branching + llm.service.ts (GAP-03 + GAP-04 + GAP-05)</div>
+          <div class="task-desc">
+            <strong>Depende de TASK-05a</strong> (cancelar_consulta já correcto antes de adicionar pending_payment).<br>
+            <strong>GAP-05:</strong> <code>currency: call.tenantConfig?.payment?.currency ?? 'EUR'</code> em <code>buildAppointmentReservation()</code>. Fix igual em <code>appointment-admin.service.ts</code>.<br>
+            Branching em <code>reservar_consulta</code>: se <code>config.payment?.enabled</code> → chamar <code>createPaymentForAppointment()</code>, alterar <code>buildReservationResponse()</code>.<br>
+            <strong>GAP-03:</strong> adicionar <code>paymentPending?: boolean</code> + <code>paymentDetails?</code> ao <code>BookingState</code>. Novo branch em <code>resolveBookingAwareFinalText()</code>. Testes dedicados obrigatórios.<br>
+            <strong>GAP-04:</strong> <code>notifyReservationSideEffects()</code> chama <code>buildPaymentPendingMessage()</code> quando <code>isPendingPayment</code>.
+          </div>
+          <div class="task-files">
+            <span class="task-file">tools/agenda.tool.ts</span>
+            <span class="task-file">services/llm.service.ts</span>
+            <span class="task-file">services/appointment-admin.service.ts</span>
+          </div>
+        </div>
+        <span class="task-size">L</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint1">Sprint 1</span>
+        <div class="task-body">
+          <div class="task-title">TASK-06 · sibs.adapter.ts + notification.service.ts (GAP-14 + GAP-15)</div>
+          <div class="task-desc">
+            Integração SIBS MB WAY + Multibanco. <code>refund()</code> lança <code>RefundNotSupportedError</code>.<br>
+            <strong>GAP-15:</strong> <code>SIBS_WEBHOOK_SECRET</code> em <code>env.ts</code> com <code>default: ''</code>. O adapter valida e lança erro se vazio em produção.<br>
+            3 novos templates SMS (<code>buildPaymentPendingMessage</code>, <code>buildPaymentExpiryWarningMessage</code>, <code>buildPaymentExpiredMessage</code>).<br>
+            <strong>GAP-14:</strong> actualizar o schema Zod de <code>notifications</code> para incluir todos os campos em falta de uma vez (<code>appointmentReminder</code>, <code>appointmentCancelled</code>, <code>appointmentCancelledWaitlisted</code> + os 3 novos).
+          </div>
+          <div class="task-files">
+            <span class="task-file">services/payment/sibs.adapter.ts</span>
+            <span class="task-file">services/notification.service.ts</span>
+            <span class="task-file">shared/types.ts</span>
+            <span class="task-file">env.ts</span>
+            <span class="task-file">tenant.service.ts (Zod notifications)</span>
+          </div>
+        </div>
+        <span class="task-size">L</span>
+      </div>
+    </div>
+
+    <!-- SPRINT 2 -->
+    <div class="section-sub" style="margin-top:20px;">Sprint 2 — Admin + Cron + Activação no tenant</div>
+    <div class="task-list">
+      <div class="task">
+        <span class="task-tag sprint2">Sprint 2</span>
+        <div class="task-body">
+          <div class="task-title">TASK-07 · Rotas Admin de pagamentos + settle-balance</div>
+          <div class="task-desc">Listagem paginada + filtros. Detalhe por ID. <code>PATCH /admin/:tenant/payments/:id/settle-balance</code> (audit: <code>balancePaidBy</code>, <code>balancePaidAt</code>). Depende de TASK-03.</div>
+          <div class="task-files">
+            <span class="task-file">routes/admin.route.ts</span>
+            <span class="task-file">repositories/payment.repository.ts (novo)</span>
+          </div>
+        </div>
+        <span class="task-size">M</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint2">Sprint 2</span>
+        <div class="task-body">
+          <div class="task-title">TASK-08 · Tab "Pagamentos" no AdminPage.tsx</div>
+          <div class="task-desc">Sidebar <code>CreditCard</code>. Tabela paginada com colunas de depósito condicionais. Acção "Marcar como liquidado". Subtab "Resumo" mensal. Badge <code>pending_payment</code> na tab Consultas (GAP-11). Campo pagamento no formulário manual. Depende de TASK-07.</div>
+          <div class="task-files">
+            <span class="task-file">client/src/pages/AdminPage.tsx</span>
+            <span class="task-file">client/src/api/admin.ts</span>
+          </div>
+        </div>
+        <span class="task-size">L</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint2">Sprint 2</span>
+        <div class="task-body">
+          <div class="task-title">TASK-09 · Cron de expiração + waitlist (GAP-09)</div>
+          <div class="task-desc">
+            Script standalone PM2 (<code>autorestart: false</code>, <code>cron_restart: '*/5 * * * *'</code>). Padrão Incidente 2: <code>dotenv.config()</code> antes de <code>env</code>, <code>process.exit(0)</code> no fim.<br>
+            <strong>GAP-09:</strong> após cancelar cada <code>pending_payment</code> expirado, chamar <code>selectWaitlistReplacement(tenantSlug, { date, offer })</code> — mesmo padrão já existente em <code>handleCancelarConsulta</code> e <code>admin.route.ts</code>.
+          </div>
+          <div class="task-files">
+            <span class="task-file">scripts/expire-payments.ts (novo)</span>
+            <span class="task-file">deploy/ecosystem.config.cjs</span>
+          </div>
+        </div>
+        <span class="task-size">M</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint2">Sprint 2</span>
+        <div class="task-body">
+          <div class="task-title">TASK-10 · Activar tenant cmp — ÚLTIMA TASK (GAP-08)</div>
+          <div class="task-desc">
+            Adicionar bloco <code>"payment"</code> ao <code>config.json</code> do <code>cmp</code> no VPS. Configurar <code>SIBS_WEBHOOK_SECRET</code>.<br>
+            <strong>GAP-08:</strong> actualizar <code>specialistOverlays.scheduling</code> com passo 10-B: <em>"SE status:'pending_payment': apresenta instruções e prazo. NUNCA confirmes antes do pagamento."</em><br>
+            <strong>Só após</strong> todas as tasks anteriores estarem em produção e testadas com <code>payment.enabled: false</code>.
+          </div>
+          <div class="task-files">
+            <span class="task-file">configs/cmp/config.json (VPS apenas)</span>
+          </div>
+        </div>
+        <span class="task-size">S</span>
+      </div>
+    </div>
+
+    <!-- Futuro -->
+    <div class="section-sub" style="margin-top:20px;">Futuro — Reembolso + Widget CTA</div>
+    <div class="task-list">
+      <div class="task">
+        <span class="task-tag future">Futuro</span>
+        <div class="task-body">
+          <div class="task-title">TASK-F1 · Reembolso automático (Stripe / Mercado Pago)</div>
+          <div class="task-desc">Schema, rotas e campos de auditoria já criados no Sprint 1 — sem migração. Só precisa de implementar <code>refund()</code> no adapter do novo PSP.</div>
+        </div>
+        <span class="task-size">M</span>
+      </div>
+      <div class="task">
+        <span class="task-tag future">Futuro</span>
+        <div class="task-body">
+          <div class="task-title">TASK-F2 · Widget — botão CTA clicável para URL de pagamento</div>
+          <div class="task-desc"><strong>MVP resolvido com texto puro + SMS — zero código novo no widget.</strong> Este task só é necessário para o botão clicável. LLM emite <code>[PAY_CTA:url:label]</code>; widget detecta e renderiza <code>&lt;button&gt;</code> no Shadow DOM.</div>
+          <div class="task-files">
+            <span class="task-file">client/widget/widget.ts</span>
+            <span class="task-file">client/widget/i18n.ts</span>
+          </div>
+        </div>
+        <span class="task-size">S</span>
+      </div>
+    </div>
+
+    <!-- Summary -->
+    <div class="card" style="margin-top:20px;border-color:var(--blue-bd);background:var(--blue-lt);">
+      <div style="font-weight:700;font-size:14px;color:#1e40af;margin-bottom:10px;">📊 Resumo de esforço estimado (plano revisto)</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+        <div style="text-align:center;padding:12px;background:white;border-radius:6px;border:1px solid #fecaca;">
+          <div style="font-size:24px;font-weight:700;color:#991b1b;">1</div>
+          <div style="font-size:12px;color:var(--muted);">Task Fase 0</div>
+          <div style="font-size:11px;color:#991b1b;font-weight:600;">GAP-01+02 — obrigatório</div>
+        </div>
+        <div style="text-align:center;padding:12px;background:white;border-radius:6px;border:1px solid var(--blue-bd);">
+          <div style="font-size:24px;font-weight:700;color:#1d4ed8;">7</div>
+          <div style="font-size:12px;color:var(--muted);">Tasks Sprint 1</div>
+          <div style="font-size:11px;color:var(--muted);">~7–9 dias</div>
+        </div>
+        <div style="text-align:center;padding:12px;background:white;border-radius:6px;border:1px solid var(--green-bd);">
+          <div style="font-size:24px;font-weight:700;color:#15803d;">4</div>
+          <div style="font-size:12px;color:var(--muted);">Tasks Sprint 2</div>
+          <div style="font-size:11px;color:var(--muted);">~3–4 dias</div>
+        </div>
+        <div style="text-align:center;padding:12px;background:white;border-radius:6px;border:1px solid var(--purple-bd);">
+          <div style="font-size:24px;font-weight:700;color:#6d28d9;">2</div>
+          <div style="font-size:12px;color:var(--muted);">Tasks Futuro</div>
+          <div style="font-size:11px;color:var(--muted);">Sem data</div>
+        </div>
+        <div style="text-align:center;padding:12px;background:white;border-radius:6px;border:1px solid var(--green-bd);">
+          <div style="font-size:24px;font-weight:700;color:#15803d;">0</div>
+          <div style="font-size:12px;color:var(--muted);">Alterações no widget</div>
+          <div style="font-size:11px;color:#15803d;font-weight:600;">MVP: texto puro + SMS</div>
+        </div>
+      </div>
+    </div>
+  </div>
+      <div class="task">
+        <span class="task-tag sprint1">Sprint 1</span>
+        <div class="task-body">
+          <div class="task-title">TASK-01 · payment.model.ts + migração de índice</div>
+          <div class="task-desc">Criar modelo <code>IPayment</code> com campos de depósito (<code>isDeposit</code>, <code>balanceDueCents</code>, <code>balancePaidAt</code>, <code>balancePaidBy</code>, <code>totalAmountCents</code>). Adicionar <code>pending_payment</code> ao <code>AppointmentSchema</code>. Alargar índice único de slot.</div>
+          <div class="task-files">
+            <span class="task-file">models/payment.model.ts</span>
+            <span class="task-file">models/appointment.model.ts</span>
+          </div>
+        </div>
+        <span class="task-size">M</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint1">Sprint 1</span>
+        <div class="task-body">
+          <div class="task-title">TASK-02 · provider.interface.ts + registry.ts</div>
+          <div class="task-desc">Contrato do adapter. Registry com <code>getPaymentProvider()</code>. Sem adapter real ainda — estrutura apenas.</div>
+          <div class="task-files">
+            <span class="task-file">services/payment/provider.interface.ts</span>
+            <span class="task-file">services/payment/registry.ts</span>
+          </div>
+        </div>
+        <span class="task-size">S</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint1">Sprint 1</span>
+        <div class="task-body">
+          <div class="task-title">TASK-03 · payment.service.ts (lógica de negócio)</div>
+          <div class="task-desc"><code>resolvePaymentAmount()</code> (depósito vs. total sobre <code>patientCopaymentCents</code>) · <code>createPaymentForAppointment()</code> · <code>handleWebhook()</code> (idempotência + validação cruzada de provider) · <code>expirePayments()</code> (cron).</div>
+          <div class="task-files">
+            <span class="task-file">services/payment/payment.service.ts</span>
+          </div>
+        </div>
+        <span class="task-size">L</span>
+      </div>
+      <div class="task">
+        <span class="task-tag sprint1">Sprint 1</span>
+        <div class="task-body">
+          <div class="task-title">TASK-04 · payment.route.ts (webhook endpoint)</div>
+          <div class="task-desc"><code>POST /payments/:tenant/webhook/:provider</code>. Validação de assinatura. Rate limiting dedicado. Sem <code>requireRole</code>.</div>
+          <div class="task-files">
+            <span class="task-file">routes/payment.route.ts</span>
+            <span class="task-file">app.ts (registar rota)</span>
+          </div>
+        </div>
+        <span class="task-size">S</span>
+      </div>
+  <!-- ═══════════════════════════════════════════════════════
+       10. GAP ANALYSIS
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="gaps">
+    <div class="section-title">10 · Análise de Lacunas — o que pode impedir a conclusão</div>
+
+    <div class="alert alert-blue">
+      <div class="alert-icon">🔍</div>
+      <div class="alert-body">
+        Levantamento feito por leitura directa do código existente em 2026-07-28. Todos os 28 gaps são implementáveis — nenhum requer investigação adicional. GAP-26 (index rename) é o único com risco operacional real e deve ser tratado primeiro.
+      </div>
+    </div>
+
+    <!-- BLOQUEADORES -->
+    <div class="section-sub">Bloqueadores 🔴 — impedem compilação ou comportamento correcto</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Descrição</th><th>Ficheiros afectados</th><th>Fix</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>GAP-01</strong></td>
+            <td><code>TenantConfigSchema</code> em <code>tenant.service.ts</code> usa Zod <code>.object()</code> no modo <code>.strip()</code> — campos não declarados são silenciosamente removidos. <code>config.payment</code> seria sempre <code>undefined</code> em runtime.</td>
+            <td><code>tenant.service.ts</code><br><code>shared/types.ts</code></td>
+            <td>Adicionar <code>payment: z.object({...}).optional()</code> ao schema Zod. Padrão idêntico já existe para <code>notifications</code>, <code>catalogLabels</code>, <code>agent</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-02</strong></td>
+            <td><code>TenantConfig</code> em <code>shared/types.ts</code> não declara <code>payment?: TenantPaymentConfig</code>. TypeScript recusa qualquer acesso a <code>config.payment</code>.</td>
+            <td><code>shared/types.ts</code></td>
+            <td>Adicionar interfaces <code>TenantPaymentConfig</code> e <code>TenantDepositConfig</code>. Trivial.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-03</strong></td>
+            <td><code>BookingState</code> em <code>llm.service.ts</code> só sabe <code>confirmed: true/false</code>. Se <code>reservar_consulta</code> retornar <code>sucesso:true + status:'pending_payment'</code>, o LLM exibirá "Consulta confirmada!" ao utente — violação directa do mecanismo anti-alucinação.</td>
+            <td><code>llm.service.ts</code></td>
+            <td>Adicionar <code>paymentPending?: boolean</code> + <code>paymentDetails?</code> ao <code>BookingState</code>. Novo branch em <code>resolveBookingAwareFinalText()</code> + <code>formatPaymentPendingMessage()</code>. Requer testes dedicados.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-04</strong></td>
+            <td><code>notifyReservationSideEffects()</code> em <code>agenda.tool.ts</code> dispara <code>sendReminder()</code> ("Consulta confirmada!") para todo o sucesso. Para <code>pending_payment</code>, o SMS devia ser <code>buildPaymentPendingMessage()</code> com instruções de pagamento.</td>
+            <td><code>agenda.tool.ts</code></td>
+            <td>Adicionar parâmetro <code>isPendingPayment: boolean</code> → chamar template correcto condicionalmente. Função isolada, fire-and-forget.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- ALTO RISCO -->
+    <div class="section-sub" style="margin-top:16px;">Alto risco 🟠 — causam bugs silenciosos em produção</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Descrição</th><th>Ficheiros afectados</th><th>Fix</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>GAP-05</strong></td>
+            <td><code>buildAppointmentReservation()</code> em <code>agenda.tool.ts</code> tem <code>currency: 'EUR'</code> hardcoded no <code>commercialSnapshot</code>. O ADR-012 menciona corrigir <code>appointment-admin.service.ts</code> mas este segundo ponto não estava identificado.</td>
+            <td><code>agenda.tool.ts</code></td>
+            <td><code>currency: call.tenantConfig?.payment?.currency ?? 'EUR'</code>. Uma linha. Só activo após GAP-01/02.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-06</strong></td>
+            <td><code>isSlotBooked()</code> e <code>getBookedSlotIds()</code> em <code>appointment.repository.ts</code> filtram apenas <code>status: 'active'</code>. Dois utentes podem reservar o mesmo slot simultaneamente enquanto o primeiro está em <code>pending_payment</code>.</td>
+            <td><code>appointment.repository.ts</code></td>
+            <td>Alterar para <code>{ $in: ['active', 'pending_payment'] }</code>. Também <code>listAvailableSlotsForAdmin()</code> via <code>getBookedSlotIds()</code> beneficia automaticamente.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-06b</strong> <span class="badge badge-red" style="font-size:10px;">descoberto</span></td>
+            <td><code>cancelAppointment()</code> pode ter <code>status: 'active'</code> no filtro da query — não conseguiria cancelar uma consulta em <code>pending_payment</code>. O utente receberia "Consulta não encontrada" ao tentar cancelar uma reserva não paga.</td>
+            <td><code>appointment.repository.ts</code></td>
+            <td>Verificar o filtro de status na query de <code>cancelAppointment()</code> e estender para <code>{ $in: ['active', 'pending_payment'] }</code> se necessário.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-07</strong></td>
+            <td>Quando o utente cancela uma consulta <code>pending_payment</code> via chat, <code>cancelAppointment()</code> cancela o appointment mas o <code>IPayment</code> ficaria com <code>status:'pending'</code> para sempre, poluindo o histórico e o resumo mensal.</td>
+            <td><code>appointment.repository.ts</code><br><code>agenda.tool.ts</code></td>
+            <td><code>cancelAppointment()</code> precisa devolver o <code>previousStatus</code>. Se <code>'pending_payment'</code>, chamar <code>payment.service.cancelPaymentForAppointment()</code> após a operação.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-08</strong></td>
+            <td>O <code>specialistOverlays.scheduling</code> em <code>configs/cmp/config.json</code> não tem instrução para o estado <code>pending_payment</code>. O LLM pode confirmar erroneamente ou ficar confuso ao receber esse estado.</td>
+            <td><code>configs/cmp/config.json</code></td>
+            <td>Adicionar passo 10-B ao overlay: <em>"SE a ferramenta devolver status:'pending_payment': apresenta instruções de pagamento e prazo. NUNCA confirmes a consulta antes do pagamento ser confirmado."</em> Só config, sem código.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-09</strong></td>
+            <td>O cron de expiração de pagamentos não chama <code>selectWaitlistReplacement()</code> após cancelar um <code>pending_payment</code>. O slot liberta-se mas a lista de espera não é notificada.</td>
+            <td><code>scripts/expire-payments.ts</code> (novo)</td>
+            <td>Fazer fetch do appointment antes de cancelar (para obter <code>offer</code>). Chamar <code>selectWaitlistReplacement(tenantSlug, { date, offer })</code>. Padrão já existente em <code>handleCancelarConsulta</code> e <code>admin.route.ts</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- MÉDIO -->
+    <div class="section-sub" style="margin-top:16px;">Médio 🟡 — degradam qualidade ou criam inconsistências</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Descrição</th><th>Fix</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>GAP-10</strong></td>
+            <td><code>consultar_minhas_consultas</code> consulta apenas <code>status: 'active'</code>. Um utente que pergunta "qual é a minha marcação?" após reservar e antes de pagar recebe lista vazia e pode tentar remarcar.</td>
+            <td>Passar <code>{ $in: ['active','pending_payment'] }</code> ao <code>getAppointmentsByPhone()</code>. 3 linhas. Resposta da tool com mensagem distinta por estado.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-11</strong></td>
+            <td><code>getAppointmentStats()</code> usa <code>$group: { _id: '$status' }</code> — agrega dinamicamente qualquer status. <code>pending_payment</code> aparece automaticamente. Só a UI do Admin precisa de saber exibi-lo.</td>
+            <td>Sem código no repositório. Adicionar badge amarelo no componente de Analytics do Admin.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-12</strong></td>
+            <td>Testes existentes de <code>reservar_consulta</code> <strong>não quebram</strong>: todos usam <code>TenantConfig</code> mock sem bloco <code>payment</code> → <code>config.payment?.enabled</code> = <code>undefined</code> ≠ <code>true</code> → fluxo actual inalterado.</td>
+            <td>Nenhuma acção necessária. A feature flag opt-in garante retrocompatibilidade dos testes.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-13</strong></td>
+            <td>Endpoint <code>POST /payments/:tenant/webhook/:provider</code> não tem rate limiter dedicado. O <code>generalLimiter</code> é demasiado permissivo para um endpoint externo de PSP.</td>
+            <td>Adicionar <code>paymentWebhookLimiter</code> em <code>app.ts</code>. Padrão idêntico aos 3 limiters existentes.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- BAIXO -->
+    <div class="section-sub" style="margin-top:16px;">Baixo 🔵 — completude e qualidade (GAP-14 + GAP-15)</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Descrição</th><th>Fix</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>GAP-14</strong></td>
+            <td>Zod schema de <code>notifications</code> em <code>tenant.service.ts</code> já está desactualizado: <code>appointmentReminder</code>, <code>appointmentCancelled</code>, <code>appointmentCancelledWaitlisted</code> existem no TypeScript mas não no Zod → silenciosamente stripped. Ao adicionar os 3 novos campos de pagamento, corrigir todos de uma vez.</td>
+            <td>Actualizar o bloco <code>notifications</code> no schema Zod com todos os campos em falta.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-15</strong></td>
+            <td><code>SIBS_WEBHOOK_SECRET</code> não existe em <code>env.ts</code>. Sem isto, o <code>sibs.adapter.ts</code> não consegue ler o secret de assinatura do webhook.</td>
+            <td>Adicionar com <code>validators.str({ default: '' })</code> — opcional em dev; o adapter valida e lança erro se vazio em produção com SIBS activo.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- GAPS 16-32 (descobertos na análise final + rechecagem) -->
+    <div class="section-sub" style="margin-top:20px;">Bloqueadores 🔴 adicionais (GAP-26 · GAP-29 · GAP-30) — verificação final do código</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Descrição</th><th>Fix + Task</th></tr>
+        </thead>
+        <tbody>
+          <tr style="background:#fee2e2;">
+            <td><strong>GAP-30 🔴</strong></td>
+            <td><code>createAppointment()</code> não aceita parâmetro <code>status</code> — schema tem <code>default: 'active'</code>. <code>payment.service</code> não consegue criar um appointment com <code>status: 'pending_payment'</code> sem modificar esta função.</td>
+            <td>Adicionar <code>status?: 'active' | 'pending_payment'</code> ao data parameter. Default mantém-se <code>'active'</code> — backward-compatible. — TASK-01</td>
+          </tr>
+          <tr style="background:#fee2e2;">
+            <td><strong>GAP-29 🔴</strong></td>
+            <td><code>isActiveSlotConflict()</code> verifica <code>message.includes('uniq_active_appointment_slot_per_tenant')</code>. Após GAP-26, conflitos de slot não são detectados como <code>AppointmentSlotConflictError</code> — o erro MongoDB bruto sai directamente para o utilizador.</td>
+            <td>Adicionar <code>|| message.includes('uniq_bookable_appointment_slot_per_tenant')</code> à verificação. — TASK-01</td>
+          </tr>
+          <tr style="background:#fff7ed;">
+            <td><strong>GAP-26 🔴</strong></td>
+            <td>Alterar <code>partialFilterExpression</code> mantendo o mesmo nome de índice causa <code>IndexKeySpecsConflict</code>. Mongoose mantém silenciosamente o índice antigo. <code>pending_payment</code> não fica protegido contra double-booking.</td>
+            <td><strong>Renomear</strong> para <code>uniq_bookable_appointment_slot_per_tenant</code>. Drop manual após primeiro deploy. — TASK-01</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section-sub" style="margin-top:16px;">Alto 🟠 — compliance, integridade e funcionalidade (GAP-06b · GAP-16 a GAP-21 · GAP-27 · GAP-32)</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Descrição</th><th>Fix + Task</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>GAP-06b</strong></td>
+            <td><code>cancelAppointment()</code> e <code>cancelAppointmentByDetails()</code> têm <code>status: 'active'</code> hardcoded em 3 locais (linhas 330, 333, 386). Utente que cancela <code>pending_payment</code> recebe "Consulta não encontrada".</td>
+            <td>Mudar para <code>{ $in: ['active', 'pending_payment'] }</code> nas 3 queries. Adicionar <code>previousStatus</code> ao return value. — TASK-01</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-32</strong></td>
+            <td><code>cancelActiveAppointmentsForProfessionalInRange()</code> só cancela <code>status: 'active'</code>. Appointments <code>pending_payment</code> durante uma ausência de profissional não são cancelados — utente pode pagar por consulta impossível.</td>
+            <td>Mudar filtro para <code>{ $in: ['active', 'pending_payment'] }</code> e actualizar <code>IPayment</code> dos cancelados. — TASK-05a</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-16</strong></td>
+            <td>GDPR delete não apaga <code>IPayment</code>. Dados financeiros ficam após Art. 17 RGPD.</td>
+            <td>Adicionar <code>PaymentModel.deleteMany</code> por <code>appointmentId</code>. — TASK-07</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-17</strong></td>
+            <td><code>createReturnEligibleReservation()</code> contorna o branching de pagamento.</td>
+            <td><code>payment.excludeReturnGrants: true</code> (default). Isenção documentada. — TASK-05b</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-18</strong></td>
+            <td><code>AUDIT_ACTIONS</code> é um <code>as const</code> array. Novos actions de pagamento falham em compilação TypeScript.</td>
+            <td>Adicionar 5 novos actions. — TASK-00</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-19</strong></td>
+            <td><code>AdminPage.tsx</code> não sabe se deve mostrar a tab "Pagamentos" — tab nunca aparece.</td>
+            <td>Novo endpoint <code>GET /admin/:tenant/features</code>. — TASK-07</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-20</strong></td>
+            <td>Criação sequencial <code>IAppointment + IPayment</code>. Falha no segundo → orphan.</td>
+            <td>MongoDB session/transaction OU cron limpa orphans. — TASK-03</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-21</strong></td>
+            <td>Chamada SIBS no hot path SSE. Degradação de TTFB se demorar 3–5s.</td>
+            <td>Timeout 5s no adapter. — TASK-06</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-27</strong></td>
+            <td><code>VALID_STATUSES</code> não inclui <code>pending_payment</code>. Filtro Admin devolve 400.</td>
+            <td>Adicionar ao <code>AppointmentsQuerySchema</code> apenas. — TASK-07</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section-sub" style="margin-top:16px;">Médio 🟡 — qualidade e completude (GAP-22 a GAP-25 · GAP-28)</div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>ID</th><th>Descrição</th><th>Fix + Task</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>GAP-22</strong></td>
+            <td>Templates SMS default em português. Tenants futuros em Brasil/UK receberiam SMS em PT.</td>
+            <td>MVP aceitável (cmp=PT). Documentar interface para <code>paymentPending_en?</code> no futuro. — TASK-06</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-23</strong></td>
+            <td>Nenhuma task inclui adição de chaves i18n pt/en/es para a tab Pagamentos.</td>
+            <td>Adicionar explicitamente a TASK-08. — <code>locales/pt.json</code>, <code>en.json</code>, <code>es.json</code></td>
+          </tr>
+          <tr>
+            <td><strong>GAP-24</strong></td>
+            <td>Sem <code>SIBS_API_BASE_URL</code> configurável, testes dev chamam API de produção SIBS.</td>
+            <td><code>SIBS_API_BASE_URL</code> em <code>env.ts</code> com <code>devDefault</code>. — TASK-06</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-25</strong></td>
+            <td>Slot hoarding: utente com OTP verificado bloqueia vários slots por 30min.</td>
+            <td>Backlog futuro. Limite: max 2 <code>pending_payment</code> activos por telefone/tenant.</td>
+          </tr>
+          <tr>
+            <td><strong>GAP-28</strong></td>
+            <td>Nenhuma task menciona testes para o módulo. 946 testes existentes, zero cobrem novos caminhos.</td>
+            <td>Adicionar a TASK-05b e TASK-06: <code>resolvePaymentAmount()</code>, <code>BookingState.paymentPending</code>, <code>isSlotBooked+pending</code>, webhook idempotency, cron. — Vitest</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       11. VIABILITY
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="viability">
+    <div class="section-title">11 · Viabilidade e confiabilidade de implementação</div>
+
+    <div class="alert alert-green">
+      <div class="alert-icon">✅</div>
+      <div class="alert-body">
+        <strong>Todos os 32 gaps são implementáveis com alta confiabilidade.</strong> Nenhum requer investigação técnica adicional. O módulo pode ser implementado sem bloqueadores externos — com disciplina na ordem de resolução.
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Gap</th><th>Viável?</th><th>Confiança</th><th>Observação crítica</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>GAP-01 · Zod sem payment</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Padrão já existe no codebase (3x)</td></tr>
+          <tr><td>GAP-02 · TypeScript sem tipo</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Trivial — interfaces puras</td></tr>
+          <tr><td>GAP-03 · BookingState sem paymentPending</td><td><span class="badge badge-green">✅</span></td><td>Média-Alta</td><td>Requer testes dedicados — mecanismo anti-alucinação é sensível</td></tr>
+          <tr><td>GAP-04 · SMS errado</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Função fire-and-forget isolada</td></tr>
+          <tr><td>GAP-05 · currency hardcoded</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>1 linha — após GAP-01/02</td></tr>
+          <tr><td>GAP-06 · isSlotBooked incompleto</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Query trivial — testes existentes não quebram</td></tr>
+          <tr><td>GAP-06b · cancelAppointment query</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Estender filtro de status — aditivo</td></tr>
+          <tr><td>GAP-07 · cancelar_consulta sem IPayment</td><td><span class="badge badge-green">✅</span></td><td>Média</td><td>Estender <code>cancelAppointment()</code> com <code>previousStatus</code></td></tr>
+          <tr><td>GAP-08 · Overlay sem pending_payment</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Só config — sem código</td></tr>
+          <tr><td>GAP-09 · Cron sem waitlist</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Padrão já existe em 2 lugares no codebase</td></tr>
+          <tr><td>GAP-10 · consultar_minhas_consultas</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>3 linhas</td></tr>
+          <tr><td>GAP-11 · getAppointmentStats</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Automático — aggregation dinâmica</td></tr>
+          <tr><td>GAP-12 · Testes quebram</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td><strong>Não quebram</strong> — feature flag opt-in</td></tr>
+          <tr><td>GAP-13 · Webhook sem rate limiter</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>1 linha — padrão existente</td></tr>
+          <tr><td>GAP-14 · Zod notifications desatualizado</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Corrigir todos de uma vez</td></tr>
+          <tr><td>GAP-15 · SIBS_WEBHOOK_SECRET</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>envalid default vazio — padrão existente</td></tr>
+          <tr><td>GAP-16 · GDPR delete sem IPayment</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>deleteMany aditivo em TASK-07</td></tr>
+          <tr><td>GAP-17 · Return grants bypass</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>config <code>excludeReturnGrants: true</code> + documentar isenção</td></tr>
+          <tr><td>GAP-18 · AuditLog sem payment actions</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Adicionar ao array <code>AUDIT_ACTIONS</code> em TASK-00</td></tr>
+          <tr><td>GAP-19 · Admin frontend sem payment.enabled</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Novo endpoint <code>GET /admin/:tenant/features</code> em TASK-07</td></tr>
+          <tr><td>GAP-20 · Atomicidade MongoDB</td><td><span class="badge badge-green">✅</span></td><td>Média</td><td>MongoDB session/transaction ou cron de limpeza de órfãos</td></tr>
+          <tr><td>GAP-21 · PSP timeout no hot path</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Timeout 5s no adapter + mensagem clara ao utente</td></tr>
+          <tr><td>GAP-22 · SMS só em português</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>MVP aceitável (cmp=PT); interface documentada para futuro</td></tr>
+          <tr><td>GAP-23 · Admin i18n não no plano</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Adicionar a TASK-08 — pt/en/es</td></tr>
+          <tr><td>GAP-24 · SIBS sandbox</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td><code>SIBS_API_BASE_URL</code> em env.ts</td></tr>
+          <tr><td>GAP-25 · Slot hoarding</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Backlog futuro — volume MVP pequeno</td></tr>
+          <tr style="background:#fee2e2;"><td><strong>GAP-30 · createAppointment sem status</strong> 🔴</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Adicionar <code>status?: 'active' | 'pending_payment'</code> ao data parameter — default mantém-se <code>'active'</code></td></tr>
+          <tr style="background:#fee2e2;"><td><strong>GAP-29 · isActiveSlotConflict nome antigo</strong> 🔴</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Adicionar nome novo à verificação de message — 1 linha</td></tr>
+          <tr style="background:#fff7ed;"><td><strong>GAP-26 · Index rename obrigatório</strong> 🔴</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Renomear + drop manual após deploy</td></tr>
+          <tr><td>GAP-32 · cancelActiveProfessional skips pending</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Estender filtro para <code>{ $in: ['active','pending_payment'] }</code></td></tr>
+          <tr><td>GAP-27 · VALID_STATUSES sem pending_payment</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>Adicionar ao filtro de listagem; admin não cria pending_payment manualmente</td></tr>
+          <tr><td>GAP-28 · Testes do módulo de pagamento</td><td><span class="badge badge-green">✅</span></td><td>Alta</td><td>8 ficheiros de teste — ver matriz na secção 12</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="section-sub" style="margin-top:16px;">Ordem obrigatória de resolução (actualizada)</div>
+    <div class="card">
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;background:#fee2e2;border:1px solid #fca5a5;border-radius:6px;">
+          <span style="font-weight:700;color:#991b1b;min-width:80px;">Fase 0</span>
+          <span style="font-size:13px;"><strong>GAP-01 + GAP-02 + GAP-18 + GAP-26 + GAP-29 + GAP-30</strong> — tipos, schema Zod, audit actions, index rename, isActiveSlotConflict e createAppointment status. Base de tudo.</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;background:#ffedd5;border:1px solid #fdba74;border-radius:6px;">
+          <span style="font-weight:700;color:#9a3412;min-width:80px;">Fase 1</span>
+          <span style="font-size:13px;"><strong>GAP-03 + GAP-04 + GAP-20</strong> — anti-alucinação, SMS correcto e atomicidade MongoDB.</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;background:#fef9c3;border:1px solid #fde047;border-radius:6px;">
+          <span style="font-weight:700;color:#854d0e;min-width:80px;">Fase 2</span>
+          <span style="font-size:13px;"><strong>GAP-05 a GAP-09 + GAP-06b + GAP-16 + GAP-17 + GAP-19 + GAP-21 + GAP-27 + GAP-32</strong> — alto risco. Sprint 1.</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;padding:10px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;">
+          <span style="font-weight:700;color:#166534;min-width:80px;">Fase 3</span>
+          <span style="font-size:13px;"><strong>GAP-10 a GAP-15 + GAP-22 a GAP-25 + GAP-28</strong> — Sprint 2 (médio/baixo).</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       12. DEPLOY + ROLLBACK
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="deploy">
+    <div class="section-title">12 · Fluxo de deploy sem regressão + rollback</div>
+
+    <div class="alert alert-red">
+      <div class="alert-icon">🚨</div>
+      <div class="alert-body">
+        <div class="alert-title">GAP-26 — Index rename obrigatório antes do primeiro deploy</div>
+        Se o <code>partialFilterExpression</code> for alterado mantendo o mesmo nome de índice (<code>uniq_active_appointment_slot_per_tenant</code>), o MongoDB devolve <code>IndexKeySpecsConflict</code> e o Mongoose mantém silenciosamente o índice antigo. Resultado: <code>pending_payment</code> não fica protegido contra double-booking.<br><br>
+        <strong>Fix obrigatório em TASK-01:</strong> renomear para <code>uniq_bookable_appointment_slot_per_tenant</code>. Após o primeiro deploy, remover manualmente o índice antigo (operação background — zero downtime).
+      </div>
+    </div>
+
+    <div class="alert alert-green" style="margin-top:12px;">
+      <div class="alert-icon">🛡️</div>
+      <div class="alert-body">
+        <div class="alert-title">Risco de regressão no sistema actual: ZERO</div>
+        Todo o código novo está atrás de <code>config.payment?.enabled === true</code>. <code>tenantConfig</code> é confirmadamente passado a todos os tool handlers (linha 448 de <code>llm.service.ts</code>). Tenants sem o bloco <code>payment</code> são completamente intocados.
+      </div>
+    </div>
+
+    <!-- PHASE DIAGRAM -->
+    <div class="section-sub" style="margin-top:20px;">4 fases de deploy — sequência sem risco</div>
+    <div class="card">
+      <pre style="font-size:12px;margin:0;background:#0f172a;color:#e2e8f0;">
+<span class="comment">// Comportamento dos utentes em cada fase</span>
+
+<span class="type">Fase A</span>: TASK-00 → TASK-06   → código em produção, feature OFF   → <span class="val">idêntico ao actual</span>
+<span class="type">Fase B</span>: TASK-07 + TASK-08   → admin UI + GDPR mais completo       → <span class="val">idêntico ao actual</span>
+<span class="type">Fase C</span>: TASK-09             → cron activo, encontra zero docs    → <span class="val">idêntico ao actual</span>
+<span class="type">Fase D</span>: TASK-10             → config.payment.enabled = true      → <span class="kw">ÚNICO PONTO DE MUDANÇA</span>
+</pre>
+    </div>
+
+    <div class="section-sub" style="margin-top:16px;">Fase A — Código puro (TASK-00 a TASK-06)</div>
+    <div class="card">
+      <div class="card-title" style="margin-bottom:10px;">Passo especial — migração do índice MongoDB (único risco operacional)</div>
+      <pre style="font-size:12px;margin:0;">
+<span class="comment"># 1. Após pm2 reload, confirmar que o índice NOVO foi criado:</span>
+ssh -p 22022 root@69.6.243.198 "mongosh \$MONGODB_URI --eval 'db.appointments.getIndexes()'"
+<span class="comment"># Verificar: 'uniq_bookable_appointment_slot_per_tenant' aparece na lista</span>
+
+<span class="comment"># 2. Remover o índice antigo (background — zero downtime):</span>
+ssh -p 22022 root@69.6.243.198 "mongosh \$MONGODB_URI --eval \
+  'db.appointments.dropIndex(\"uniq_active_appointment_slot_per_tenant\")'"
+
+<span class="comment"># 3. Verificação completa:</span>
+cd server && npx vitest run      <span class="comment"># todos os testes verdes</span>
+npx tsc --noEmit                 <span class="comment"># 0 erros TypeScript</span>
+curl /api/health                 <span class="comment"># {"status":"ok","services":{"db":"connected"}}</span>
+pm2 logs demo-engine --lines 20  <span class="comment"># sem erros de índice nos logs</span></pre>
+      <div class="alert alert-blue" style="margin-top:10px;">
+        <div class="alert-icon">ℹ️</div>
+        <div class="alert-body" style="font-size:12px;">Durante a transição (entre criar o novo e remover o antigo), ambos os índices coexistem. Como não existem documentos <code>pending_payment</code>, os dois índices são funcionalmente equivalentes. Zero risco.</div>
+      </div>
+      <div class="card-title" style="margin-top:14px;margin-bottom:6px;">Rollback Fase A</div>
+      <pre style="font-size:12px;margin:0;">
+ssh -p 22022 root@69.6.243.198 "
+  mv /home/deploy/demo-engine/server/dist /home/deploy/demo-engine/server/dist.payment
+  mv /home/deploy/demo-engine/server/dist.backup /home/deploy/demo-engine/server/dist
+  pm2 reload demo-engine
+"
+<span class="comment"># Índice novo fica em MongoDB mas é inofensivo — sem pending_payment docs, é equivalente ao antigo</span></pre>
+    </div>
+
+    <div class="section-sub" style="margin-top:16px;">Fase B — Admin UI + GDPR (TASK-07 + TASK-08)</div>
+    <div class="card">
+      <div style="font-size:13px;margin-bottom:8px;"><strong>Tab "Pagamentos" permanece oculta</strong> — a API <code>GET /admin/:tenant/features</code> retorna <code>{ paymentEnabled: false }</code> para o <code>cmp</code> enquanto o config não tiver o bloco <code>payment</code>.</div>
+      <div class="card-title" style="margin-bottom:6px;">Verificação</div>
+      <pre style="font-size:12px;margin:0;">
+cd client && npm run build && npx tsc --noEmit  <span class="comment"># build limpo</span>
+<span class="comment"># Abrir /cmp/admin → todas as tabs existentes funcionam</span>
+<span class="comment"># Confirmar que NÃO existe tab "Pagamentos" na sidebar</span>
+<span class="comment"># Testar GDPR delete → verificar que apaga mais dados (incluindo IPayment vazios)</span></pre>
+      <div class="card-title" style="margin-top:10px;margin-bottom:6px;">Rollback Fase B</div>
+      <pre style="font-size:12px;margin:0;">
+<span class="comment"># Reverter client e server pelo padrão AGENTS.md (dist.backup)</span>
+<span class="comment"># A tab de pagamentos desaparece; GDPR delete volta ao comportamento anterior</span></pre>
+    </div>
+
+    <div class="section-sub" style="margin-top:16px;">Fase C — Cron (TASK-09)</div>
+    <div class="card">
+      <pre style="font-size:12px;margin:0;">
+<span class="comment"># Verificação pós-deploy:</span>
+pm2 status
+<span class="comment"># demo-engine-payment-expiry: status 'stopped' (normal — autorestart:false, já terminou)</span>
+
+tail -n 5 /var/log/demo-engine/payment-expiry.log
+<span class="comment"># Esperado: "Connected. Scanned: 0 expired payments. Disconnected." (colecção vazia)</span></pre>
+      <div class="card-title" style="margin-top:10px;margin-bottom:6px;">Rollback Fase C</div>
+      <pre style="font-size:12px;margin:0;">pm2 delete demo-engine-payment-expiry
+<span class="comment"># Remove o processo; o servidor principal não é afectado</span></pre>
+    </div>
+
+    <div class="section-sub" style="margin-top:16px;">Fase D — Activação (TASK-10) — único ponto de mudança para utentes</div>
+    <div class="card" style="border-color:var(--amber-bd);">
+      <div class="card-title" style="margin-bottom:10px;">Checklist antes de activar</div>
+      <div style="display:flex;flex-direction:column;gap:4px;font-size:13px;">
+        <label style="display:flex;align-items:center;gap:8px;"><input type="checkbox" disabled> Fases A, B, C estáveis em produção há ≥ 24h</label>
+        <label style="display:flex;align-items:center;gap:8px;"><input type="checkbox" disabled> <code>SIBS_WEBHOOK_SECRET</code> e <code>SIBS_API_BASE_URL</code> configurados no VPS</label>
+        <label style="display:flex;align-items:center;gap:8px;"><input type="checkbox" disabled> URL de webhook registada no painel SIBS sandbox → evento de teste recebido OK</label>
+        <label style="display:flex;align-items:center;gap:8px;"><input type="checkbox" disabled> Overlay de scheduling testado em dev com <code>payment.enabled: true</code></label>
+        <label style="display:flex;align-items:center;gap:8px;"><input type="checkbox" disabled> Ciclo completo testado em sandbox: reserva → pagamento → webhook → confirmação → SMS</label>
+      </div>
+
+      <div class="card-title" style="margin-top:14px;margin-bottom:6px;">Activação gradual (recomendada)</div>
+      <pre style="font-size:12px;margin:0;">
+<span class="comment"># Passo 1: activar com mandatory: false — sistema cobra mas não bloqueia</span>
+<span class="comment"># Passo 2: após 48h sem problemas, activar mandatory: true</span></pre>
+
+      <div class="card-title" style="margin-top:14px;margin-bottom:6px;">Rollback Fase D — imediato (&lt;30s)</div>
+      <pre style="font-size:12px;margin:0;">
+ssh -p 22022 root@69.6.243.198 "
+  node -e \"
+    const fs = require('fs');
+    const p = '/home/deploy/demo-engine/configs/cmp/config.json';
+    fs.copyFileSync(p, p + '.bak');
+    const cfg = JSON.parse(fs.readFileSync(p,'utf8'));
+    delete cfg.payment;
+    fs.writeFileSync(p, JSON.stringify(cfg, null, 2));
+    console.log('payment block removed');
+  \"
+  pm2 reload demo-engine
+"
+<span class="comment"># Após reload (~3s): sistema volta ao comportamento pré-pagamento</span>
+<span class="comment"># Consultas em pending_payment: cron expira-as nas próximas iterações (max 5min)</span>
+<span class="comment"># Slots libertados automaticamente — utentes podem remarcar sem intervenção manual</span></pre>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════
+       13. PRE-IMPLEMENTATION AUDIT PROTOCOL
+  ═══════════════════════════════════════════════════════ -->
+  <div class="section" id="protocol">
+    <div class="section-title">13 · Protocolo de auditoria pré-implementação (standard)</div>
+
+    <div class="alert alert-purple">
+      <div class="alert-icon">📋</div>
+      <div class="alert-body">
+        <div class="alert-title">Lição aprendida neste módulo — aplicar a todas as features futuras</div>
+        A análise do módulo de pagamento revelou 33 gaps através de 6 iterações de verificação manual. Os últimos gaps só foram encontrados com o grep sistemático. Este protocolo garante encontrar <strong>todos</strong> os gaps numa única sessão, antes de escrever qualquer código.
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px;">
+      <div class="card-title" style="margin-bottom:12px;">Quando aplicar</div>
+      <div style="font-size:13px;line-height:1.8;">
+        Obrigatório para qualquer feature que:
+        <ul style="padding-left:18px;margin-top:4px;">
+          <li>Introduza novos valores de enum ou union type (<code>AppointmentStatus</code>, <code>PaymentStatus</code>, etc.)</li>
+          <li>Adicione novos estados ao ciclo de vida de qualquer entidade</li>
+          <li>Adicione campos obrigatórios a schemas existentes com dados em produção</li>
+          <li>Altere filtros de queries que afectam outras partes do sistema</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="section-sub" style="margin-top:16px;">Passo 1 — TypeScript como gap-finder automático</div>
+    <div class="card">
+      <div style="font-size:13px;margin-bottom:8px;">Adicionar o novo tipo ao <code>shared/types.ts</code> e ao model <strong>antes</strong> de qualquer implementação. Correr:</div>
+      <pre style="font-size:12.5px;margin:0;">cd server && npx tsc --noEmit</pre>
+      <div class="alert alert-green" style="margin-top:8px;">
+        <div class="alert-icon">✅</div>
+        <div class="alert-body" style="font-size:12px;"><strong>Cada erro de compilação É um gap.</strong> Este método encontra todos os caminhos type-safe: switch/case exaustivos, tipos de retorno, parâmetros de função. Não requer análise manual.</div>
+      </div>
+      <div class="alert alert-amber" style="margin-top:6px;">
+        <div class="alert-icon">⚠️</div>
+        <div class="alert-body" style="font-size:12px;"><strong>Limitação:</strong> TypeScript não detecta strings hardcoded em queries MongoDB (ex.: <code>{ status: 'active' }</code> em <code>Record&lt;string, unknown&gt;</code>). Para esses casos, usar o Passo 2.</div>
+      </div>
+    </div>
+
+    <div class="section-sub" style="margin-top:16px;">Passo 2 — Grep sistemático (queries MongoDB e strings hardcoded)</div>
+    <div class="card">
+      <div style="font-size:13px;margin-bottom:8px;">Pesquisar o valor que vai mudar em todo o servidor. Substituir <code>'active'</code> pelo valor relevante:</div>
+      <pre style="font-size:12.5px;margin:0;"><span class="comment"># Windows PowerShell — a partir de server/</span>
+Get-ChildItem -Path "src" -Recurse -Filter "*.ts" | <span class="kw">Select-String</span> -Pattern <span class="str">"status.*'active'"</span> | Select-Object Filename, LineNumber, Line | Format-Table -AutoSize -Wrap</pre>
+      <div class="card-title" style="margin-top:12px;margin-bottom:8px;">Como analisar os resultados</div>
+      <div class="table-wrap" style="margin:0;">
+        <table>
+          <thead><tr><th>Resultado</th><th>Decisão</th><th>Exemplo deste módulo</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>Filtro de query que bloqueia dupla-marcação</td>
+              <td>✅ Deve incluir o novo valor</td>
+              <td><code>isSlotBooked</code> → <code>{ $in: ['active','pending_payment'] }</code></td>
+            </tr>
+            <tr>
+              <td>Filtro de cron de lembretes dia-anterior</td>
+              <td>✅ Manter <code>'active'</code> — novo estado expira em 30min</td>
+              <td><code>reminder.repository.ts</code> — correcto excluir</td>
+            </tr>
+            <tr>
+              <td>Verificação de elegibilidade para reagendar</td>
+              <td>✅ Manter <code>'active'</code> — não reagendar sem pagar</td>
+              <td><code>rescheduleAppointment</code> — correcto excluir</td>
+            </tr>
+            <tr>
+              <td>VALID_STATUSES em Zod enum</td>
+              <td>⚠️ Adicionar só ao filtro de listagem, não ao update</td>
+              <td><code>admin.route.ts AppointmentsQuerySchema</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div style="font-size:12px;color:var(--muted);margin-top:8px;"><strong>Regra:</strong> para cada resultado, documentar a decisão (incluir / excluir + motivo) antes de avançar. Resultados não analisados = gaps potencialmente esquecidos.</div>
+    </div>
+
+    <div class="section-sub" style="margin-top:16px;">Passo 3 — Integration test first (especificação executável)</div>
+    <div class="card">
+      <div style="font-size:13px;margin-bottom:8px;">Escrever o teste de integração do ciclo completo com <code>mongodb-memory-server</code> <strong>antes</strong> de implementar. O teste falha precisamente onde há gaps — implementar até passar.</div>
+      <pre style="font-size:12px;margin:0;"><span class="comment">// Estrutura standard para novos estados/ciclos de vida</span>
+<span class="kw">it</span>(<span class="str">'ciclo completo: criar → transição → efeitos secundários'</span>, <span class="kw">async</span> () => {
+  <span class="comment">// 1. Criar entidade com novo estado</span>
+  <span class="comment">// 2. Verificar efeitos imediatos (outras entidades criadas/actualizadas)</span>
+  <span class="comment">// 3. Simular evento externo (webhook, cron, acção do admin)</span>
+  <span class="comment">// 4. Verificar transição de estado</span>
+  <span class="comment">// 5. Verificar notificações/SMS disparados</span>
+  <span class="comment">// 6. Verificar cleanup (slot libertado, waitlist notificada, etc.)</span>
+})</pre>
+      <div class="alert alert-green" style="margin-top:8px;">
+        <div class="alert-icon">✅</div>
+        <div class="alert-body" style="font-size:12px;">O teste é a especificação. Se passa, o ciclo está completo. Impossível terminar com gaps silenciosos porque o teste testa o comportamento real, não a presença de código.</div>
+      </div>
+    </div>
+
+    <div class="section-sub" style="margin-top:16px;">Referências — onde está documentado</div>
+    <div class="card">
+      <div class="table-wrap" style="margin:0;">
+        <table>
+          <thead><tr><th>Documento</th><th>Secção</th><th>O que contém</th></tr></thead>
+          <tbody>
+            <tr><td><code>.github/copilot-instructions.md</code></td><td>Protocolo Obrigatório</td><td>Versão condensada — referência rápida para todos os agentes</td></tr>
+            <tr><td><code>.github/instructions/backend-engineer.instructions.md</code></td><td>Auditoria Pré-Implementação</td><td>Instruções detalhadas + regra de quando aplicar</td></tr>
+            <tr><td><code>.github/instructions/engineering-governance.instructions.md</code></td><td>Auditoria Pré-Implementação</td><td>Checklist de conformidade + verificação de que o Backend Engineer seguiu o protocolo</td></tr>
+            <tr><td>Este documento (<code>PAYMENT-MODULE-ANALYSIS.html</code>)</td><td>Secção 13</td><td>Exemplo real com 33 gaps encontrados — caso de uso de referência</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div style="text-align:center;font-size:12px;color:var(--muted);margin-top:40px;">
+    demo-engine · ADR-012 · Verificação final 2026-07-29 · 13 secções · 33 gaps · Zero regressão · Protocolo de auditoria documentado
+  </div>
+
+</div>
+</body>
+</html>
