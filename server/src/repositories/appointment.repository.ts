@@ -600,6 +600,16 @@ export async function getAppointmentById(
     .exec()
 }
 
+export async function findAppointmentByShortCode(
+  tenantSlug: string,
+  shortCode: string,
+): Promise<(ReschedulableAppointment & { _id: { toString(): string } }) | null> {
+  return AppointmentModel.findOne({ tenantSlug, shortCode })
+    .select('_id tenantSlug paciente date time telefone status shortCode')
+    .lean()
+    .exec() as Promise<(ReschedulableAppointment & { _id: { toString(): string } }) | null>
+}
+
 /**
  * F3 — CRUD manual de consultas: reagenda uma consulta activa (data/hora/profissional),
  * actualizando o slotId e, se o profissional mudou, o offerSnapshot/commercialSnapshot.

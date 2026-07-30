@@ -17,7 +17,11 @@ import { waitlistRouter } from './routes/waitlist.route'
 import { adminRouter } from './routes/admin.route'
 import { feedbackRouter } from './routes/feedback.route'
 import { knowledgeRouter } from './routes/knowledge.route'
-import { paymentWebhookRouter, paymentAdminRouter } from './routes/payment.route'
+import {
+  paymentWebhookRouter,
+  paymentPublicRouter,
+  paymentAdminRouter,
+} from './routes/payment.route'
 import adminPaymentsRouter from './routes/admin-payments.route'
 import { getActiveLocalSmokeEnvironmentMarker } from '@services/local-smoke-environment.service'
 
@@ -168,6 +172,7 @@ export function createApp(): express.Application {
   // Payment webhooks (no auth — called by Stripe) and payment admin endpoints (auth required)
   // PAY-001: separate webhook router (no auth) and admin router (with auth)
   app.use('/payments/:tenant/webhook', paymentWebhookLimiter, paymentWebhookRouter)
+  app.use('/payments/:tenant', generalLimiter, paymentPublicRouter)
   app.use('/payments/:tenant', generalLimiter, asyncRoute(authenticate), paymentAdminRouter)
   // TASK-07: admin payment management routes (list, detail, settle-balance)
   app.use('/admin/:tenant/payments', generalLimiter, asyncRoute(authenticate), adminPaymentsRouter)

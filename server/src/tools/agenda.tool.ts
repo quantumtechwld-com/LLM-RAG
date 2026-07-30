@@ -31,7 +31,11 @@ import {
 import { isProfessionalAbsentOnDate } from '@repositories/professional-absence.repository'
 import { getSessionJourney, updateSessionJourney } from '@repositories/session.repository'
 import { scorePatient } from '@services/noshow.service'
-import { sendReminder, sendWaitlistNotification } from '@services/notification.service'
+import {
+  sendReminder,
+  sendWaitlistNotification,
+  sendPaymentLinkSms,
+} from '@services/notification.service'
 import {
   sendOtp,
   verifyOtp,
@@ -929,6 +933,26 @@ async function handleReservarConsulta(
         amountCents: quote.patientPriceCents,
         ...(effectiveInput.telefone ? { customerPhone: effectiveInput.telefone } : {}),
       })
+      const baseUrl = env.APP_BASE_URL || ''
+      const shortPayUrl = `${baseUrl}/payments/${call.tenantSlug}/checkout/${shortCode}`
+      const displayUrl = paymentResult.checkoutUrl ? shortPayUrl : undefined
+      // fire-and-forget: SMS com link curto de pagamento
+      if (effectiveInput.telefone && displayUrl) {
+        sendPaymentLinkSms({
+          paciente: effectiveInput.paciente,
+          telefone: effectiveInput.telefone,
+          checkoutUrl: displayUrl,
+          expiresInMinutes: paymentConfig.expiryMinutes ?? 30,
+          date: effectiveInput.data,
+          time: effectiveInput.hora,
+          tenantSlug: call.tenantSlug,
+        }).catch((err: unknown) =>
+          logger.error(
+            { err, event: 'payment.sms_link_failed', tenantSlug: call.tenantSlug },
+            'SMS de link de pagamento falhou',
+          ),
+        )
+      }
       return {
         sucesso: true,
         consultaId,
@@ -936,12 +960,12 @@ async function handleReservarConsulta(
         mensagem:
           'Pré-marcação criada. O horário está reservado por 30 minutos enquanto aguarda pagamento.',
         pagamento: {
-          checkoutUrl: paymentResult.checkoutUrl,
+          checkoutUrl: displayUrl,
           instrucoes: paymentResult.instructions,
           expira_em_minutos: paymentConfig.expiryMinutes ?? 30,
         },
-        instrucao_assistente: paymentResult.checkoutUrl
-          ? `Partilha este link de pagamento com o paciente: ${paymentResult.checkoutUrl}. A consulta SÓ fica confirmada após o pagamento ser concluído. NUNCA digas que a consulta está confirmada antes do pagamento.`
+        instrucao_assistente: displayUrl
+          ? `Partilha este link de pagamento com o paciente: ${displayUrl}. A consulta SÓ fica confirmada após o pagamento ser concluído. NUNCA digas que a consulta está confirmada antes do pagamento.`
           : `Partilha estas instruções de pagamento com o paciente: ${paymentResult.instructions}. A consulta SÓ fica confirmada após o pagamento ser efectuado. NUNCA digas que a consulta está confirmada antes do pagamento.`,
       }
     } catch (err) {

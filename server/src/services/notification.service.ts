@@ -63,6 +63,9 @@ const DEFAULT_MANUAL_APPOINTMENT_TEMPLATE =
 const DEFAULT_MANUAL_RESCHEDULE_TEMPLATE =
   'Olá, {name}! A sua consulta foi reagendada para {date} às {time}. ID: {id}. Para alterações ou cancelamento, contacte-nos.'
 
+const DEFAULT_PAYMENT_LINK_TEMPLATE =
+  'Olá, {name}! Para confirmar a sua consulta de {date} às {time}, complete o pagamento: {url} O horário fica reservado por {minutes} min.'
+
 function interpolate(template: string, vars: Record<string, string>): string {
   return Object.entries(vars).reduce((t, [k, v]) => t.replaceAll(`{${k}}`, v), template)
 }
@@ -531,5 +534,58 @@ export async function sendManualCancellationNotification(
       message: '[redacted]',
     },
     `[DEV] Notificação de cancelamento manual não enviada — NOTIFICATIONS_ENABLED=false ou telefone ausente`,
+  )
+}
+
+export interface PaymentLinkDetails {
+  paciente: string
+  telefone: string
+  checkoutUrl: string
+  expiresInMinutes: number
+  date: string
+  time: string
+  tenantSlug: string
+}
+
+export async function sendPaymentLinkSms(details: PaymentLinkDetails): Promise<void> {
+  const message = interpolate(DEFAULT_PAYMENT_LINK_TEMPLATE, {
+    name: details.paciente,
+    date: details.date,
+    time: details.time,
+    url: details.checkoutUrl,
+    minutes: String(details.expiresInMinutes),
+  })
+
+  if (env.NOTIFICATIONS_ENABLED && env.TWILIO_ACCOUNT_SID && details.telefone) {
+    try {
+      await sendSms(details.telefone, message)
+      logger.info(
+        {
+          event: 'notification.payment_link.sent',
+          channel: 'sms',
+          paciente: redactPersonName(details.paciente),
+          telefone: maskPhone(details.telefone),
+          tenantSlug: details.tenantSlug,
+        },
+        'SMS com link de pagamento enviado',
+      )
+    } catch (err) {
+      logger.error(
+        { event: 'notification.payment_link.failed', tenantSlug: details.tenantSlug, err },
+        'Falha ao enviar SMS de link de pagamento via Twilio',
+      )
+    }
+    return
+  }
+
+  logger.info(
+    {
+      event: 'notification.payment_link.dev',
+      paciente: redactPersonName(details.paciente),
+      telefone: maskPhone(details.telefone),
+      tenantSlug: details.tenantSlug,
+      message: '[redacted]',
+    },
+    '[DEV] SMS de link de pagamento não enviado — NOTIFICATIONS_ENABLED=false ou telefone ausente',
   )
 }

@@ -11,16 +11,43 @@ import {
   cancelPendingPaymentBooking,
 } from '@services/payment/payment.service'
 import { findPaymentByAppointment } from '@repositories/payment.repository'
+import { findAppointmentByShortCode } from '@repositories/appointment.repository'
 import { resolveActor } from '@core/audit-actor'
+import { env } from '../env'
 
 // PAY-001: two separate routers — webhook (no auth) and admin (auth required)
 export const paymentWebhookRouter = Router({ mergeParams: true })
+export const paymentPublicRouter = Router({ mergeParams: true })
 export const paymentAdminRouter = Router({ mergeParams: true })
 
 const RefundBodySchema = z.object({
   amountCents: z.number().int().positive(),
   reason: z.string().min(1).max(500).optional(),
 })
+
+// ── GET /payments/:tenant/checkout/:shortCode — NO auth, redirect to Stripe ──
+paymentPublicRouter.get(
+  '/checkout/:shortCode',
+  asyncRoute(async (req: Request, res: Response) => {
+    const { tenant, shortCode } = req.params
+    if (!tenant || !shortCode) {
+      res.sendStatus(400)
+      return
+    }
+    const appt = await findAppointmentByShortCode(tenant, shortCode)
+    if (!appt) {
+      res.status(410).send('Link de pagamento não encontrado ou expirado.')
+      return
+    }
+    const payment = await findPaymentByAppointment(tenant, appt._id.toString())
+    if (!payment?.checkoutUrl || payment.status !== 'pending') {
+      const returnUrl = (env.APP_BASE_URL || '') + `/${tenant}?payment=cancelled`
+      res.redirect(302, returnUrl)
+      return
+    }
+    res.redirect(302, payment.checkoutUrl)
+  }),
+)
 
 // ── POST /payments/:tenant/webhook/:appointmentId/cancel — NO auth (public, idempotent) ─────
 // Called by ChatPage when the patient returns from Stripe's cancel_url — frees the slot

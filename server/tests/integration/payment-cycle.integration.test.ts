@@ -171,12 +171,15 @@ afterEach(() => {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('reservar_consulta com pagamento obrigatório', () => {
-  it('cria appointment em pending_payment e devolve checkoutUrl', async () => {
+  it('cria appointment em pending_payment e devolve URL curto de checkout', async () => {
     const result = await agendaTool.handler(call('reservar_consulta', OFFER_ARGS)) as Record<string, unknown>
 
     expect(result['sucesso']).toBe(true)
     expect(result['status']).toBe('pending_payment')
-    expect((result['pagamento'] as Record<string, unknown>)['checkoutUrl']).toBe(CHECKOUT_URL)
+    // URL exibida ao utilizador é o redirect curto (/payments/:tenant/checkout/:shortCode)
+    const checkoutUrl = (result['pagamento'] as Record<string, unknown>)['checkoutUrl'] as string
+    expect(checkoutUrl).toContain(`/payments/${TENANT}/checkout/`)
+    expect(checkoutUrl).not.toContain('checkout.stripe.com') // URL do Stripe não exposto
 
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
     expect(appt?.status).toBe('pending_payment')
