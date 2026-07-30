@@ -77,11 +77,11 @@ export class StripeAdapter implements PaymentProviderAdapter {
     }
   }
 
-  parseWebhookEvent(
+  async parseWebhookEvent(
     rawBody: Buffer,
     headers: Record<string, string>,
     secret: string,
-  ): PaymentWebhookEvent {
+  ): Promise<PaymentWebhookEvent> {
     const event = this.client.webhooks.constructEvent(
       rawBody,
       headers['stripe-signature'] ?? '',
@@ -90,11 +90,27 @@ export class StripeAdapter implements PaymentProviderAdapter {
 
     let providerRef: string
     let status: 'paid' | 'failed' | 'expired'
+    let paymentMethodType: string | undefined
 
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object
       providerRef = session.id
       status = session.payment_status === 'paid' ? 'paid' : 'failed'
+      // retrieve real payment method type (one extra API call, gives actual method used)
+      if (status === 'paid' && session.payment_intent) {
+        try {
+          const pi = await this.client.paymentIntents.retrieve(
+            typeof session.payment_intent === 'string'
+              ? session.payment_intent
+              : session.payment_intent.id,
+            { expand: ['payment_method'] },
+          )
+          const pm = (pi.payment_method ?? null) as { type?: string } | null
+          if (pm?.type) paymentMethodType = pm.type
+        } catch {
+          // non-critical — method remains undefined
+        }
+      }
     } else if (event.type === 'checkout.session.expired') {
       const session = event.data.object
       providerRef = session.id
@@ -107,7 +123,12 @@ export class StripeAdapter implements PaymentProviderAdapter {
       throw new Error(`Unhandled Stripe event type: ${event.type}`)
     }
 
-    return { providerRef, status, rawPayload: event }
+    return {
+      providerRef,
+      status,
+      ...(paymentMethodType ? { paymentMethodType } : {}),
+      rawPayload: event,
+    }
   }
 
   async refund(req: RefundRequest): Promise<RefundResult> {

@@ -15,6 +15,7 @@ import type { PaymentCheckoutRequest } from '../src/services/payment/provider.in
 const mockSessionCreate = vi.hoisted(() => vi.fn())
 const mockSessionExpire = vi.hoisted(() => vi.fn())
 const mockSessionRetrieve = vi.hoisted(() => vi.fn())
+const mockPaymentIntentRetrieve = vi.hoisted(() => vi.fn())
 const mockRefundCreate = vi.hoisted(() => vi.fn())
 const mockWebhooksConstruct = vi.hoisted(() => vi.fn())
 
@@ -28,6 +29,7 @@ vi.mock('stripe', () => {
           retrieve: mockSessionRetrieve,
         },
       },
+      paymentIntents: { retrieve: mockPaymentIntentRetrieve },
       refunds: { create: mockRefundCreate },
       webhooks: { constructEvent: mockWebhooksConstruct },
     })),
@@ -204,52 +206,63 @@ describe('StripeAdapter.verifyWebhookSignature', () => {
 // ── parseWebhookEvent ─────────────────────────────────────────────────────────
 
 describe('StripeAdapter.parseWebhookEvent', () => {
-  it('checkout.session.completed com payment_status paid → status paid', () => {
+  it('checkout.session.completed com payment_status paid → status paid', async () => {
     mockWebhooksConstruct.mockReturnValue({
       type: 'checkout.session.completed',
-      data: { object: { id: 'cs_test_001', payment_status: 'paid' } },
+      data: { object: { id: 'cs_test_001', payment_status: 'paid', payment_intent: null } },
     })
     const adapter = makeAdapter()
-    const event = adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w')
+    const event = await adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w')
     expect(event.providerRef).toBe('cs_test_001')
     expect(event.status).toBe('paid')
   })
 
-  it('checkout.session.completed com payment_status unpaid → status failed', () => {
+  it('checkout.session.completed com payment_status unpaid → status failed', async () => {
     mockWebhooksConstruct.mockReturnValue({
       type: 'checkout.session.completed',
-      data: { object: { id: 'cs_test_002', payment_status: 'unpaid' } },
+      data: { object: { id: 'cs_test_002', payment_status: 'unpaid', payment_intent: null } },
     })
     const adapter = makeAdapter()
-    const event = adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w')
+    const event = await adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w')
     expect(event.status).toBe('failed')
   })
 
-  it('checkout.session.expired → status expired', () => {
+  it('checkout.session.expired → status expired', async () => {
     mockWebhooksConstruct.mockReturnValue({
       type: 'checkout.session.expired',
       data: { object: { id: 'cs_test_003' } },
     })
     const adapter = makeAdapter()
-    const event = adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w')
+    const event = await adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w')
     expect(event.providerRef).toBe('cs_test_003')
     expect(event.status).toBe('expired')
   })
 
-  it('payment_intent.payment_failed → lança erro (ignorado pelo caller)', () => {
-    mockWebhooksConstruct.mockReturnValue({ type: 'payment_intent.payment_failed', data: { object: {} } })
+  it('checkout.session.completed com pagamento → devolve paymentMethodType', async () => {
+    mockWebhooksConstruct.mockReturnValue({
+      type: 'checkout.session.completed',
+      data: { object: { id: 'cs_test_004', payment_status: 'paid', payment_intent: 'pi_001' } },
+    })
+    mockPaymentIntentRetrieve.mockResolvedValueOnce({ payment_method: { type: 'mb_way' } })
     const adapter = makeAdapter()
-    expect(() =>
-      adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w'),
-    ).toThrow('Unhandled Stripe event type')
+    const event = await adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w')
+    expect(event.paymentMethodType).toBe('mb_way')
   })
 
-  it('evento desconhecido → lança erro', () => {
+  it('payment_intent.payment_failed → lança erro (ignorado pelo caller)', async () => {
+    mockWebhooksConstruct.mockReturnValue({ type: 'payment_intent.payment_failed', data: { object: {} } })
+    const adapter = makeAdapter()
+    await expect(
+      adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w'),
+    ).rejects.toThrow('Unhandled Stripe event type')
+  })
+
+  it('evento desconhecido → lança erro', async () => {
     mockWebhooksConstruct.mockReturnValue({ type: 'customer.created', data: { object: {} } })
     const adapter = makeAdapter()
-    expect(() =>
+    await expect(
       adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w'),
-    ).toThrow('Unhandled Stripe event type')
+    ).rejects.toThrow('Unhandled Stripe event type')
   })
 })
 

@@ -22,6 +22,7 @@ export interface PaymentCheckoutResult {
 export interface PaymentWebhookEvent {
   providerRef: string
   status: 'paid' | 'failed' | 'expired'
+  paymentMethodType?: string // real method used: 'card' | 'mb_way' | 'multibanco' | 'pix' etc.
   rawPayload: unknown
 }
 
@@ -51,7 +52,7 @@ export interface PaymentProviderAdapter {
     rawBody: Buffer,
     headers: Record<string, string>,
     secret: string,
-  ): PaymentWebhookEvent
+  ): PaymentWebhookEvent | Promise<PaymentWebhookEvent>
   /** Throws RefundNotSupportedError if the provider does not expose automatic refunds. */
   refund(req: RefundRequest): Promise<RefundResult>
 }

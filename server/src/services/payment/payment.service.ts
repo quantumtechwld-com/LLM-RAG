@@ -18,7 +18,7 @@ import {
   sendManualAppointmentConfirmation,
 } from '@services/notification.service'
 import { AuditLogModel } from '@models/audit-log.model'
-import type { IPayment, PaymentStatus } from '@models/payment.model'
+import { PaymentModel, type IPayment, type PaymentStatus } from '@models/payment.model'
 import type { Document } from 'mongoose'
 import type { RefundRequest } from './provider.interface'
 import { RefundNotSupportedError } from './provider.interface'
@@ -117,7 +117,7 @@ export async function handleWebhook(
 
   let event
   try {
-    event = adapter.parseWebhookEvent(rawBody, headers, env.STRIPE_WEBHOOK_SECRET)
+    event = await adapter.parseWebhookEvent(rawBody, headers, env.STRIPE_WEBHOOK_SECRET)
   } catch (err) {
     // unhandled event types are not errors — just ignore
     logger.info(
@@ -150,6 +150,12 @@ export async function handleWebhook(
 
   if (event.status === 'paid') {
     await updatePaymentStatus(tenantSlug, event.providerRef, 'paid', { paidAt: new Date() })
+    if (event.paymentMethodType) {
+      await PaymentModel.updateOne(
+        { tenantSlug, providerRef: event.providerRef },
+        { $set: { method: event.paymentMethodType } },
+      )
+    }
     await updateAppointmentStatus(existing.appointmentId, tenantSlug, 'active')
     logger.info(
       { event: 'payment.confirmed', tenantSlug, appointmentId: existing.appointmentId },
