@@ -8,7 +8,10 @@ import {
   findPaymentByProviderRef,
   updatePaymentStatus,
   findExpiredPendingPayments,
+  findPaymentById,
+  settleBalanceInDb,
 } from '@repositories/payment.repository'
+import { AuditLogModel } from '@models/audit-log.model'
 import { updateAppointmentStatus } from '@repositories/appointment.repository'
 import type { IPayment, PaymentStatus } from '@models/payment.model'
 import type { Document } from 'mongoose'
@@ -241,4 +244,41 @@ export async function expireStalePayments(): Promise<void> {
       'Payment expired — appointment cancelled',
     )
   }
+}
+
+export type SettleResult = 'ok' | 'already_settled' | 'not_a_deposit' | 'not_found'
+
+/** T07-001: business logic for settle-balance — validates isDeposit, guards idempotency atomically. */
+export async function settlePaymentBalance(
+  tenantSlug: string,
+  id: string,
+  actor: string,
+): Promise<SettleResult> {
+  const payment = await findPaymentById(tenantSlug, id)
+  if (!payment) return 'not_found'
+  // T07-003: only deposits have a balance to settle
+  if (!payment.isDeposit) return 'not_a_deposit'
+  // T07-002: atomic update — filter includes balancePaidAt:$exists:false; null means already settled
+  const updated = await settleBalanceInDb(tenantSlug, id, actor)
+  if (!updated) return 'already_settled'
+  logger.info(
+    { event: 'payment.balance_settled', tenantSlug, paymentId: id, actor },
+    'Balance settled',
+  )
+  // T07-006: audit log in try/catch — failure here must not revert the settlement
+  try {
+    await AuditLogModel.create({
+      tenant: tenantSlug,
+      action: 'payment_balance_settled',
+      source: `payment:${id}`,
+      actor,
+      details: { paymentId: id },
+    })
+  } catch (err) {
+    logger.error(
+      { event: 'payment.balance_settled.audit_failed', tenantSlug, paymentId: id, err },
+      'Audit log failed after balance settlement',
+    )
+  }
+  return 'ok'
 }

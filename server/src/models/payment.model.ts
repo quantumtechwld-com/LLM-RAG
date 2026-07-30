@@ -1,4 +1,4 @@
-import { Schema, model, type Document } from 'mongoose'
+﻿import { Schema, model, type Document } from 'mongoose'
 
 export type PaymentStatus =
   | 'pending'
@@ -18,11 +18,17 @@ export interface IPayment extends Document {
   providerRef: string // Stripe PaymentIntent ID or session ID
   checkoutUrl?: string // Stripe Checkout Session URL
   instructions?: string // Multibanco entity/ref formatted for the agent
-  amountCents: number
+  amountCents: number // amount charged now (deposit or total)
   currency: string
   status: PaymentStatus
   expiresAt?: Date
   paidAt?: Date
+  // deposit fields — only present when isDeposit === true
+  isDeposit?: boolean // partial payment (deposit vs. total)
+  totalAmountCents?: number // patientCopaymentCents — full consultation value
+  balanceDueCents?: number // remaining balance to pay at clinic (0 when settled)
+  balancePaidAt?: Date // when admin settled the balance
+  balancePaidBy?: string // admin actor for audit
   refundedAmountCents?: number
   refundReason?: string
   refundedBy?: string // admin actor for audit
@@ -64,13 +70,42 @@ const PaymentSchema = new Schema<IPayment>(
     refundedBy: { type: String },
     refundedAt: { type: Date },
     providerRefundRef: { type: String },
+    // deposit fields
+    isDeposit: { type: Boolean },
+    totalAmountCents: {
+      type: Number,
+      min: 0,
+      validate: {
+        // required when isDeposit is true
+        validator: function (this: IPayment, v: number | undefined): boolean {
+          return !this.isDeposit || v != null
+        },
+        message: 'totalAmountCents is required when isDeposit is true',
+      },
+    },
+    balanceDueCents: {
+      type: Number,
+      min: 0,
+      validate: {
+        validator: function (this: IPayment, v: number | undefined): boolean {
+          return !this.isDeposit || v != null
+        },
+        message: 'balanceDueCents is required when isDeposit is true',
+      },
+    },
+    balancePaidAt: { type: Date },
+    balancePaidBy: { type: String },
   },
   { timestamps: true },
 )
 
 // idempotency guard — one providerRef per tenant
 PaymentSchema.index({ tenantSlug: 1, providerRef: 1 }, { unique: true })
-// ESR rule: Equality (status) → Range (expiresAt) — cron scans globally, not per-tenant
+// ESR: cron scans globally (no tenantSlug in predicate)
 PaymentSchema.index({ status: 1, expiresAt: 1 })
+// ESR: listing by tenant (base query without status filter)
+PaymentSchema.index({ tenantSlug: 1, createdAt: -1 })
+// ESR: listing by tenant + status filter
+PaymentSchema.index({ tenantSlug: 1, status: 1, createdAt: -1 })
 
 export const PaymentModel = model<IPayment>('Payment', PaymentSchema)

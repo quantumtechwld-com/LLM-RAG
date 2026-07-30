@@ -694,3 +694,59 @@ export async function rescheduleAppointmentManual(
   return (await res.json()) as { id: string }
 }
 
+// ── Payment admin routes (TASK-07/08) ─────────────────────────────────────
+
+export interface PaymentItem {
+  _id: string
+  appointmentId: string
+  provider: string
+  method?: string
+  providerRef: string
+  checkoutUrl?: string
+  amountCents: number
+  currency: string
+  status: string
+  isDeposit?: boolean
+  totalAmountCents?: number
+  balanceDueCents?: number
+  balancePaidAt?: string
+  balancePaidBy?: string
+  paidAt?: string
+  createdAt: string
+}
+
+export interface PaymentsPage {
+  data: PaymentItem[]
+  total: number
+  page: number
+  limit: number
+}
+
+export async function fetchPayments(
+  tenant: string,
+  params: { status?: string; method?: string; dateFrom?: string; dateTo?: string; page?: number; limit?: number },
+): Promise<PaymentsPage> {
+  const q = new URLSearchParams()
+  if (params.status) q.set('status', params.status)
+  if (params.method) q.set('method', params.method)
+  if (params.dateFrom) q.set('dateFrom', params.dateFrom)
+  if (params.dateTo) q.set('dateTo', params.dateTo)
+  // TASK08-009: use != null to avoid falsy-trap on 0
+  if (params.page != null) q.set('page', String(params.page))
+  if (params.limit != null) q.set('limit', String(params.limit))
+  const res = await apiFetch(tenant, `/api/admin/${tenant}/payments?${q.toString()}`, 'admin')
+  if (!res.ok) throw new Error(`Erro ao carregar pagamentos: ${res.status}`)
+  return (await res.json()) as PaymentsPage
+}
+
+export async function settlePaymentBalance(tenant: string, id: string): Promise<PaymentItem> {
+  const res = await apiFetch(tenant, `/api/admin/${tenant}/payments/${id}/settle-balance`, 'admin', {
+    method: 'PATCH',
+  })
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: { message?: string; code?: string } } | null
+    throw new Error(data?.error?.message ?? `Erro ao liquidar saldo: ${res.status}`)
+  }
+  return ((await res.json()) as { data: PaymentItem }).data
+}
+

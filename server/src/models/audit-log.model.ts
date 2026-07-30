@@ -18,6 +18,10 @@ export const AUDIT_ACTIONS = [
   'appointment_rescheduled_manual',
   'waitlist_entry_cancelled',
   'waitlist_entry_notified',
+  // payment audit actions (GAP-18)
+  'payment_balance_settled',
+  'payment_refunded',
+  'payment_created',
 ] as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]

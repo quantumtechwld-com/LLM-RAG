@@ -1,5 +1,19 @@
 import { PaymentModel, type IPayment, type PaymentStatus } from '@models/payment.model'
+import { Types } from 'mongoose'
 import type { Document } from 'mongoose'
+import { paginationSkip, type PaginationParams } from '@core/pagination'
+
+export interface PaymentFilters {
+  status?: PaymentStatus
+  dateFrom?: string
+  dateTo?: string
+  method?: string
+}
+
+export interface PaymentsPage {
+  payments: IPayment[]
+  total: number
+}
 
 export async function createPayment(
   data: Omit<IPayment, keyof Document | 'createdAt' | 'updatedAt'>,
@@ -46,4 +60,53 @@ export async function updatePaymentStatus(
 
 export async function findExpiredPendingPayments(now: Date): Promise<IPayment[]> {
   return PaymentModel.find({ status: 'pending', expiresAt: { $lt: now } })
+}
+
+export async function listPayments(
+  tenantSlug: string,
+  filters: PaymentFilters,
+  pagination: PaginationParams,
+): Promise<PaymentsPage> {
+  const query: Record<string, unknown> = { tenantSlug }
+  if (filters.status) query['status'] = filters.status
+  if (filters.method) query['method'] = filters.method
+  if (filters.dateFrom || filters.dateTo) {
+    const range: Record<string, string> = {}
+    if (filters.dateFrom) range['$gte'] = filters.dateFrom
+    if (filters.dateTo) range['$lte'] = filters.dateTo
+    query['createdAt'] = range
+  }
+  const skip = paginationSkip(pagination)
+  const [rawPayments, total] = await Promise.all([
+    PaymentModel.find(query)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(pagination.limit)
+      .lean()
+      .exec(),
+    PaymentModel.countDocuments(query),
+  ])
+  return { payments: rawPayments as unknown as IPayment[], total }
+}
+
+export async function findPaymentById(tenantSlug: string, id: string): Promise<IPayment | null> {
+  try {
+    new Types.ObjectId(id)
+  } catch {
+    return null
+  }
+  return PaymentModel.findOne({ _id: id, tenantSlug }).lean().exec() as Promise<IPayment | null>
+}
+
+// T07-002: atomic — balancePaidAt guard is in the filter, not a separate read (avoids TOCTOU race)
+export async function settleBalanceInDb(
+  tenantSlug: string,
+  id: string,
+  actor: string,
+): Promise<IPayment | null> {
+  return PaymentModel.findOneAndUpdate(
+    { _id: id, tenantSlug, balancePaidAt: { $exists: false } },
+    { $set: { balancePaidAt: new Date(), balancePaidBy: actor, balanceDueCents: 0 } },
+    { new: true },
+  )
 }

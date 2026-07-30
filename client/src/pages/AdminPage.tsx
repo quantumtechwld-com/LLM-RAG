@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useParams, Navigate } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
-import { ThumbsUp, ThumbsDown, Info, LayoutDashboard, CalendarClock, ListOrdered, BarChart3, MessageSquare, BookOpen, Users, UserCog, History, CalendarOff, Check, X, Ban, Plus, Pencil, LogOut, type LucideIcon } from 'lucide-react'
+import { ThumbsUp, ThumbsDown, Info, LayoutDashboard, CalendarClock, ListOrdered, BarChart3, MessageSquare, BookOpen, Users, UserCog, History, CalendarOff, CreditCard, Check, X, Ban, Plus, Pencil, LogOut, type LucideIcon } from 'lucide-react'
 import { cn } from '@lib/utils'
 import { Button } from '@components/ui/button'
 import { Badge } from '@components/ui/badge'
@@ -87,6 +87,7 @@ import {
   rescheduleAppointmentManual,
   type AppointmentOffer,
 } from '@api/admin'
+import { PaymentsTab } from './PaymentsTab'
 
 interface PriceRowWithId {
   _rowId: string
@@ -107,6 +108,8 @@ const STATUS_COLOR: Record<string, string> = {
   attended: 'bg-green-100 text-green-800',
   no_show: 'bg-red-100 text-red-800',
   cancelled: 'bg-gray-100 text-gray-500',
+  // GAP-11: badge for appointments awaiting payment
+  pending_payment: 'bg-yellow-100 text-yellow-800',
 }
 
 const WAITLIST_COLOR: Record<string, string> = {
@@ -413,7 +416,7 @@ function NoShowBadge({ risk, factors }: Readonly<{ risk?: string; factors?: stri
   )
 }
 
-type AdminTab = 'dashboard' | 'appointments' | 'waitlist' | 'analytics' | 'feedback' | 'knowledge' | 'patients' | 'users' | 'audit' | 'absences'
+type AdminTab = 'dashboard' | 'appointments' | 'waitlist' | 'analytics' | 'feedback' | 'knowledge' | 'patients' | 'users' | 'audit' | 'absences' | 'payments'
 
 const SUPER_ADMIN_ONLY_TABS: ReadonlySet<AdminTab> = new Set<AdminTab>(['users', 'audit'])
 
@@ -451,6 +454,7 @@ const ADMIN_NAV_ITEMS: ReadonlyArray<{ key: AdminTab; icon: LucideIcon }> = [
   { key: 'knowledge', icon: BookOpen },
   { key: 'patients', icon: Users },
   { key: 'absences', icon: CalendarOff },
+  { key: 'payments', icon: CreditCard },
   { key: 'users', icon: UserCog },
   { key: 'audit', icon: History },
 ]
@@ -1236,6 +1240,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
     users: t('admin.tabs.users'),
     audit: t('admin.tabs.audit'),
     absences: t('admin.tabs.absences'),
+    payments: t('admin.tabs.payments'),
   }
 
   return (
@@ -2571,6 +2576,11 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
               </div>
             )}
           </div>
+        )}
+
+        {/* ── Pagamentos ────────────────────────────────────────────────── */}
+        {tab === 'payments' && (
+          <PaymentsTab tenant={tenant} locale={locale} />
         )}
 
         {/* ── Utilizadores ──────────────────────────────────────────────── */}

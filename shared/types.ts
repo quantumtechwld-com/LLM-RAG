@@ -118,6 +118,11 @@ export interface TenantPaymentConfig {
   methods?: string[]            // hints: 'mb_way' | 'multibanco' | 'card' | 'pix'
   expiryMinutes?: number        // how long slot is held in pending_payment (default 30)
   refund?: { autoSupported: boolean }
+  deposit?: {
+    enabled: boolean
+    mode: 'percent' | 'fixed'  // percent: 0-100; fixed: value in cents
+    value: number
+  }
   stripe?: {
     amountIncludesIof?: 'never' | 'always'  // Pix IOF handling for non-BR accounts
   }

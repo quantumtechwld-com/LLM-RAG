@@ -222,3 +222,61 @@ export const mockTenantConfig = {
   },
   agent: { enabled: true },
 }
+
+// ─── Payments ─────────────────────────────────────────────────────────────────
+
+export const mockPayments = [
+  {
+    _id: 'pay-001',
+    appointmentId: 'appt-001',
+    provider: 'stripe',
+    method: 'card',
+    providerRef: 'cs_test_001',
+    amountCents: 5000,
+    currency: 'EUR',
+    status: 'paid',
+    paidAt: '2026-07-12T10:00:00Z',
+    createdAt: '2026-07-12T09:45:00Z',
+  },
+  {
+    _id: 'pay-002',
+    appointmentId: 'appt-002',
+    provider: 'stripe',
+    method: 'mb_way',
+    providerRef: 'cs_test_002',
+    amountCents: 2500,
+    currency: 'EUR',
+    status: 'pending',
+    isDeposit: true,
+    totalAmountCents: 5000,
+    balanceDueCents: 2500,
+    createdAt: '2026-07-13T08:00:00Z',
+  },
+  {
+    // TASK08-001: paid deposit — triggers the "Marcar como liquidado" button in E2E
+    _id: 'pay-004',
+    appointmentId: 'appt-004',
+    provider: 'stripe',
+    method: 'card',
+    providerRef: 'cs_test_004',
+    amountCents: 2000,
+    currency: 'EUR',
+    status: 'paid',
+    isDeposit: true,
+    totalAmountCents: 4000,
+    balanceDueCents: 2000,
+    paidAt: '2026-07-14T10:00:00Z',
+    createdAt: '2026-07-14T09:30:00Z',
+  },
+  {
+    _id: 'pay-003',
+    appointmentId: 'appt-003',
+    provider: 'stripe',
+    method: 'multibanco',
+    providerRef: 'cs_test_003',
+    amountCents: 4500,
+    currency: 'EUR',
+    status: 'failed',
+    createdAt: '2026-07-11T14:30:00Z',
+  },
+]

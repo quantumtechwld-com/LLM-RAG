@@ -9,6 +9,7 @@ import {
   mockActiveSources,
   mockPatients,
   mockTenantConfig,
+  mockPayments,
 } from './test-data'
 
 /**
@@ -153,6 +154,14 @@ export async function setupAdminMocks(page: Page, tenant: string): Promise<void>
       status: 200,
       json: { deleted: { appointments: 2, profile: 1, waitlist: 0, feedback: 1, sessions: 3 } },
     }),
+  )
+
+  // Payments (TASK-08)
+  await page.route(`**/admin/${t}/payments**`, (route) =>
+    route.fulfill({ status: 200, json: { data: mockPayments, total: mockPayments.length, page: 1, limit: 20 } }),
+  )
+  await page.route(`**/admin/${t}/payments/*/settle-balance`, (route) =>
+    route.fulfill({ status: 200, json: { data: mockPayments[0] } }),
   )
 }
 
