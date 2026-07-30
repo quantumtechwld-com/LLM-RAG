@@ -27,7 +27,9 @@
     "input_placeholder": "Escreva uma mensagem…",
     "vote_up": "Resposta útil",
     "vote_down": "Resposta incorrecta ou incompleta",
-    "session_error": "Não foi possível validar a sessão do chat. Tente actualizar a página."
+    "session_error": "Não foi possível validar a sessão do chat. Tente actualizar a página.",
+    "payment_success": "O seu pagamento foi recebido com sucesso! A sua consulta está confirmada. Receberá um SMS de confirmação em breve.",
+    "payment_cancelled": "O pagamento foi cancelado. O horário foi libertado. Se desejar, pode iniciar uma nova marcação."
   },
   "admin": {
     "page_title": "Painel Admin",

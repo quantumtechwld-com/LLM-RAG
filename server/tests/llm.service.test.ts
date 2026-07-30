@@ -252,7 +252,10 @@ describe('streamChat — booking confirmation cannot be hallucinated (BUG-FIX 20
     ])
   })
 
-  it('corrects a fabricated confirmation even when reservar_consulta was never called in this turn', async () => {
+  it('passes LLM text unchanged when reservar_consulta was never called (guardrail requires attempted=true)', async () => {
+    // BUG-FIX 2026-07-30: previously the guardrail fired even without a booking attempt,
+    // causing false positives in unrelated flows (e.g. OTP verification, status checks).
+    // After fix: guardrail only fires when bookingState.attempted === true.
     mockCreate.mockResolvedValueOnce(makeStream('Consulta confirmada! ID: 6a62473a9fbcd0ed388adfda', null))
 
     const tool = reservationTool(async () => ({ sucesso: true, consultaId: 'x', mensagem: 'x' }))
@@ -262,9 +265,26 @@ describe('streamChat — booking confirmation cannot be hallucinated (BUG-FIX 20
     const chunks = await collect(result.value)
     const contentChunks = chunks.filter((c) => !c.done)
 
+    // LLM text passes through — no false positive guardrail
     expect(contentChunks).toHaveLength(1)
-    expect(contentChunks[0]?.delta).not.toContain('6a62473a9fbcd0ed388adfda')
-    expect(contentChunks[0]?.delta).toContain('Não foi possível confirmar a marcação')
+    expect(contentChunks[0]?.delta).toContain('6a62473a9fbcd0ed388adfda')
+  })
+
+  it('does not trigger guardrail in OTP/status-check context ("nao recebi" scenario)', async () => {
+    // Regression: after payment, user asks "verifique o estado" → LLM starts OTP flow.
+    // User says "nao recebi". LLM may include appointmentId or "confirmad" in context
+    // but bookingState.attempted is false → must NOT return "Não foi possível confirmar".
+    mockCreate.mockResolvedValueOnce(makeStream('Compreendo. Vou reenviar o código de verificação. Aguarde o SMS.', null))
+
+    const tool = reservationTool(async () => ({ sucesso: true, consultaId: 'x', mensagem: 'x' }))
+
+    const result = await streamChat(MESSAGES, '', CONFIG, [tool])
+    if (!result.ok) throw new Error('expected ok result')
+    const chunks = await collect(result.value)
+    const contentChunks = chunks.filter((c) => !c.done)
+
+    expect(contentChunks[0]?.delta).toContain('Vou reenviar')
+    expect(contentChunks[0]?.delta).not.toContain('Não foi possível confirmar')
   })
 
   it('does not alter unrelated (non-booking) answers when the tenant has the reservation tool available', async () => {

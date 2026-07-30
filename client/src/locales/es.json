@@ -27,7 +27,9 @@
     "input_placeholder": "Escriba un mensaje…",
     "vote_up": "Respuesta útil",
     "vote_down": "Respuesta incorrecta o incompleta",
-    "session_error": "No se pudo validar la sesión del chat. Intente actualizar la página."
+    "session_error": "No se pudo validar la sesión del chat. Intente actualizar la página.",
+    "payment_success": "¡Su pago se recibió correctamente! Su consulta está confirmada. Recibirá un SMS de confirmación en breve.",
+    "payment_cancelled": "El pago fue cancelado. El horario ha sido liberado. Puede iniciar una nueva reserva si lo desea."
   },
   "admin": {
     "page_title": "Panel de Administración",

@@ -27,7 +27,9 @@
     "input_placeholder": "Type a message…",
     "vote_up": "Helpful response",
     "vote_down": "Incorrect or incomplete response",
-    "session_error": "We could not validate the chat session. Please refresh the page."
+    "session_error": "We could not validate the chat session. Please refresh the page.",
+    "payment_success": "Your payment was received successfully! Your appointment is confirmed. You will receive an SMS confirmation shortly.",
+    "payment_cancelled": "The payment was cancelled. The slot has been released. You can start a new booking if you wish."
   },
   "admin": {
     "page_title": "Admin Panel",

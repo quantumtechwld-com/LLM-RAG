@@ -106,6 +106,19 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
+    const paymentStatus = params.get('payment')
+    if (paymentStatus === 'success' || paymentStatus === 'cancelled') {
+      const key = paymentStatus === 'success' ? 'chat.payment_success' : 'chat.payment_cancelled'
+      setMessages([{ id: 'payment-status', role: 'assistant', content: t(key), createdAt: new Date() }])
+      const clean = new URL(window.location.href)
+      clean.searchParams.delete('payment')
+      clean.searchParams.delete('appointmentId')
+      window.history.replaceState({}, '', clean.toString())
+    }
+  }, [t])
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
     const urlKey = params.get('key')
 
     if (urlKey) {

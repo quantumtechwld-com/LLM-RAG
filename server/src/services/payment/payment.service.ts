@@ -13,7 +13,10 @@ import {
 } from '@repositories/payment.repository'
 import { getAppointmentById, updateAppointmentStatus } from '@repositories/appointment.repository'
 import { selectWaitlistReplacement } from '@services/waitlist-replacement.service'
-import { sendWaitlistNotification } from '@services/notification.service'
+import {
+  sendWaitlistNotification,
+  sendManualAppointmentConfirmation,
+} from '@services/notification.service'
 import { AuditLogModel } from '@models/audit-log.model'
 import type { IPayment, PaymentStatus } from '@models/payment.model'
 import type { Document } from 'mongoose'
@@ -151,6 +154,30 @@ export async function handleWebhook(
       { event: 'payment.confirmed', tenantSlug, appointmentId: existing.appointmentId },
       'Payment confirmed — appointment activated',
     )
+    // fire-and-forget: SMS de confirmacao ao paciente (equivalente ao fluxo de marcacao directa)
+    getAppointmentById(existing.appointmentId, tenantSlug)
+      .then((appt) => {
+        if (!appt?.telefone) return
+        return sendManualAppointmentConfirmation({
+          consultaId: appt.shortCode ?? existing.appointmentId,
+          paciente: appt.paciente,
+          date: appt.date,
+          time: appt.time,
+          tenantSlug,
+          telefone: appt.telefone,
+        })
+      })
+      .catch((err: unknown) =>
+        logger.error(
+          {
+            err,
+            event: 'payment.confirmed.sms_failed',
+            tenantSlug,
+            appointmentId: existing.appointmentId,
+          },
+          'SMS de confirmacao falhou apos pagamento',
+        ),
+      )
   } else if (event.status === 'failed' || event.status === 'expired') {
     const paymentStatus = event.status === 'expired' ? 'expired' : 'failed'
     await updatePaymentStatus(tenantSlug, event.providerRef, paymentStatus)

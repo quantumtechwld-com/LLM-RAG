@@ -330,7 +330,7 @@ function resolveBookingAwareFinalText(
     // correctly presents the payment link (which may contain the appointmentId triggering the regex).
     return llmText
   }
-  if (looksLikeUnverifiedBookingConfirmation(llmText)) {
+  if (bookingState.attempted && looksLikeUnverifiedBookingConfirmation(llmText)) {
     return bookingState.lastError
       ? `Não foi possível concluir a marcação: ${bookingState.lastError}`
       : 'Não foi possível confirmar a marcação. Por favor, tente novamente ou repita o pedido ao utilizador.'

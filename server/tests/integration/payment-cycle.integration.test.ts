@@ -24,6 +24,7 @@ const mockCreateCheckout = vi.hoisted(() => vi.fn())
 const mockVerifySignature = vi.hoisted(() => vi.fn())
 const mockParseWebhookEvent = vi.hoisted(() => vi.fn())
 const mockRefund = vi.hoisted(() => vi.fn())
+const mockSendSmsConfirmation = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 
 vi.mock('../../src/services/payment/registry', () => ({
   getPaymentProvider: vi.fn().mockReturnValue({
@@ -34,6 +35,11 @@ vi.mock('../../src/services/payment/registry', () => ({
     refund: mockRefund,
   }),
 }))
+
+vi.mock('../../src/services/notification.service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/services/notification.service')>()
+  return { ...actual, sendManualAppointmentConfirmation: mockSendSmsConfirmation }
+})
 
 // env mock — payment.service usa NODE_ENV, PORT e STRIPE_WEBHOOK_SECRET
 const mockEnv = vi.hoisted(() => ({
@@ -108,6 +114,7 @@ function call(fn: string, args: Record<string, unknown> = {}, cfg: TenantConfig 
 
 const OFFER_ARGS = {
   paciente: 'Teste Pagamento',
+  telefone: '+351900000099',
   data: BOOKING_DATE,
   hora: BOOKING_TIME,
   unitId: 'uc-pay',
@@ -215,6 +222,20 @@ describe('handleWebhook — confirmação de pagamento', () => {
     const payment = await PaymentModel.findOne({ tenantSlug: TENANT }).lean()
     expect(payment?.status).toBe('paid')
     expect(payment?.paidAt).toBeDefined()
+  })
+
+  it('paid → SMS de confirmação enviado ao paciente (fire-and-forget)', async () => {
+    mockParseWebhookEvent.mockReturnValue({ providerRef: PROVIDER_REF, status: 'paid', rawPayload: {} })
+    mockSendSmsConfirmation.mockClear()
+
+    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    // fire-and-forget: aguardar micro-tick para a promise resolver
+    await new Promise((r) => setTimeout(r, 50))
+
+    expect(mockSendSmsConfirmation).toHaveBeenCalledOnce()
+    const callArgs = mockSendSmsConfirmation.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(callArgs['tenantSlug']).toBe(TENANT)
+    expect(callArgs['paciente']).toBe('Teste Pagamento')
   })
 
   it('paid → idempotente (segunda chamada não muda estado)', async () => {
