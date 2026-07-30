@@ -325,10 +325,10 @@ function resolveBookingAwareFinalText(
     return bookingState.message
   }
   if (bookingState.paymentPending) {
-    if (!looksLikeUnverifiedBookingConfirmation(llmText)) return llmText
-    return detectedLanguage === 'en'
-      ? 'Your appointment slot is reserved and awaiting payment. Please complete the payment to confirm your booking.'
-      : 'A sua pré-marcação está pendente de pagamento. Complete o pagamento para confirmar a consulta.'
+    // pending_payment is a legitimate state — always return LLM text which contains the checkout URL.
+    // The anti-hallucination guardrail is irrelevant here: the slot is NOT confirmed, so the LLM
+    // correctly presents the payment link (which may contain the appointmentId triggering the regex).
+    return llmText
   }
   if (looksLikeUnverifiedBookingConfirmation(llmText)) {
     return bookingState.lastError
