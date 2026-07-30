@@ -53,6 +53,7 @@ export async function createPaymentForAppointment(
 
   const expiryMinutes = paymentConfig.expiryMinutes ?? 30
 
+  const returnBase = (paymentConfig.returnUrl ?? `${BASE_URL}/${tenantSlug}`).replace(/\/$/, '')
   const result = await adapter.createCheckout({
     tenantSlug,
     appointmentId,
@@ -60,8 +61,8 @@ export async function createPaymentForAppointment(
     currency: paymentConfig.currency,
     preferredMethods: paymentConfig.methods ?? ['card'],
     ...(customerPhone ? { customerPhone } : {}),
-    successUrl: `${BASE_URL}/${tenantSlug}?payment=success&appointmentId=${appointmentId}`,
-    cancelUrl: `${BASE_URL}/${tenantSlug}?payment=cancelled&appointmentId=${appointmentId}`,
+    successUrl: `${returnBase}?payment=success&appointmentId=${appointmentId}`,
+    cancelUrl: `${returnBase}?payment=cancelled&appointmentId=${appointmentId}`,
     metadata: { appointmentId },
   })
 

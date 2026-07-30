@@ -284,6 +284,22 @@ async function init(): Promise<void> {
     setOpen(true)
   })
 
+  // Detect ?payment=success/cancelled after Stripe redirect and show banner
+  const urlParams = new URLSearchParams(window.location.search)
+  const paymentStatus = urlParams.get('payment')
+  const paymentApptId = urlParams.get('appointmentId')
+  if (paymentStatus === 'success' || paymentStatus === 'cancelled') {
+    setOpen(true)
+    appendMessage('assistant', paymentStatus === 'success' ? strings.paymentSuccess : strings.paymentCancelled)
+    if (paymentStatus === 'cancelled' && paymentApptId && tenant) {
+      fetch(`${apiBase}/api/payments/${tenant}/webhook/${paymentApptId}/cancel`, { method: 'POST' }).catch(() => undefined)
+    }
+    const clean = new URL(window.location.href)
+    clean.searchParams.delete('payment')
+    clean.searchParams.delete('appointmentId')
+    window.history.replaceState({}, '', clean.toString())
+  }
+
   function appendMessage(role: 'user' | 'assistant' | 'error', text: string): HTMLDivElement {
     const el = document.createElement('div')
     el.className = `de-msg de-msg--${role}`

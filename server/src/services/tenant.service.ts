@@ -70,6 +70,7 @@ const TenantConfigSchema = z.object({
       currency: z.string().optional(),
       methods: z.array(z.string()).optional(),
       expiryMinutes: z.number().int().positive().optional(),
+      returnUrl: z.string().url().optional(),
       refund: z.object({ autoSupported: z.boolean().optional() }).optional(),
       stripe: z.object({ amountIncludesIof: z.string().optional() }).optional(),
     })

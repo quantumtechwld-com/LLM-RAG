@@ -117,6 +117,7 @@ export interface TenantPaymentConfig {
   currency: string              // ISO 4217 — 'EUR' | 'BRL' | 'USD'
   methods?: string[]            // hints: 'mb_way' | 'multibanco' | 'card' | 'pix'
   expiryMinutes?: number        // how long slot is held in pending_payment (default 30)
+  returnUrl?: string            // base URL for success/cancel redirect (default: /<tenantSlug>)
   refund?: { autoSupported: boolean }
   deposit?: {
     enabled: boolean

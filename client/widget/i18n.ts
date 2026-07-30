@@ -19,6 +19,8 @@ export interface WidgetStrings {
   feedbackUp: string
   feedbackDown: string
   resizeHandle: string
+  paymentSuccess: string
+  paymentCancelled: string
 }
 
 const STRINGS: Record<WidgetLang, WidgetStrings> = {
@@ -34,6 +36,8 @@ const STRINGS: Record<WidgetLang, WidgetStrings> = {
     feedbackUp: 'Helpful',
     feedbackDown: 'Not helpful',
     resizeHandle: 'Resize chat window',
+    paymentSuccess: 'Your payment was received successfully! Your appointment is confirmed. You will receive an SMS confirmation shortly.',
+    paymentCancelled: 'The payment was cancelled. The slot has been released. You can start a new booking if you wish.',
   },
   pt: {
     open: 'Abrir chat',
@@ -47,6 +51,8 @@ const STRINGS: Record<WidgetLang, WidgetStrings> = {
     feedbackUp: 'Útil',
     feedbackDown: 'Não foi útil',
     resizeHandle: 'Redimensionar janela do chat',
+    paymentSuccess: 'O seu pagamento foi recebido com sucesso! A sua consulta está confirmada. Receberá um SMS de confirmação em breve.',
+    paymentCancelled: 'O pagamento foi cancelado. O horário foi libertado. Se desejar, pode iniciar uma nova marcação.',
   },
   es: {
     open: 'Abrir chat',
@@ -60,6 +66,8 @@ const STRINGS: Record<WidgetLang, WidgetStrings> = {
     feedbackUp: 'Útil',
     feedbackDown: 'No fue útil',
     resizeHandle: 'Redimensionar ventana del chat',
+    paymentSuccess: '¡Su pago se recibió correctamente! Su consulta está confirmada. Recibirá un SMS de confirmación en breve.',
+    paymentCancelled: 'El pago fue cancelado. El horario ha sido liberado. Puede iniciar una nueva reserva si lo desea.',
   },
 }
 
