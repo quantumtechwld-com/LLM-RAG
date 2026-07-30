@@ -62,6 +62,18 @@ const TenantConfigSchema = z.object({
       escalationAlert: z.string().optional(),
     })
     .optional(),
+  payment: z
+    .object({
+      enabled: z.boolean().optional(),
+      mandatory: z.boolean().optional(),
+      provider: z.string().optional(),
+      currency: z.string().optional(),
+      methods: z.array(z.string()).optional(),
+      expiryMinutes: z.number().int().positive().optional(),
+      refund: z.object({ autoSupported: z.boolean().optional() }).optional(),
+      stripe: z.object({ amountIncludesIof: z.string().optional() }).optional(),
+    })
+    .optional(),
   secretHash: z.string().optional(),
   roleSecretHashes: z
     .object({

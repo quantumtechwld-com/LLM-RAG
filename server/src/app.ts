@@ -108,29 +108,18 @@ export function createApp(): express.Application {
 
   app.use(helmet(getHelmetOptions(env.NODE_ENV)))
   app.use(cors({ origin: env.CORS_ORIGIN }))
-  // Capture raw body for Stripe webhook signature verification before json middleware consumes it
-  app.use((req, _res, next) => {
-    if (req.path.includes('/webhook/')) {
-      let size = 0
-      const chunks: Buffer[] = []
-      req.on('data', (chunk: Buffer) => {
-        size += chunk.length
-        // PAY-008: use next(err) so Express sends 413 instead of destroying socket without response
-        if (size > 1024 * 1024) {
-          next(new Error('Payload too large'))
-          return
+  // Capture raw body via verify callback — avoids double-read conflict with express.json()
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        if (req.url?.includes('/webhook/')) {
+          // PAY-008: store raw buffer for Stripe signature verification
+          ;(req as Request & { rawBody?: Buffer }).rawBody = buf
         }
-        chunks.push(chunk)
-      })
-      req.on('end', () => {
-        ;(req as Request & { rawBody?: Buffer }).rawBody = Buffer.concat(chunks)
-        next()
-      })
-    } else {
-      next()
-    }
-  })
-  app.use(express.json({ limit: '1mb' }))
+      },
+    }),
+  )
   app.use(pinoHttp({ logger }))
 
   app.get('/health', generalLimiter, (_req, res) => {
