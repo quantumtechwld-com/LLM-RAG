@@ -11,8 +11,10 @@ import {
   findPaymentById,
   settleBalanceInDb,
 } from '@repositories/payment.repository'
+import { getAppointmentById, updateAppointmentStatus } from '@repositories/appointment.repository'
+import { selectWaitlistReplacement } from '@services/waitlist-replacement.service'
+import { sendWaitlistNotification } from '@services/notification.service'
 import { AuditLogModel } from '@models/audit-log.model'
-import { updateAppointmentStatus } from '@repositories/appointment.repository'
 import type { IPayment, PaymentStatus } from '@models/payment.model'
 import type { Document } from 'mongoose'
 import type { RefundRequest } from './provider.interface'
@@ -243,6 +245,32 @@ export async function expireStalePayments(): Promise<void> {
       },
       'Payment expired — appointment cancelled',
     )
+    // GAP-09: notify the next patient in waitlist after the slot is freed
+    try {
+      const appt = await getAppointmentById(payment.appointmentId, payment.tenantSlug)
+      if (appt) {
+        const next = await selectWaitlistReplacement(payment.tenantSlug, { date: appt.date })
+        if (next) {
+          sendWaitlistNotification({
+            paciente: next.paciente,
+            telefone: next.telefone,
+            date: appt.date,
+            time: appt.time,
+            tenantSlug: payment.tenantSlug,
+          }).catch((err: unknown) =>
+            logger.error(
+              { err, event: 'payment.expired.waitlist_notify_failed' },
+              'Waitlist notification failed after payment expiry',
+            ),
+          )
+        }
+      }
+    } catch (err) {
+      logger.error(
+        { err, event: 'payment.expired.waitlist_error', tenantSlug: payment.tenantSlug },
+        'Waitlist replacement failed after payment expiry',
+      )
+    }
   }
 }
 
