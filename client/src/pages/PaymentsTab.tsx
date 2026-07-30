@@ -163,7 +163,7 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
                       ? <><span className="font-medium">{p.appointment.paciente}</span><br /><span className="text-gray-400">{p.appointment.date} · {p.appointment.time}</span></>
                       : <span className="text-gray-400">—</span>}
                   </TableCell>
-                  <TableCell className="text-xs capitalize">{p.method?.replace('_', ' ') ?? '—'}</TableCell>
+                  <TableCell className="text-xs capitalize">{p.method?.replace('_', ' ') ?? p.provider ?? '—'}</TableCell>
                   <TableCell className="text-xs font-medium">{formatCents(p.amountCents, p.currency)}</TableCell>
                   <TableCell>
                     <Badge className={`text-xs ${PAYMENT_STATUS_COLOR[p.status] ?? 'bg-gray-100 text-gray-500'}`}>
