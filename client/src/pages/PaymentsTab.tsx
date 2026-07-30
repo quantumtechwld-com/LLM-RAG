@@ -151,6 +151,7 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
                     <TableHead>{t('admin.payments.col_settled', 'Liquidado')}</TableHead>
                   </>
                 )}
+                <TableHead className="text-xs text-gray-400">{t('admin.payments.col_ref', 'Ref.')}</TableHead>
                 <TableHead />
               </TableRow>
             </TableHeader>
@@ -182,6 +183,9 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
                       </TableCell>
                     </>
                   )}
+                  <TableCell className="text-xs font-mono text-gray-400" title={p.providerRef}>
+                    {p.providerRef.slice(0, 8)}&hellip;{p.providerRef.slice(-4)}
+                  </TableCell>
                   <TableCell>
                     {p.isDeposit && !p.balancePaidAt && p.status === 'paid' && (
                       <AlertDialog>
