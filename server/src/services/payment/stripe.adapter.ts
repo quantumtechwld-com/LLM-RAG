@@ -10,14 +10,6 @@ import type {
   RefundResult,
 } from './provider.interface'
 
-// Stripe payment method identifiers mapped from our config method hints
-const STRIPE_METHOD_MAP: Record<string, string> = {
-  mb_way: 'mb_way',
-  multibanco: 'multibanco',
-  card: 'card',
-  pix: 'pix',
-}
-
 export class StripeAdapter implements PaymentProviderAdapter {
   readonly name = 'stripe'
   private _client: Stripe | null = null
@@ -31,16 +23,12 @@ export class StripeAdapter implements PaymentProviderAdapter {
   }
 
   async createCheckout(req: PaymentCheckoutRequest): Promise<PaymentCheckoutResult> {
-    const paymentMethodTypes = (req.preferredMethods ?? ['card'])
-      .map((m) => STRIPE_METHOD_MAP[m])
-      .filter(Boolean) as Stripe.Checkout.SessionCreateParams.PaymentMethodType[]
-
     const expiryMinutes = 30
     const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000)
 
     const session = await this.client.checkout.sessions.create({
       mode: 'payment',
-      payment_method_types: paymentMethodTypes,
+      // payment_method_types omitted — account uses Managed Payments which sets this automatically
       line_items: [
         {
           price_data: {
@@ -60,6 +48,8 @@ export class StripeAdapter implements PaymentProviderAdapter {
         ...req.metadata,
       },
       ...(req.customerPhone ? { customer_creation: 'always' } : {}),
+      // Disable Managed Payments — account has it enabled by default but we don't use tax features
+      managed_payments: { enabled: false },
     })
 
     logger.info(
