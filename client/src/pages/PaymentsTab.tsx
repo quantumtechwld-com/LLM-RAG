@@ -135,6 +135,7 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
             <TableHeader>
               <TableRow>
                 <TableHead>{t('admin.payments.col_date', 'Data')}</TableHead>
+                <TableHead>{t('admin.payments.col_consulta', 'Consulta')}</TableHead>
                 <TableHead>{t('admin.payments.col_method', 'Método')}</TableHead>
                 <TableHead>{t('admin.payments.col_amount', 'Valor')}</TableHead>
                 <TableHead>{t('admin.payments.col_status', 'Estado')}</TableHead>
@@ -152,6 +153,11 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
               {payments.map((p) => (
                 <TableRow key={p._id}>
                   <TableCell className="text-xs">{formatDate(p.createdAt, locale)}</TableCell>
+                  <TableCell className="text-xs">
+                    {p.appointment?.paciente
+                      ? <><span className="font-medium">{p.appointment.paciente}</span><br /><span className="text-gray-400">{p.appointment.date} · {p.appointment.time}</span></>
+                      : <span className="text-gray-400">—</span>}
+                  </TableCell>
                   <TableCell className="text-xs capitalize">{p.method?.replace('_', ' ') ?? '—'}</TableCell>
                   <TableCell className="text-xs font-medium">{formatCents(p.amountCents, p.currency)}</TableCell>
                   <TableCell>

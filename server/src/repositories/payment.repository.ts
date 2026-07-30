@@ -10,8 +10,15 @@ export interface PaymentFilters {
   method?: string
 }
 
+export interface AppointmentSnapshot {
+  paciente?: string
+  date?: string
+  time?: string
+  shortCode?: string
+}
+
 export interface PaymentsPage {
-  payments: IPayment[]
+  payments: (IPayment & { appointment?: AppointmentSnapshot })[]
   total: number
 }
 
@@ -78,15 +85,32 @@ export async function listPayments(
   }
   const skip = paginationSkip(pagination)
   const [rawPayments, total] = await Promise.all([
-    PaymentModel.find(query)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(pagination.limit)
-      .lean()
-      .exec(),
+    PaymentModel.aggregate([
+      { $match: query },
+      { $sort: { createdAt: -1 } },
+      { $skip: skip },
+      { $limit: pagination.limit },
+      {
+        $lookup: {
+          from: 'appointments',
+          let: { apptId: '$appointmentId' },
+          pipeline: [
+            // compare appointmentId (string) to _id converted to string — avoids $toObjectId errors on invalid IDs
+            { $match: { $expr: { $eq: [{ $toString: '$_id' }, '$$apptId'] } } },
+            { $project: { paciente: 1, date: 1, time: 1, shortCode: 1 } },
+          ],
+          as: 'appt',
+        },
+      },
+      { $addFields: { appointment: { $first: '$appt' } } },
+      { $project: { appt: 0 } },
+    ]),
     PaymentModel.countDocuments(query),
   ])
-  return { payments: rawPayments as unknown as IPayment[], total }
+  return {
+    payments: rawPayments as unknown as (IPayment & { appointment?: AppointmentSnapshot })[],
+    total,
+  }
 }
 
 export async function findPaymentById(tenantSlug: string, id: string): Promise<IPayment | null> {

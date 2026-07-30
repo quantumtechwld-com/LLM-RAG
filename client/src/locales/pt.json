@@ -78,6 +78,7 @@
       "status_refunded": "Reembolsado",
       "status_refund_failed": "Reembolso falhado",
       "col_date": "Data",
+      "col_consulta": "Consulta",
       "col_method": "Método",
       "col_amount": "Valor",
       "col_status": "Estado",

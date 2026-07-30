@@ -713,6 +713,7 @@ export interface PaymentItem {
   balancePaidBy?: string
   paidAt?: string
   createdAt: string
+  appointment?: { paciente?: string; date?: string; time?: string; shortCode?: string }
 }
 
 export interface PaymentsPage {

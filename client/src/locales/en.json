@@ -78,6 +78,7 @@
       "status_refunded": "Refunded",
       "status_refund_failed": "Refund failed",
       "col_date": "Date",
+      "col_consulta": "Appointment",
       "col_method": "Method",
       "col_amount": "Amount",
       "col_status": "Status",
