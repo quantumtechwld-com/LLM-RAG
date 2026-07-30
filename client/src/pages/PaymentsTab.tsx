@@ -99,7 +99,11 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
           <CreditCard className="h-4 w-4" />
           {t('admin.tabs.payments', 'Pagamentos')} — {total}
         </h2>
-        <Select value={filterStatus} onValueChange={(v) => { setFilterStatus(v === 'all' ? '' : (v ?? '')); setPage(1) }}>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" disabled={loading} onClick={() => void load()}>
+            {loading ? '…' : t('common.refresh', 'Actualizar')}
+          </Button>
+          <Select value={filterStatus} onValueChange={(v) => { setFilterStatus(v === 'all' ? '' : (v ?? '')); setPage(1) }}>
           <SelectTrigger className="w-44">
             <SelectValue placeholder={t('admin.payments.filter_placeholder', 'Todos os estados')} />
           </SelectTrigger>
@@ -114,7 +118,8 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
             <SelectItem value="refunded">{t('admin.payments.status_refunded', 'Reembolsado')}</SelectItem>
             <SelectItem value="refund_failed">{t('admin.payments.status_refund_failed', 'Reembolso falhado')}</SelectItem>
           </SelectContent>
-        </Select>
+          </Select>
+        </div>
       </div>
 
       {actionMsg && (
