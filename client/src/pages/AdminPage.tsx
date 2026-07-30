@@ -468,6 +468,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
     [isSuperAdmin],
   )
   const [tab, setTab] = useState<AdminTab>('dashboard')
+  const [paymentsKey, setPaymentsKey] = useState(0)
   const [dateFrom, setDateFrom] = useState<string>(today())
   const [dateTo, setDateTo] = useState<string>('')
   const [filterStatus, setFilterStatus] = useState<string>('')
@@ -1266,7 +1267,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
                     <SidebarMenuButton
                       isActive={tab === key}
                       tooltip={tabLabels[key]}
-                      onClick={() => setTab(key)}
+                      onClick={() => { setTab(key); if (key === 'payments') setPaymentsKey(k => k + 1) }}
                     >
                       <Icon />
                       <span>{tabLabels[key]}</span>
@@ -2580,7 +2581,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
 
         {/* ── Pagamentos ────────────────────────────────────────────────── */}
         {tab === 'payments' && (
-          <PaymentsTab tenant={tenant} locale={locale} />
+          <PaymentsTab key={paymentsKey} tenant={tenant} locale={locale} />
         )}
 
         {/* ── Utilizadores ──────────────────────────────────────────────── */}
