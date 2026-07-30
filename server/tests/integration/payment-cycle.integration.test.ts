@@ -14,6 +14,7 @@ import {
   handleWebhook,
   refundPayment,
   expireStalePayments,
+  cancelPendingPaymentBooking,
 } from '../../src/services/payment/payment.service'
 import type { TenantConfig, TenantPaymentConfig } from '@shared/types'
 import type { ToolCall } from '@shared/types'
@@ -370,5 +371,44 @@ describe('cancelar_consulta com pagamento', () => {
 
     const updated = await AppointmentModel.findById(appt!._id).lean()
     expect(updated?.status).toBe('cancelled')
+  })
+})
+
+describe('cancelPendingPaymentBooking — libertação imediata ao cancelar no Stripe', () => {
+  it('cancela pagamento E appointment imediatamente — slot fica disponível', async () => {
+    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
+    expect(appt?.status).toBe('pending_payment')
+
+    await cancelPendingPaymentBooking(TENANT, appt!._id.toString())
+
+    const updated = await AppointmentModel.findById(appt!._id).lean()
+    expect(updated?.status).toBe('cancelled')
+
+    const payment = await PaymentModel.findOne({ tenantSlug: TENANT }).lean()
+    expect(payment?.status).toBe('cancelled')
+  })
+
+  it('idempotente — segunda chamada não falha se já cancelado', async () => {
+    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
+
+    await cancelPendingPaymentBooking(TENANT, appt!._id.toString())
+    await expect(cancelPendingPaymentBooking(TENANT, appt!._id.toString())).resolves.toBeUndefined()
+  })
+
+  it('não afecta appointment já pago (paid)', async () => {
+    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
+
+    // Simular pagamento via webhook
+    mockParseWebhookEvent.mockReturnValue({ providerRef: PROVIDER_REF, status: 'paid', rawPayload: {} })
+    mockVerifySignature.mockReturnValue(true)
+    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+
+    await cancelPendingPaymentBooking(TENANT, appt!._id.toString())
+
+    const updated = await AppointmentModel.findById(appt!._id).lean()
+    expect(updated?.status).toBe('active') // deve permanecer active
   })
 })

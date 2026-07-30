@@ -258,6 +258,27 @@ export async function cancelPaymentForAppointment(
   )
 }
 
+/**
+ * Called when the patient returns from Stripe's cancel_url — cancels both payment and appointment
+ * immediately instead of waiting for the expiry cron (up to 5 min).
+ * Idempotent: safe to call multiple times.
+ */
+export async function cancelPendingPaymentBooking(
+  tenantSlug: string,
+  appointmentId: string,
+): Promise<void> {
+  const payment = await findPaymentByAppointment(tenantSlug, appointmentId)
+  if (!payment || payment.status !== 'pending') return
+  await Promise.all([
+    updatePaymentStatus(tenantSlug, payment.providerRef, 'cancelled'),
+    updateAppointmentStatus(appointmentId, tenantSlug, 'cancelled'),
+  ])
+  logger.info(
+    { event: 'payment.cancelled_by_patient', tenantSlug, appointmentId },
+    'Payment and appointment cancelled via cancel URL — slot freed immediately',
+  )
+}
+
 /** Called by expiry cron — cancels appointments whose payment window has elapsed. */
 export async function expireStalePayments(): Promise<void> {
   const stale = await findExpiredPendingPayments(new Date())

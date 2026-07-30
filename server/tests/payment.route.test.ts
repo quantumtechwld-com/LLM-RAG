@@ -14,6 +14,7 @@ import { PaymentModel } from '../src/models/payment.model'
 const mockGetTenant = vi.hoisted(() => vi.fn())
 const mockHandleWebhook = vi.hoisted(() => vi.fn())
 const mockGetPaymentProvider = vi.hoisted(() => vi.fn())
+const mockCancelBooking = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 
 vi.mock('openai', () => ({
   default: vi.fn().mockImplementation(() => ({
@@ -29,6 +30,7 @@ vi.mock('../src/services/payment/payment.service', () => ({
   handleWebhook: mockHandleWebhook,
   refundPayment: vi.fn(),
   cancelPaymentForAppointment: vi.fn(),
+  cancelPendingPaymentBooking: mockCancelBooking,
   expireStalePayments: vi.fn(),
   settlePaymentBalance: vi.fn(),
 }))
@@ -206,5 +208,25 @@ describe('separação webhook vs admin routes', () => {
     // 200 (processado) ou 400 (assinatura) — nunca 401
     expect(res.status).not.toBe(401)
     expect(res.status).not.toBe(403)
+  })
+})
+
+// ── cancel-booking endpoint ───────────────────────────────────────────────────
+
+describe('POST /payments/:tenant/:appointmentId/cancel-booking', () => {
+
+  it('200 — sempre aceita (fire-and-forget, idempotente)', async () => {
+    const res = await request(app)
+      .post(`/payments/${TENANT}/webhook/appt_001/cancel`)
+
+    expect(res.status).toBe(200)
+  })
+
+  it('200 — sem autenticação (endpoint público)', async () => {
+    const res = await request(app)
+      .post(`/payments/${TENANT}/webhook/appt_001/cancel`)
+
+    expect(res.status).toBe(200)
+    expect(res.status).not.toBe(401)
   })
 })

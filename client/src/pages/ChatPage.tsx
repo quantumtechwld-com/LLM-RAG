@@ -107,15 +107,20 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const paymentStatus = params.get('payment')
+    const appointmentId = params.get('appointmentId')
     if (paymentStatus === 'success' || paymentStatus === 'cancelled') {
       const key = paymentStatus === 'success' ? 'chat.payment_success' : 'chat.payment_cancelled'
       setMessages([{ id: 'payment-status', role: 'assistant', content: t(key), createdAt: new Date() }])
+      if (paymentStatus === 'cancelled' && appointmentId) {
+        // free the slot immediately rather than waiting for the expiry cron
+        fetch(`/api/payments/${tenant}/webhook/${appointmentId}/cancel`, { method: 'POST' }).catch(() => undefined)
+      }
       const clean = new URL(window.location.href)
       clean.searchParams.delete('payment')
       clean.searchParams.delete('appointmentId')
       window.history.replaceState({}, '', clean.toString())
     }
-  }, [t])
+  }, [t, tenant])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)

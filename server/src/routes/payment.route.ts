@@ -5,7 +5,11 @@ import { requireRole } from '@middleware/require-role'
 import { logger } from '../logger'
 import { getTenant } from '@services/tenant.service'
 import { getPaymentProvider } from '@services/payment/registry'
-import { handleWebhook, refundPayment } from '@services/payment/payment.service'
+import {
+  handleWebhook,
+  refundPayment,
+  cancelPendingPaymentBooking,
+} from '@services/payment/payment.service'
 import { findPaymentByAppointment } from '@repositories/payment.repository'
 import { resolveActor } from '@core/audit-actor'
 
@@ -17,6 +21,28 @@ const RefundBodySchema = z.object({
   amountCents: z.number().int().positive(),
   reason: z.string().min(1).max(500).optional(),
 })
+
+// ── POST /payments/:tenant/webhook/:appointmentId/cancel — NO auth (public, idempotent) ─────
+// Called by ChatPage when the patient returns from Stripe's cancel_url — frees the slot
+// immediately without waiting for the expiry cron.
+paymentWebhookRouter.post(
+  '/:appointmentId/cancel',
+  asyncRoute((req: Request, res: Response) => {
+    const { tenant, appointmentId } = req.params
+    if (!tenant || !appointmentId) {
+      res.sendStatus(400)
+      return Promise.resolve()
+    }
+    cancelPendingPaymentBooking(tenant, appointmentId).catch((err: unknown) =>
+      logger.error(
+        { err, event: 'payment.cancel_booking.failed', tenant, appointmentId },
+        'cancel-booking failed',
+      ),
+    )
+    res.sendStatus(200)
+    return Promise.resolve()
+  }),
+)
 
 // ── POST /payments/:tenant/webhook/:provider — NO auth (called by Stripe) ────
 paymentWebhookRouter.post(
@@ -98,11 +124,9 @@ paymentAdminRouter.get(
     }
     const payment = await findPaymentByAppointment(tenant, appointmentId)
     if (!payment) {
-      res
-        .status(404)
-        .json({
-          error: { code: 'PAYMENT_NOT_FOUND', message: 'No payment found for this appointment' },
-        })
+      res.status(404).json({
+        error: { code: 'PAYMENT_NOT_FOUND', message: 'No payment found for this appointment' },
+      })
       return
     }
     res.json({ data: payment })
@@ -127,11 +151,9 @@ paymentAdminRouter.post(
 
     const payment = await findPaymentByAppointment(tenant, appointmentId)
     if (!payment) {
-      res
-        .status(404)
-        .json({
-          error: { code: 'PAYMENT_NOT_FOUND', message: 'No payment found for this appointment' },
-        })
+      res.status(404).json({
+        error: { code: 'PAYMENT_NOT_FOUND', message: 'No payment found for this appointment' },
+      })
       return
     }
 
