@@ -582,6 +582,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
   const [cancellingAppointment, setCancellingAppointment] = useState<Appointment | null>(null)
   const [cancelNotify, setCancelNotify] = useState(true)
   const [cancelSubmitting, setCancelSubmitting] = useState(false)
+  const [futureAttendedTarget, setFutureAttendedTarget] = useState<Appointment | null>(null)
 
   // Acções manuais do Admin sobre a fila de espera
   const [waitlistActing, setWaitlistActing] = useState<string | null>(null)
@@ -1501,7 +1502,10 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
                               label={t('admin.appointments.action_attended')}
                               color="green"
                               disabled={updating === a._id}
-                              onClick={() => void handleStatus(a._id, 'attended')}
+                              onClick={() => {
+                                if (a.date > today()) { setFutureAttendedTarget(a); return }
+                                void handleStatus(a._id, 'attended')
+                              }}
                             />
                             <IconActionButton
                               icon={X}
@@ -1637,8 +1641,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
         )}
 
         {cancellingAppointment && (
-          <AlertDialog open onOpenChange={(open) => { if (!open) setCancellingAppointment(null) }}>
-            <AlertDialogContent>
+          <AlertDialog open onOpenChange={(open) => { if (!open) setCancellingAppointment(null) }}>            <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>{t('admin.appointments.cancel_confirm_title')}</AlertDialogTitle>
                 <AlertDialogDescription>
@@ -1665,6 +1668,30 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
           </AlertDialog>
         )}
 
+        {futureAttendedTarget && (
+          <AlertDialog open onOpenChange={(open) => { if (!open) setFutureAttendedTarget(null) }}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Consulta futura</AlertDialogTitle>
+                <AlertDialogDescription>
+                  A consulta de <strong>{futureAttendedTarget.paciente}</strong> está marcada para <strong>{futureAttendedTarget.date} {futureAttendedTarget.time}</strong>, que ainda não ocorreu. Confirma que quer marcá-la como atendida?
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogClose>Cancelar</AlertDialogClose>
+                <Button
+                  onClick={() => {
+                    const id = futureAttendedTarget._id
+                    setFutureAttendedTarget(null)
+                    void handleStatus(id, 'attended')
+                  }}
+                >
+                  Marcar atendida mesmo assim
+                </Button>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
 
         {!loading && tab === 'waitlist' && (
           <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
