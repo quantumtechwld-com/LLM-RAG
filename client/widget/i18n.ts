@@ -21,6 +21,9 @@ export interface WidgetStrings {
   resizeHandle: string
   paymentSuccess: string
   paymentCancelled: string
+  consentText: string
+  consentLink: string
+  consentLinkLabel: string
 }
 
 const STRINGS: Record<WidgetLang, WidgetStrings> = {
@@ -38,6 +41,9 @@ const STRINGS: Record<WidgetLang, WidgetStrings> = {
     resizeHandle: 'Resize chat window',
     paymentSuccess: 'Your payment was received successfully! Your appointment is confirmed. You will receive an SMS confirmation shortly.',
     paymentCancelled: 'The payment was cancelled. The slot has been released. You can start a new booking if you wish.',
+    consentText: 'By continuing you accept the processing of your personal data (name and phone) for appointment booking purposes, under GDPR/LGPD. ',
+    consentLink: 'Privacy Policy',
+    consentLinkLabel: 'Read Privacy Policy',
   },
   pt: {
     open: 'Abrir chat',
@@ -53,6 +59,9 @@ const STRINGS: Record<WidgetLang, WidgetStrings> = {
     resizeHandle: 'Redimensionar janela do chat',
     paymentSuccess: 'O seu pagamento foi recebido com sucesso! A sua consulta está confirmada. Receberá um SMS de confirmação em breve.',
     paymentCancelled: 'O pagamento foi cancelado. O horário foi libertado. Se desejar, pode iniciar uma nova marcação.',
+    consentText: 'Ao continuar aceita o tratamento dos seus dados pessoais (nome e telemoóvel) para fins de marcação, nos termos do RGPD/LGPD. ',
+    consentLink: 'Política de Privacidade',
+    consentLinkLabel: 'Ler Política de Privacidade',
   },
   es: {
     open: 'Abrir chat',
@@ -68,6 +77,9 @@ const STRINGS: Record<WidgetLang, WidgetStrings> = {
     resizeHandle: 'Redimensionar ventana del chat',
     paymentSuccess: '¡Su pago se recibió correctamente! Su consulta está confirmada. Recibirá un SMS de confirmación en breve.',
     paymentCancelled: 'El pago fue cancelado. El horario ha sido liberado. Puede iniciar una nueva reserva si lo desea.',
+    consentText: 'Al continuar acepta el tratamiento de sus datos personales (nombre y teléfono) con fines de reserva, conforme al RGPD/LGPD. ',
+    consentLink: 'Política de Privacidad',
+    consentLinkLabel: 'Leer Política de Privacidad',
   },
 }
 

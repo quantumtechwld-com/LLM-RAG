@@ -139,8 +139,13 @@ async function init(): Promise<void> {
   style.textContent = buildStyles(primaryColor)
   shadow.appendChild(style)
 
+  const consentKey = `de_widget_consent_${tenant}`
+  let consentGiven = localStorage.getItem(consentKey) === '1'
+
   const root = document.createElement('div')
   root.className = `de-widget de-widget--${position}`
+  // privacy URL: use the tenant's configured privacy page if available, otherwise generic
+  const privacyUrl = `${apiBase}/${tenant}/privacy`
   root.innerHTML = `
     <button class="de-fab" type="button" aria-label="${escapeHtml(strings.open)}" aria-expanded="false">💬</button>
     <div class="de-panel" hidden role="dialog" aria-label="${escapeHtml(displayName)}">
@@ -151,9 +156,15 @@ async function init(): Promise<void> {
         <button type="button" class="de-close" aria-label="${escapeHtml(strings.close)}">✕</button>
       </div>
       <div class="de-messages" aria-live="polite"></div>
+      ${!consentGiven ? `<div class="de-consent" role="alert">
+        <label class="de-consent-label">
+          <input type="checkbox" class="de-consent-check" aria-label="${escapeHtml(strings.consentLinkLabel)}" />
+          <span class="de-consent-text">${escapeHtml(strings.consentText)}<a href="${escapeHtml(privacyUrl)}" target="_blank" rel="noopener noreferrer" class="de-consent-link" aria-label="${escapeHtml(strings.consentLinkLabel)}">${escapeHtml(strings.consentLink)}</a></span>
+        </label>
+      </div>` : ''}
       <div class="de-input-row">
-        <textarea rows="1" placeholder="${escapeHtml(placeholder)}" aria-label="${escapeHtml(placeholder)}"></textarea>
-        <button type="button" class="de-send">${escapeHtml(strings.send)}</button>
+        <textarea rows="1" placeholder="${escapeHtml(placeholder)}" aria-label="${escapeHtml(placeholder)}" ${!consentGiven ? 'disabled' : ''}></textarea>
+        <button type="button" class="de-send" ${!consentGiven ? 'disabled' : ''}>${escapeHtml(strings.send)}</button>
       </div>
       <div class="de-hint">${escapeHtml(strings.inputHint)}</div>
       <a class="de-footer" href="https://www.quantumtechwld.com" target="_blank" rel="noopener noreferrer">${escapeHtml(strings.footerBranding)}<span class="de-footer-badge">${QT_LOGO_SVG}</span></a>
@@ -169,6 +180,20 @@ async function init(): Promise<void> {
   const sendBtn = root.querySelector('.de-send') as HTMLButtonElement
   const resizeTop = root.querySelector('.de-resize-top') as HTMLDivElement
   const resizeSide = root.querySelector('.de-resize-side') as HTMLDivElement
+  const consentCheck = root.querySelector('.de-consent-check') as HTMLInputElement | null
+
+  // Wire consent checkbox — once ticked, persist, remove banner, enable input
+  if (consentCheck) {
+    consentCheck.addEventListener('change', () => {
+      if (!consentCheck.checked) return
+      localStorage.setItem(consentKey, '1')
+      consentGiven = true
+      root.querySelector('.de-consent')?.remove()
+      textarea.disabled = false
+      sendBtn.disabled = false
+      textarea.focus()
+    })
+  }
 
   const PANEL_SIZE_KEY = `de_widget_size_${tenant}`
   const MIN_PANEL_WIDTH = 320

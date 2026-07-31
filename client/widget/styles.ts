@@ -123,6 +123,23 @@ export function buildStyles(primaryColor: string): string {
     }
     .de-input-row button:disabled { opacity: .5; cursor: not-allowed; }
 
+    .de-consent {
+      border-top: 1px solid #fde68a; background: #fffbeb; padding: 10px 12px;
+    }
+    .de-consent-label {
+      display: flex; align-items: flex-start; gap: 8px; cursor: pointer;
+    }
+    .de-consent-check {
+      margin-top: 2px; width: 15px; height: 15px; flex-shrink: 0; cursor: pointer;
+      accent-color: ${primaryColor};
+    }
+    .de-consent-text {
+      font-size: 11px; color: #6b7280; line-height: 1.5;
+    }
+    .de-consent-link {
+      color: ${primaryColor}; text-decoration: underline;
+    }
+
     .de-hint {
       text-align: center; font-size: 11px; color: #9aa0a6; padding: 0 10px 4px;
       background: #fff;
