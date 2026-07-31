@@ -328,7 +328,17 @@ async function init(): Promise<void> {
   function appendMessage(role: 'user' | 'assistant' | 'error', text: string): HTMLDivElement {
     const el = document.createElement('div')
     el.className = `de-msg de-msg--${role}`
-    el.textContent = text
+    if (role === 'assistant') {
+      // minimal safe markdown: escape HTML first (replaceAll for strings), then markdown patterns
+      const escaped = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+      el.innerHTML = escaped
+        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*(.*?)\*/g, '<em>$1</em>')
+        .replace(/^- (.+)/gm, '• $1')
+        .replaceAll('\n', '<br>')
+    } else {
+      el.textContent = text
+    }
     messages.appendChild(el)
     messages.scrollTop = messages.scrollHeight
     return el
@@ -413,7 +423,13 @@ async function init(): Promise<void> {
       let full = ''
       for await (const chunk of result.stream) {
         full += chunk.delta
-        answerEl.textContent = full
+        // re-render markdown on each delta to keep formatting live during streaming
+        const escaped = full.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+        answerEl.innerHTML = escaped
+          .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+          .replace(/\*(.*?)\*/g, '<em>$1</em>')
+          .replace(/^- (.+)/gm, '• $1')
+          .replaceAll('\n', '<br>')
         messages.scrollTop = messages.scrollHeight
       }
       if (full) appendFeedbackRow(text, full)
