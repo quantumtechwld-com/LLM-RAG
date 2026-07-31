@@ -587,7 +587,7 @@ router.get(
           ? 'Responde en español.'
           : 'Responde em português europeu.'
 
-    const prompt = `És um assistente de análise para a clínica "${config.persona.name}".
+    const prompt = `És um assistente de análise para o serviço "${config.ui.displayName}".
 
 Dados actuais (período recente):
 - Sessões de chat no total: ${sessions.total}
