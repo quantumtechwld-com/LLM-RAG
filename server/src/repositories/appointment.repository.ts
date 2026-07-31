@@ -270,7 +270,7 @@ export async function listAppointments(
   const [appointments, total] = await Promise.all([
     AppointmentModel.find(query)
       .select(
-        'paciente date time telefone unidade unitId specialtyId professionalId serviceId offerSnapshot status noShowScore noShowRisk noShowFactors createdAt',
+        'paciente date time telefone shortCode unidade unitId specialtyId professionalId serviceId offerSnapshot status noShowScore noShowRisk noShowFactors createdAt',
       )
       .sort({ date: 1, time: 1 })
       .skip(skip)

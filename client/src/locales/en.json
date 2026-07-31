@@ -123,6 +123,7 @@
       "status_attended": "Attended",
       "status_no_show": "No Show",
       "status_cancelled": "Cancelled",
+      "status_pending_payment": "Awaiting Payment",
       "action_attended": "Attended",
       "action_no_show": "No Show",
       "action_cancel": "Cancel",
@@ -196,6 +197,7 @@
       "status_attended": "Attended",
       "status_no_show": "No Shows",
       "status_cancelled": "Cancelled",
+      "status_pending_payment": "Awaiting Payment",
       "rag_hit_rate": "RAG Hit Rate",
       "feedback_items": "Feedback Items"
     },

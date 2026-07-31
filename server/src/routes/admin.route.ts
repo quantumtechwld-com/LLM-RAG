@@ -56,6 +56,7 @@ import {
   removeProfessionalAbsence,
 } from '@services/professional-absence.service'
 import { paginationQueryFields, resolvePagination } from '@core/pagination'
+import { cancelPaymentForAppointment } from '@services/payment/payment.service'
 
 const QUERY_STATUSES = ['active', 'attended', 'no_show', 'cancelled', 'pending_payment'] as const
 const UPDATE_STATUSES = ['active', 'attended', 'no_show', 'cancelled'] as const
@@ -236,6 +237,12 @@ router.patch(
           },
         })
         return
+      }
+      // Se estava em pending_payment, marcar o registo de pagamento como cancelled também.
+      if (cancelled.originalStatus === 'pending_payment') {
+        cancelPaymentForAppointment(tenant, id).catch((err: unknown) =>
+          logger.error({ err }, 'Failed to cancel payment record for admin-cancelled appointment'),
+        )
       }
       if (notify && cancelled.telefone) {
         sendManualCancellationNotification({

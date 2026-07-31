@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useParams, Navigate } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
-import { ThumbsUp, ThumbsDown, Info, LayoutDashboard, CalendarClock, ListOrdered, BarChart3, MessageSquare, BookOpen, Users, UserCog, History, CalendarOff, CreditCard, Check, X, Ban, Plus, Pencil, LogOut, type LucideIcon } from 'lucide-react'
+import { ThumbsUp, ThumbsDown, Info, LayoutDashboard, CalendarClock, ListOrdered, BarChart3, MessageSquare, BookOpen, Users, UserCog, History, CalendarOff, CreditCard, Check, X, Ban, Plus, Pencil, LogOut, ExternalLink, type LucideIcon } from 'lucide-react'
 import { cn } from '@lib/utils'
 import { Button } from '@components/ui/button'
 import { Badge } from '@components/ui/badge'
@@ -369,7 +369,7 @@ function AdminLogin({
 
 function StatusBadge({ status }: Readonly<{ status: string }>): JSX.Element {
   const { t } = useTranslation()
-  const label = ({ active: t('admin.appointments.status_active'), attended: t('admin.appointments.status_attended'), no_show: t('admin.appointments.status_no_show'), cancelled: t('admin.appointments.status_cancelled') } as Record<string, string>)[status] ?? status
+  const label = ({ active: t('admin.appointments.status_active'), attended: t('admin.appointments.status_attended'), no_show: t('admin.appointments.status_no_show'), cancelled: t('admin.appointments.status_cancelled'), pending_payment: t('admin.appointments.status_pending_payment') } as Record<string, string>)[status] ?? status
   return (
     <Badge className={STATUS_COLOR[status] ?? 'bg-gray-100 text-gray-500'}>
       {label}
@@ -1524,6 +1524,26 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
                               disabled={updating === a._id}
                               onClick={() => openRescheduleDialog(a)}
                             />
+                          </div>
+                        )}
+                        {a.status === 'pending_payment' && (
+                          <div className="flex gap-1">
+                            <IconActionButton
+                              icon={Ban}
+                              label={t('admin.appointments.action_cancel')}
+                              color="gray"
+                              disabled={updating === a._id}
+                              onClick={() => openCancelDialog(a)}
+                            />
+                            {a.shortCode && (
+                              <IconActionButton
+                                icon={ExternalLink}
+                                label="Link de pagamento"
+                                color="blue"
+                                disabled={false}
+                                onClick={() => window.open(`/payments/${tenant}/checkout/${a.shortCode}`, '_blank')}
+                              />
+                            )}
                           </div>
                         )}
                       </TableCell>

@@ -123,6 +123,7 @@
       "status_attended": "Atendida",
       "status_no_show": "Falta",
       "status_cancelled": "Cancelada",
+      "status_pending_payment": "Aguarda Pagamento",
       "action_attended": "Atendida",
       "action_no_show": "Falta",
       "action_cancel": "Cancelar",
@@ -196,6 +197,7 @@
       "status_attended": "Atendidas",
       "status_no_show": "Faltas",
       "status_cancelled": "Canceladas",
+      "status_pending_payment": "Aguarda Pagamento",
       "rag_hit_rate": "Taxa de Acerto RAG",
       "feedback_items": "Itens de Feedback"
     },

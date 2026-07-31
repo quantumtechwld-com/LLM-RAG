@@ -1,6 +1,6 @@
 import { apiFetch } from './http'
 
-export type AppointmentStatus = 'active' | 'attended' | 'no_show' | 'cancelled'
+export type AppointmentStatus = 'active' | 'attended' | 'no_show' | 'cancelled' | 'pending_payment'
 export type NoShowRisk = 'low' | 'medium' | 'high'
 
 export interface FeedbackItem {
@@ -27,6 +27,7 @@ export interface Appointment {
   date: string
   time: string
   telefone?: string
+  shortCode?: string
   unidade?: string
   unitId?: string
   specialtyId?: string
