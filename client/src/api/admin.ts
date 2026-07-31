@@ -142,6 +142,12 @@ export async function fetchAnalytics(tenant: string): Promise<AnalyticsData> {
   return (await res.json()) as AnalyticsData
 }
 
+export async function fetchAnalyticsSummary(tenant: string, lang = 'pt'): Promise<string> {
+  const res = await apiFetch(tenant, `/api/admin/${tenant}/analytics/summary?lang=${lang}`, 'admin')
+  if (!res.ok) throw new Error(`Erro ao gerar análise: ${res.status}`)
+  return ((await res.json()) as { summary: string }).summary
+}
+
 export interface FeedbackPage {
   items: FeedbackItem[]
   total: number

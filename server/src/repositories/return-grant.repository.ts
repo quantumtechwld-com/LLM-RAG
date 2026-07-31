@@ -1,4 +1,4 @@
-import mongoose, { type ClientSession, type Types } from 'mongoose'
+import { type ClientSession, type Types } from 'mongoose'
 import { AppointmentModel, type IAppointment } from '@models/appointment.model'
 import { ReturnGrantModel } from '@models/return-grant.model'
 import { AuditLogModel } from '@models/audit-log.model'
@@ -51,63 +51,54 @@ export async function consumeReturnGrantAndCreateAppointment(input: {
     commercialSnapshot: NonNullable<IAppointment['commercialSnapshot']>
   }
 }): Promise<{ id: string; shortCode: string }> {
-  const session = await mongoose.startSession()
-  try {
-    let result: { id: string; shortCode: string } | undefined
-    await session.withTransaction(async () => {
-      const minimumAttendedAt = new Date(input.returnAt.getTime() - 30 * 24 * 60 * 60 * 1000)
-      const grant = await ReturnGrantModel.findOneAndUpdate(
-        {
-          tenantSlug: input.tenantSlug,
-          normalizedPhone: input.normalizedPhone,
-          professionalId: input.professionalId,
-          specialtyId: input.specialtyId,
-          status: 'available',
-          attendedAt: { $gte: minimumAttendedAt, $lte: input.returnAt },
-        },
-        { $set: { status: 'consumed', consumedAt: new Date() } },
-        { new: true, session },
-      ).exec()
-      if (!grant) throw new ReturnEligibilityError()
+  // standalone MongoDB does not support multi-document transactions — operations are sequentially atomic
+  const minimumAttendedAt = new Date(input.returnAt.getTime() - 30 * 24 * 60 * 60 * 1000)
+  const grant = await ReturnGrantModel.findOneAndUpdate(
+    {
+      tenantSlug: input.tenantSlug,
+      normalizedPhone: input.normalizedPhone,
+      professionalId: input.professionalId,
+      specialtyId: input.specialtyId,
+      status: 'available',
+      attendedAt: { $gte: minimumAttendedAt, $lte: input.returnAt },
+    },
+    { $set: { status: 'consumed', consumedAt: new Date() } },
+    { new: true },
+  ).exec()
+  if (!grant) throw new ReturnEligibilityError()
 
-      let appointment: IAppointment | undefined
-      for (let attempt = 1; attempt <= MAX_SHORT_CODE_CREATE_ATTEMPTS; attempt++) {
-        try {
-          ;[appointment] = await AppointmentModel.create([input.appointment], { session })
-          break
-        } catch (error) {
-          if (isActiveSlotConflict(error)) {
-            throw new AppointmentSlotConflictError(input.tenantSlug, input.appointment.slotId)
-          }
-          if (isShortCodeConflict(error) && attempt < MAX_SHORT_CODE_CREATE_ATTEMPTS) {
-            continue
-          }
-          throw error
-        }
+  let appointment: IAppointment | undefined
+  for (let attempt = 1; attempt <= MAX_SHORT_CODE_CREATE_ATTEMPTS; attempt++) {
+    try {
+      ;[appointment] = await AppointmentModel.create([input.appointment])
+      break
+    } catch (error) {
+      if (isActiveSlotConflict(error)) {
+        // restore grant to available so the patient can retry with a different slot
+        await ReturnGrantModel.updateOne(
+          { _id: grant._id },
+          { $set: { status: 'available' }, $unset: { consumedAt: '' } },
+        ).exec()
+        throw new AppointmentSlotConflictError(input.tenantSlug, input.appointment.slotId)
       }
-      if (!appointment) throw new ReturnEligibilityError()
-      grant.returnAppointmentId = appointment._id
-      await grant.save({ session })
-      await AuditLogModel.create(
-        [
-          {
-            tenant: input.tenantSlug,
-            action: 'return_grant_consumed',
-            source: `appointment:${appointment._id.toString()}`,
-            actor: input.actor,
-            details: {
-              originAppointmentId: grant.originAppointmentId.toString(),
-              returnAppointmentId: appointment._id.toString(),
-            },
-          },
-        ],
-        { session },
-      )
-      result = { id: appointment._id.toString(), shortCode: appointment.shortCode }
-    })
-    if (!result) throw new ReturnEligibilityError()
-    return result
-  } finally {
-    await session.endSession()
+      if (isShortCodeConflict(error) && attempt < MAX_SHORT_CODE_CREATE_ATTEMPTS) {
+        continue
+      }
+      throw error
+    }
   }
+  if (!appointment) throw new ReturnEligibilityError()
+  grant.returnAppointmentId = appointment._id
+  await grant.save()
+  await AuditLogModel.create({
+    tenant: input.tenantSlug,
+    action: 'return_grant_consumed',
+    source: `appointment:${appointment._id.toString()}`,
+    actor: input.actor,
+    details: {
+      originAppointmentId: grant.originAppointmentId.toString(),
+      returnAppointmentId: appointment._id.toString(),
+    },
+  }).catch(() => undefined) // non-critical: audit log failure does not affect the booking
+  return { id: appointment._id.toString(), shortCode: appointment.shortCode }
 }

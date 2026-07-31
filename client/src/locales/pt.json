@@ -66,6 +66,14 @@
       "absences": "Ausências",
       "payments": "Pagamentos"
     },
+    "ai_insights": {
+      "title": "Análise IA",
+      "generate": "Gerar análise",
+      "refresh": "Actualizar análise",
+      "loading": "A gerar análise com IA...",
+      "error": "Não foi possível gerar a análise.",
+      "disclaimer": "Gerado por IA com base nos dados actuais. Reveja antes de tomar decisões."
+    },
     "payments": {
       "filter_placeholder": "Todos os estados",
       "filter_all": "Todos",

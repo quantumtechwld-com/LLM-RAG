@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express'
 import { z } from 'zod'
+import OpenAI from 'openai'
 import { asyncRoute } from '@core/async-route'
 import { resolveActor } from '@core/audit-actor'
 import { logger } from '../logger'
@@ -547,6 +548,77 @@ router.get(
       getWaitlistCount(tenant),
     ])
     res.json({ tenant, sessions, appointments, waitlistCount })
+  }),
+)
+
+// GET /admin/:tenant/analytics/summary — AI-generated insight about the clinic's current state
+router.get(
+  '/analytics/summary',
+  requireRole('knowledge_manager'),
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const tenant = req.params['tenant'] ?? ''
+    const lang = (req.query['lang'] as string | undefined) ?? 'pt'
+
+    const tenantResult = await getTenant(tenant)
+    if (!tenantResult.ok) {
+      res.status(404).json({ error: { code: 'NOT_FOUND' } })
+      return
+    }
+    const config = tenantResult.value
+
+    const [sessions, appointments, waitlistCount] = await Promise.all([
+      getSessionStats(tenant),
+      getAppointmentStats(tenant),
+      getWaitlistCount(tenant),
+    ])
+
+    const apptTotal = Object.values(appointments).reduce((s, v) => s + v, 0)
+    const attended = appointments['attended'] ?? 0
+    const noShow = appointments['no_show'] ?? 0
+    const active = appointments['active'] ?? 0
+    const cancelled = appointments['cancelled'] ?? 0
+    const attendanceRate = apptTotal > 0 ? Math.round((attended / apptTotal) * 100) : 0
+    const trend7d = sessions.last7days.map((d) => `${d.date}: ${d.count}`).join(', ')
+
+    const langInstruction =
+      lang === 'en'
+        ? 'Reply in English.'
+        : lang === 'es'
+          ? 'Responde en español.'
+          : 'Responde em português europeu.'
+
+    const prompt = `És um assistente de análise para a clínica "${config.persona.name}".
+
+Dados actuais (período recente):
+- Sessões de chat no total: ${sessions.total}
+- Sessões últimos 7 dias: ${trend7d}
+- Marcações totais: ${apptTotal} (activas: ${active}, atendidas: ${attended}, canceladas: ${cancelled}, faltas: ${noShow})
+- Taxa de comparência: ${attendanceRate}%
+- Lista de espera activa: ${waitlistCount} entradas
+
+${langInstruction}
+Elabora uma análise concisa (3-4 frases) com os pontos mais relevantes para a gestão da clínica.
+Identifica tendências, alertas e uma recomendação prática. Sem formatação markdown — texto simples.`
+
+    try {
+      const openai = new OpenAI()
+      const completion = await openai.chat.completions.create({
+        model: config.llm.model,
+        temperature: 0.4,
+        max_tokens: 300,
+        messages: [{ role: 'user', content: prompt }],
+      })
+      const summary = completion.choices[0]?.message.content ?? ''
+      res.json({ tenant, summary, generatedAt: new Date().toISOString() })
+    } catch (err) {
+      logger.error(
+        { err, event: 'analytics.summary.failed', tenant },
+        'AI summary generation failed',
+      )
+      res
+        .status(503)
+        .json({ error: { code: 'LLM_FAILED', message: 'Não foi possível gerar a análise.' } })
+    }
   }),
 )
 

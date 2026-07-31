@@ -66,6 +66,14 @@
       "absences": "Absences",
       "payments": "Payments"
     },
+    "ai_insights": {
+      "title": "AI Analysis",
+      "generate": "Generate analysis",
+      "refresh": "Refresh analysis",
+      "loading": "Generating AI analysis...",
+      "error": "Could not generate the analysis.",
+      "disclaimer": "AI-generated based on current data. Review before making decisions."
+    },
     "payments": {
       "filter_placeholder": "All statuses",
       "filter_all": "All",

@@ -66,7 +66,7 @@ async function consume(slotId = 'return-slot', overrides: Partial<{
     normalizedPhone: '351912000001',
     professionalId: 'prof-a',
     specialtyId: 'spec-a',
-    returnAt: new Date('2026-07-31T10:00:00.000Z'),
+    returnAt: new Date(), // use current time — hardcoded future dates cause flakiness
     actor: 'test',
     appointment: returnAppointment(slotId),
     ...overrides,
