@@ -57,10 +57,4 @@ export const DASHBOARD_WIDGETS: DashboardWidget[] = [
     size: 'full',
     component: lazy(() => import('./AppointmentsCalendar')),
   },
-  {
-    id: 'ai-insights',
-    title: 'Análise IA',
-    size: 'full',
-    component: lazy(() => import('./AiInsights')),
-  },
 ]

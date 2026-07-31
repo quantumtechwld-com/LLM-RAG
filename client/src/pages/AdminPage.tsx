@@ -88,6 +88,8 @@ import {
   type AppointmentOffer,
 } from '@api/admin'
 import { PaymentsTab } from './PaymentsTab'
+import { lazy, Suspense } from 'react'
+const AiInsights = lazy(() => import('./admin/dashboard/AiInsights'))
 
 interface PriceRowWithId {
   _rowId: string
@@ -1782,7 +1784,12 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
 
         {/* Analytics */}
         {!loading && tab === 'analytics' && analytics && (
-          <AnalyticsView data={analytics} />
+          <div className="space-y-6">
+            <AnalyticsView data={analytics} />
+            <Suspense fallback={null}>
+              <AiInsights tenant={tenant} locale={locale} analytics={analytics} />
+            </Suspense>
+          </div>
         )}
 
         {/* Feedback */}
