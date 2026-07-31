@@ -2,6 +2,7 @@ import { Types } from 'mongoose'
 import { AppointmentModel, type IAppointment } from '@models/appointment.model'
 import { AuditLogModel } from '@models/audit-log.model'
 import { createReturnGrant } from '@repositories/return-grant.repository'
+import { logger } from '../logger'
 
 function normalizePhone(telefone: string): string {
   return telefone.replace(/\D/g, '')
@@ -38,7 +39,12 @@ export async function markAppointmentAttended(
       source: `appointment:${appointment._id.toString()}`,
       actor,
       details: { appointmentId: appointment._id.toString() },
-    })
+    }).catch((err: unknown) =>
+      logger.error(
+        { err, event: 'attended.audit_failed', tenantSlug, appointmentId },
+        'Audit log falhou ao marcar atendido',
+      ),
+    )
   }
 
   const isQualifyingOrigin =
@@ -58,7 +64,14 @@ export async function markAppointmentAttended(
     professionalId: appointment.professionalId,
     specialtyId: appointment.specialtyId,
     attendedAt: appointment.attendedAt ?? now,
+  }).catch((err: unknown) => {
+    logger.error(
+      { err, event: 'return_grant.create_failed', tenantSlug, appointmentId },
+      'Return grant nao criado — paciente pode perder beneficio de retorno',
+    )
+    return false
   })
+
   if (created) {
     await AuditLogModel.create({
       tenant: tenantSlug,
@@ -66,7 +79,12 @@ export async function markAppointmentAttended(
       source: `appointment:${appointment._id.toString()}`,
       actor,
       details: { originAppointmentId: appointment._id.toString() },
-    })
+    }).catch((err: unknown) =>
+      logger.error(
+        { err, event: 'return_grant.audit_failed', tenantSlug, appointmentId },
+        'Audit log do return grant falhou',
+      ),
+    )
   }
   return true
 }
