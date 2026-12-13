@@ -189,11 +189,13 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
                   <TableCell>
                     {p.isDeposit && !p.balancePaidAt && p.status === 'paid' && (
                       <AlertDialog>
-                        <AlertDialogTrigger>
-                          <Button variant="outline" size="sm" disabled={settling === p._id}>
-                            {t('admin.payments.settle_btn', 'Marcar como liquidado')}
-                          </Button>
-                        </AlertDialogTrigger>
+                        <AlertDialogTrigger
+                          render={
+                            <Button variant="outline" size="sm" disabled={settling === p._id}>
+                              {t('admin.payments.settle_btn', 'Marcar como liquidado')}
+                            </Button>
+                          }
+                        />
                         <AlertDialogContent>
                           <AlertDialogHeader>
                             <AlertDialogTitle>{t('admin.payments.settle_confirm_title', 'Confirmar liquidação')}</AlertDialogTitle>

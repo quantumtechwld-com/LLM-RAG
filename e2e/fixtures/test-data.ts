@@ -11,11 +11,20 @@
 
 // ─── Appointments ─────────────────────────────────────────────────────────────
 
+export const E2E_FIXED_NOW = '2026-07-12T12:00:00.000Z'
+const APPOINTMENT_DATE_ANCHOR = '2026-08-04T12:00:00.000Z'
+
+function appointmentDateOffset(days: number): string {
+  const d = new Date(APPOINTMENT_DATE_ANCHOR)
+  d.setUTCDate(d.getUTCDate() + days)
+  return d.toISOString().slice(0, 10)
+}
+
 export const mockAppointments = [
   {
     _id: 'appt-001',
     paciente: 'Ana Teste',
-    date: '2026-07-12',
+    date: appointmentDateOffset(2),
     time: '10:00',
     telefone: '+351 900 000 001',
     status: 'active',
@@ -27,7 +36,7 @@ export const mockAppointments = [
   {
     _id: 'appt-002',
     paciente: 'Bruno Teste',
-    date: '2026-07-11',
+    date: appointmentDateOffset(1),
     time: '14:30',
     telefone: '+351 900 000 002',
     status: 'attended',
@@ -39,7 +48,7 @@ export const mockAppointments = [
   {
     _id: 'appt-003',
     paciente: 'Carla Teste',
-    date: '2026-07-10',
+    date: appointmentDateOffset(0),
     time: '09:00',
     telefone: '+351 900 000 003',
     status: 'no_show',
@@ -51,7 +60,7 @@ export const mockAppointments = [
   {
     _id: 'appt-004',
     paciente: 'David Teste',
-    date: '2026-07-09',
+    date: appointmentDateOffset(-1),
     time: '16:00',
     telefone: '+351 900 000 004',
     status: 'cancelled',

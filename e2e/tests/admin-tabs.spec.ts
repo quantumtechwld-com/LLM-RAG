@@ -16,8 +16,13 @@ const TENANT = 'cmp'
  *   npx playwright test admin-tabs --update-snapshots
  */
 test.describe('Admin — Dashboard tabs', () => {
-  test.beforeEach(async ({ page }) => {
-    await injectAdminToken(page, TENANT)
+  test.beforeEach(async ({ page }, testInfo) => {
+    const superAdminTests = new Set([
+      'tab Conhecimento — sub-tab Rascunhos carrega',
+      'tab Conhecimento — sub-tab Fontes Activas carrega',
+    ])
+    const role = superAdminTests.has(testInfo.title) ? 'super_admin' : 'knowledge_manager'
+    await injectAdminToken(page, TENANT, role)
     await setupAdminMocks(page, TENANT)
     await page.goto(`/${TENANT}/admin`)
     // Wait for Vite to finish pre-bundling new modules on first load (can take >8s)

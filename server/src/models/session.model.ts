@@ -39,6 +39,7 @@ export interface ISession extends Document {
   journey?: ISessionJourney
   consentGiven?: boolean // GDPR Art. 7 — consentimento explícito do utilizador
   consentAt?: Date
+  channel?: 'web' | 'whatsapp'
   createdAt: Date
   updatedAt: Date
 }
@@ -81,6 +82,7 @@ const SessionSchema = new Schema<ISession>(
     journey: { type: SessionJourneySchema, required: false },
     consentGiven: { type: Boolean },
     consentAt: { type: Date },
+    channel: { type: String, enum: ['web', 'whatsapp'] },
   },
   { timestamps: true },
 )

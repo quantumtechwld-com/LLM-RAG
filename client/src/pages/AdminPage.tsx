@@ -1361,68 +1361,6 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
                   {t('admin.appointments.new_button')}
                 </Button>
               </AlertDialogTrigger>
-              <AlertDialogContent>
-                <form onSubmit={(e) => void handleCreateAppointment(e)}>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>{t('admin.appointments.new_title')}</AlertDialogTitle>
-                    <AlertDialogDescription>{t('admin.appointments.new_desc')}</AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <div className="space-y-3 py-3">
-                    <div>
-                      <label htmlFor="new-appt-offer" className="block text-xs font-medium text-gray-500 mb-1">{t('admin.appointments.form_offer_label')}</label>
-                      <Select value={newApptOfferId} onValueChange={(v) => { setNewApptOfferId(v ?? ''); setNewApptHora('') }}>
-                        <SelectTrigger id="new-appt-offer" className="w-full">
-                          <SelectValue placeholder={t('admin.appointments.form_offer_placeholder')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {appointmentOffers.filter((o) => o.active).map((o) => (
-                            <SelectItem key={o.id} value={o.id}>
-                              {o.professionalName} — {o.specialtyName} — {o.serviceName} ({formatUnitName(o.unitName)})
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div>
-                      <label htmlFor="new-appt-paciente" className="block text-xs font-medium text-gray-500 mb-1">{t('admin.appointments.form_patient_label')}</label>
-                      <Input id="new-appt-paciente" type="text" value={newApptPaciente} onChange={(e) => setNewApptPaciente(e.target.value)} required />
-                    </div>
-                    <div>
-                      <label htmlFor="new-appt-telefone" className="block text-xs font-medium text-gray-500 mb-1">{t('admin.appointments.form_phone_label')}</label>
-                      <Input id="new-appt-telefone" type="tel" value={newApptTelefone} onChange={(e) => setNewApptTelefone(e.target.value)} />
-                    </div>
-                    <div className="flex gap-3">
-                      <div className="flex-1">
-                        <label htmlFor="new-appt-data" className="block text-xs font-medium text-gray-500 mb-1">{t('admin.appointments.form_date_label')}</label>
-                        <Input id="new-appt-data" type="date" value={newApptData} onChange={(e) => { setNewApptData(e.target.value); setNewApptHora('') }} required />
-                      </div>
-                      <div className="flex-1">
-                        <label htmlFor="new-appt-hora" className="block text-xs font-medium text-gray-500 mb-1">{t('admin.appointments.form_time_label')}</label>
-                        <Select value={newApptHora} onValueChange={(v) => setNewApptHora(v ?? '')}>
-                          <SelectTrigger id="new-appt-hora" className="w-full">
-                            <SelectValue placeholder={newApptSlotsLoading ? t('common.loading') : t('admin.appointments.form_time_placeholder')} />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {newApptAvailableSlots.map((h) => (
-                              <SelectItem key={h} value={h}>{h}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-                    <label htmlFor="new-appt-notify" className="flex items-center gap-2 text-sm text-gray-600">
-                      <input id="new-appt-notify" type="checkbox" checked={newApptNotify} onChange={(e) => setNewApptNotify(e.target.checked)} />
-                      {t('admin.appointments.form_notify_label')}
-                    </label>
-                  </div>
-                  <AlertDialogFooter>
-                    <AlertDialogClose>{t('common.cancel')}</AlertDialogClose>
-                    <Button type="submit" disabled={creatingAppointment || !newApptOfferId || !newApptPaciente || !newApptData || !newApptHora}>
-                      {creatingAppointment ? t('admin.appointments.form_submitting') : t('admin.appointments.form_submit')}
-                    </Button>
-                  </AlertDialogFooter>
-                </form>
-              </AlertDialogContent>
             </AlertDialog>
           </div>
         )}
@@ -1693,6 +1631,76 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
           </AlertDialog>
         )}
 
+        {/* Nova marcação — global: abre tanto da tab Consultas como do calendário do Dashboard.
+            Condicional para evitar que o Base UI Backdrop (fixed inset-0 z-50) fique no DOM
+            com open=false e intercete cliques no calendário. */}
+        {newApptDialogOpen && (
+          <AlertDialog open onOpenChange={(open) => { if (!open) { setNewApptDialogOpen(false); resetNewAppointmentForm() } }}>
+            <AlertDialogContent>
+            <form onSubmit={(e) => void handleCreateAppointment(e)}>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{t('admin.appointments.new_title')}</AlertDialogTitle>
+                <AlertDialogDescription>{t('admin.appointments.new_desc')}</AlertDialogDescription>
+              </AlertDialogHeader>
+              <div className="space-y-3 py-3">
+                <div>
+                  <label htmlFor="new-appt-offer" className="block text-xs font-medium text-gray-500 mb-1">{t('admin.appointments.form_offer_label')}</label>
+                  <Select value={newApptOfferId} onValueChange={(v) => { setNewApptOfferId(v ?? ''); setNewApptHora('') }}>
+                    <SelectTrigger id="new-appt-offer" className="w-full">
+                      <SelectValue placeholder={t('admin.appointments.form_offer_placeholder')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {appointmentOffers.filter((o) => o.active).map((o) => (
+                        <SelectItem key={o.id} value={o.id}>
+                          {o.professionalName} — {o.specialtyName} — {o.serviceName} ({formatUnitName(o.unitName)})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <label htmlFor="new-appt-paciente" className="block text-xs font-medium text-gray-500 mb-1">{t('admin.appointments.form_patient_label')}</label>
+                  <Input id="new-appt-paciente" type="text" value={newApptPaciente} onChange={(e) => setNewApptPaciente(e.target.value)} required />
+                </div>
+                <div>
+                  <label htmlFor="new-appt-telefone" className="block text-xs font-medium text-gray-500 mb-1">{t('admin.appointments.form_phone_label')}</label>
+                  <Input id="new-appt-telefone" type="tel" value={newApptTelefone} onChange={(e) => setNewApptTelefone(e.target.value)} />
+                </div>
+                <div className="flex gap-3">
+                  <div className="flex-1">
+                    <label htmlFor="new-appt-data" className="block text-xs font-medium text-gray-500 mb-1">{t('admin.appointments.form_date_label')}</label>
+                    <Input id="new-appt-data" type="date" value={newApptData} onChange={(e) => { setNewApptData(e.target.value); setNewApptHora('') }} required />
+                  </div>
+                  <div className="flex-1">
+                    <label htmlFor="new-appt-hora" className="block text-xs font-medium text-gray-500 mb-1">{t('admin.appointments.form_time_label')}</label>
+                    <Select value={newApptHora} onValueChange={(v) => setNewApptHora(v ?? '')}>
+                      <SelectTrigger id="new-appt-hora" className="w-full">
+                        <SelectValue placeholder={newApptSlotsLoading ? t('common.loading') : t('admin.appointments.form_time_placeholder')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {newApptAvailableSlots.map((h) => (
+                          <SelectItem key={h} value={h}>{h}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <label htmlFor="new-appt-notify" className="flex items-center gap-2 text-sm text-gray-600">
+                  <input id="new-appt-notify" type="checkbox" checked={newApptNotify} onChange={(e) => setNewApptNotify(e.target.checked)} />
+                  {t('admin.appointments.form_notify_label')}
+                </label>
+              </div>
+              <AlertDialogFooter>
+                <AlertDialogClose>{t('common.cancel')}</AlertDialogClose>
+                <Button type="submit" disabled={creatingAppointment || !newApptOfferId || !newApptPaciente || !newApptData || !newApptHora}>
+                  {creatingAppointment ? t('admin.appointments.form_submitting') : t('admin.appointments.form_submit')}
+                </Button>
+              </AlertDialogFooter>
+            </form>
+          </AlertDialogContent>
+          </AlertDialog>
+        )}
+
         {!loading && tab === 'waitlist' && (
           <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
             {waitlistActionMsg && (
@@ -1825,7 +1833,20 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
         )}
         {/* Dashboard */}
         {!loading && tab === 'dashboard' && analytics && (
-          <DashboardTab tenant={tenant} locale={locale} analytics={analytics} />
+          <DashboardTab
+            tenant={tenant}
+            locale={locale}
+            analytics={analytics}
+            onCreateAppointment={(date, time) => {
+              setNewApptData(date)
+              if (time) setNewApptHora(time)
+              // Offers só são carregadas na tab Consultas — carregar aqui se necessário
+              if (appointmentOffers.length === 0) {
+                void fetchAppointmentOffers(tenant).then(setAppointmentOffers).catch(() => {})
+              }
+              setNewApptDialogOpen(true)
+            }}
+          />
         )}
 
 

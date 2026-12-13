@@ -26,6 +26,12 @@ export const env = cleanEnv(process.env, {
     docs: 'Twilio phone number for SMS (E.164 format, ex: +351210000000)',
   }),
   NOTIFICATIONS_ENABLED: bool({ default: false, docs: 'Set to true to enable Twilio SMS sending' }),
+  // Twilio WhatsApp Business — bidirectional chat channel
+  TWILIO_WHATSAPP_FROM: str({
+    default: '',
+    docs: 'Twilio WhatsApp-enabled number in E.164 (ex: +351210000000) — no whatsapp: prefix',
+  }),
+  WHATSAPP_ENABLED: bool({ default: false, docs: 'Enable WhatsApp webhook at POST /webhook/whatsapp/:tenant' }),
   // Twilio Verify — OTP identity verification (patient phone OTP only — see RESEND_API_KEY for admin email OTP)
   TWILIO_VERIFY_SERVICE_SID: str({
     default: '',
@@ -45,6 +51,10 @@ export const env = cleanEnv(process.env, {
   EMAIL_FROM: str({
     default: 'Demo Engine <noreply@quantumtechwld.com>',
     docs: 'From address for transactional emails sent via Resend',
+  }),
+  CONTACT_EMAIL: str({
+    default: '',
+    docs: 'Destination email for demo-request notifications from the landing page form',
   }),
   // Proactive reminders — cron schedule for daily appointment reminders
   REMINDER_CRON: str({

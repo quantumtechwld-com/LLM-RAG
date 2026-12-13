@@ -2,6 +2,35 @@ import { SessionModel } from '@models/session.model'
 import type { ISessionJourney, SessionJourneyStage } from '@models/session.model'
 import type { Message } from '@shared/types'
 
+export async function findOrCreateWhatsAppSession(
+  tenantSlug: string,
+  normalizedPhone: string,
+): Promise<{ sessionId: string; actorKey: string }> {
+  const sessionId = `whatsapp:${tenantSlug}:${normalizedPhone}`
+  const actorKey = `whatsapp:${normalizedPhone}`
+  await SessionModel.findOneAndUpdate(
+    { sessionId, tenantSlug },
+    {
+      $setOnInsert: { sessionId, tenantSlug, actorKey, messages: [], channel: 'whatsapp' },
+    },
+    { upsert: true, setDefaultsOnInsert: true },
+  ).exec()
+  return { sessionId, actorKey }
+}
+
+// Returns null when session does not exist yet
+export async function getSessionChannel(
+  sessionId: string,
+  tenantSlug: string,
+): Promise<'web' | 'whatsapp' | null> {
+  const session = await SessionModel.findOne({ sessionId, tenantSlug })
+    .select({ channel: 1, _id: 0 })
+    .lean()
+    .exec()
+  if (!session) return null
+  return (session.channel as 'web' | 'whatsapp') ?? null
+}
+
 export interface SessionActorBinding {
   actorKey: string
 }

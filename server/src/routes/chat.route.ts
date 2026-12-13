@@ -2,19 +2,13 @@ import { Router, type Request, type Response } from 'express'
 import { z } from 'zod'
 import { v4 as uuidv4 } from 'uuid'
 import { getTenant } from '@services/tenant.service'
-import { query as ragQuery, type RagContext } from '@services/rag.service'
 import { evaluateOperationalResponse } from '@services/operational-catalog.service'
 import { streamChat } from '@services/llm.service'
 import { detectSessionLanguage } from '@services/language.service'
+import { assembleContext } from '@services/context-assembly.service'
 import { getSessionActorBinding, getHistory, appendMessage } from '@repositories/session.repository'
-import {
-  findPublishedChunksBySource,
-  CATALOG_SPECIALTIES_SOURCE,
-} from '@repositories/chunk.repository'
 import { getTools } from '../tools/registry'
 import { routeMessage } from '@core/agent-router'
-import { scanContent } from '@core/content-scanner'
-import { getInactiveCatalogEntityNames, redactInactiveSpecialtyChunks } from '@core/catalog-guard'
 import { logger } from '../logger'
 import { asyncRoute } from '@core/async-route'
 import type { Message, TenantConfig } from '@shared/types'
@@ -26,13 +20,14 @@ const ChatBodySchema = z.object({
   messages: z
     .array(
       z.object({
-        role: z.enum(['user', 'assistant']),
+        // SEC-022: only 'user' accepted — clients never send assistant turns; eliminates history poisoning vector
+        role: z.enum(['user']),
         content: z.string().min(1).max(4000),
       }),
     )
     .min(1)
     .max(50),
-  sessionId: z.string().optional(),
+  sessionId: z.string().uuid().optional(),
 })
 
 type ChatRequestData = z.infer<typeof ChatBodySchema>
@@ -50,6 +45,7 @@ interface ChatContextResult {
   allMessages: Message[]
   context: string
   ragSources: string[]
+  injectionDetected: boolean
 }
 
 interface StreamSuccessContext {
@@ -61,14 +57,15 @@ interface StreamSuccessContext {
   allMessages: Message[]
 }
 
-function resolveActorKey(req: Request, tenantSlug: string, sessionId: string): string {
-  const actorKey = resLocalsActorKey(req)
+function resolveActorKey(_req: Request, res: Response, tenantSlug: string, sessionId: string): string {
+  const actorKey = resLocalsActorKey(res.locals)
   if (actorKey) return actorKey
   return `public-legacy:${tenantSlug}:${sessionId}`
 }
 
-function resLocalsActorKey(req: Request): string | undefined {
-  return req.res?.locals['actorKey'] as string | undefined
+function resLocalsActorKey(locals: Record<string, unknown>): string | undefined {
+  const actorKey = locals['actorKey']
+  return typeof actorKey === 'string' ? actorKey : undefined
 }
 
 function sameMessage(left: Message, right: Message): boolean {
@@ -118,7 +115,7 @@ function prepareChatRequest(req: Request, res: Response): PreparedChatRequest | 
   }
 
   const sessionId = parsed.data.sessionId ?? uuidv4()
-  const actorKey = resolveActorKey(req, tenantSlug, sessionId)
+  const actorKey = resolveActorKey(req, res, tenantSlug, sessionId)
 
   return {
     tenantSlug,
@@ -143,232 +140,6 @@ async function validateSessionBinding(
   return true
 }
 
-function validateLastUserMessage(res: Response, messages: Message[]): boolean {
-  const lastUserMessage = getLastUserMessage(messages)
-  if (!lastUserMessage) return true
-
-  const scan = scanContent(lastUserMessage.content)
-  if (scan.safe) return true
-
-  logger.warn(
-    {
-      event: 'chat.injection_attempt',
-      tenantSlug: res.req?.params['tenant'],
-      matches: scan.matches,
-    },
-    'Prompt injection detectado no chat',
-  )
-  res.status(422).json({
-    error: { code: 'CONTENT_REJECTED', message: 'Mensagem contém conteúdo não permitido' },
-  })
-  return false
-}
-
-interface RagAssembly {
-  context: string
-  ragSources: string[]
-}
-
-// BUG price-context-conflation (2026-07-21): um LLM pequeno/barato pode confundir o
-// preço de uma CONSULTA com o preço de um exame/serviço não relacionado apenas por
-// ambos aparecerem no mesmo contexto com valores em euros parecidos — mesmo quando o
-// prompt instrui explicitamente a distinguir as fontes. Etiquetar as fontes (ver
-// "(Fonte: ...)" abaixo) reduz mas não elimina o risco, por isso esta camada
-// determinística remove estruturalmente a ambiguidade: quando a pergunta é sobre o
-// preço de uma consulta e a fonte oficial de preços (`config.rag.priceSource`) foi
-// recuperada, quaisquer outros chunks que também mencionem valores em euros são
-// descartados do contexto dessa interação.
-//
-// FIX-2026-07-25-B: `CONSULTATION_WORD_REGEX` alargado para cobrir sinónimos reais de
-// "consulta" usados por especialidades específicas (ex.: Psicologia chama-lhe sempre
-// "sessão", nunca "consulta", no próprio `especialidades-servicos.md`). Sem isto, uma
-// pergunta de preço formulada com esse vocabulário nunca disparava a resolução de
-// conflito de preços. Deliberadamente NÃO inclui "exame" — exames têm preços numa fonte
-// diferente (`exames-diagnostico.md`), não em `tabela-precos`; incluir esse termo aqui
-// apagaria incorrectamente o preço legítimo de um exame do contexto.
-const PRICE_INTENT_REGEX = /pre[çc]o|valor|quanto custa/i
-const CONSULTATION_WORD_REGEX = /consulta|sess[aã]o|avalia[cç][aã]o/i
-const EURO_VALUE_REGEX = /€/
-
-function isConsultationPriceQuery(userMessage: string): boolean {
-  return PRICE_INTENT_REGEX.test(userMessage) && CONSULTATION_WORD_REGEX.test(userMessage)
-}
-
-// FIX-2026-07-25-B: deixou de exigir que o chunk de preços já estivesse entre os
-// recuperados por similaridade para disparar a remoção de chunks conflituantes — com o
-// `topK` apertado (ADR-004), o chunk de preços pode não vir da busca vectorial mas ainda
-// assim ser injectado deterministicamente a seguir (`withPriceContext`). Sem esta
-// mudança, um chunk de outra fonte com "€" (ex.: exames) podia permanecer no contexto
-// lado a lado com o preço forçado, reproduzindo o bug price-context-conflation.
-function dropConflictingPriceChunks(
-  chunks: RagContext['chunks'],
-  priceSource: string | undefined,
-  userMessage: string,
-): RagContext['chunks'] {
-  if (!priceSource || !isConsultationPriceQuery(userMessage)) {
-    return chunks
-  }
-
-  return chunks.filter(
-    (chunk) => chunk.source === priceSource || !EURO_VALUE_REGEX.test(chunk.text),
-  )
-}
-
-/**
- * Consulta o RAG por similaridade e devolve o contexto + fontes citadas,
- * rejeitando conteúdo que falhe o content-scanner (SEC-018).
- *
- * BUG-T1-02-RAG-STARVATION (camada determinística, 2026-07-20): antes de
- * montar o contexto final, remove qualquer chunk narrativo que mencione pelo
- * nome uma entidade (unidade, especialidade ou serviço) já desactivada no
- * catálogo operacional — nunca confiar apenas em o LLM dar prioridade a uma
- * negação sobre uma afirmação detalhada presente no mesmo contexto (ver
- * `@core/catalog-guard`). Engine-genérico: não assume que só especialidades
- * possam ser desactivadas — cobre qualquer entidade do catálogo, para
- * qualquer tenant/negócio.
- */
-async function resolveRagContext(
-  userMessage: string,
-  tenantSlug: string,
-  config: StreamSuccessContext['config'],
-): Promise<RagAssembly> {
-  const ragResult = await ragQuery(
-    userMessage,
-    config.rag.namespace,
-    config.rag.topK,
-    config.rag.minScore,
-  )
-  if (!ragResult.ok) {
-    return { context: '', ragSources: [] }
-  }
-
-  const inactiveEntityNames = await getInactiveCatalogEntityNames(tenantSlug)
-  const redactedChunks = redactInactiveSpecialtyChunks(ragResult.value.chunks, inactiveEntityNames)
-  const filteredChunks = dropConflictingPriceChunks(
-    redactedChunks,
-    config.rag.priceSource,
-    userMessage,
-  )
-  if (filteredChunks.length === 0) {
-    return { context: '', ragSources: [] }
-  }
-
-  const context = filteredChunks
-    .map((chunk, i) => `[${i + 1}] (Fonte: ${chunk.source ?? 'desconhecida'})\n${chunk.text}`)
-    .join('\n\n')
-
-  // SEC-018: contexto RAG é conteúdo de terceiros (documentos aprovados,
-  // gap-feedback) — nunca deve chegar ao prompt do LLM sem passar pelo
-  // mesmo scanner aplicado a mensagens de utilizador. Protege contra um
-  // chunk comprometido que tenha escapado ao scan feito na ingestão/aprovação.
-  const contextScan = scanContent(context)
-  if (!contextScan.safe) {
-    logger.error(
-      { event: 'rag.context.injection_detected', tenantSlug, matches: contextScan.matches },
-      'Contexto RAG rejeitado por content-scanner — não foi passado ao LLM',
-    )
-    return { context: '', ragSources: [] }
-  }
-
-  const ragSources = [
-    ...new Set(
-      filteredChunks
-        .map((chunk) => chunk.source)
-        .filter((source): source is string => typeof source === 'string'),
-    ),
-  ]
-  return { context, ragSources }
-}
-
-/**
- * T1-02 fix: a lista oficial de especialidades activas é injectada SEMPRE,
- * em vez de depender de vencer a pesquisa por similaridade — um documento
- * curto (lista de nomes) tende a perder para um documento narrativo mais
- * rico em texto que descreve a mesma especialidade, mesmo já desactivada.
- * Sem isto, desactivar uma especialidade no Catálogo não impedia o chat de
- * continuar a confirmar a sua disponibilidade a partir dos docs narrativos.
- */
-async function withCatalogContext(
-  base: RagAssembly,
-  tenantSlug: string,
-  namespace: string,
-): Promise<RagAssembly> {
-  if (base.ragSources.includes(CATALOG_SPECIALTIES_SOURCE)) {
-    return base
-  }
-
-  const catalogChunks = await findPublishedChunksBySource(namespace, CATALOG_SPECIALTIES_SOURCE)
-  if (catalogChunks.length === 0) {
-    return base
-  }
-
-  const catalogScan = scanContent(catalogChunks.join('\n\n'))
-  if (!catalogScan.safe) {
-    logger.error(
-      { event: 'rag.catalog_context.injection_detected', tenantSlug, matches: catalogScan.matches },
-      'Contexto do catálogo rejeitado por content-scanner — não foi passado ao LLM',
-    )
-    return base
-  }
-
-  const offset = base.context ? base.context.split('\n\n').length : 0
-  const numbered = catalogChunks
-    .map((text, i) => `[${offset + i + 1}] (Fonte: ${CATALOG_SPECIALTIES_SOURCE})\n${text}`)
-    .join('\n\n')
-  return {
-    context: base.context ? `${numbered}\n\n${base.context}` : numbered,
-    ragSources: [...base.ragSources, CATALOG_SPECIALTIES_SOURCE],
-  }
-}
-
-/**
- * FIX-2026-07-25-A: o chunk oficial de preços (`config.rag.priceSource`, ex.:
- * "tabela-precos") deixa de depender só de vencer o ranking de similaridade vectorial —
- * mesmo padrão já usado para `catalogo-especialidades` (`withCatalogContext`). Sem isto,
- * um `topK` apertado (`ADR-004`, 5 chunks) combinado com uma query de busca que usa só a
- * última mensagem (sem reformulação de histórico) podia deixar o preço fora do contexto
- * mesmo quando a pergunta era claramente sobre preço (ex.: "qual o valor e como funciona
- * a sessão", seguimento sem repetir o nome da especialidade) — o LLM sabia do que se
- * falava (histórico completo sempre presente), mas nunca recebia o dado.
- */
-async function withPriceContext(
-  base: RagAssembly,
-  tenantSlug: string,
-  namespace: string,
-  priceSource: string | undefined,
-  userMessage: string,
-): Promise<RagAssembly> {
-  if (!priceSource || !PRICE_INTENT_REGEX.test(userMessage)) {
-    return base
-  }
-  if (base.ragSources.includes(priceSource)) {
-    return base
-  }
-
-  const priceChunks = await findPublishedChunksBySource(namespace, priceSource)
-  if (priceChunks.length === 0) {
-    return base
-  }
-
-  const priceScan = scanContent(priceChunks.join('\n\n'))
-  if (!priceScan.safe) {
-    logger.error(
-      { event: 'rag.price_context.injection_detected', tenantSlug, matches: priceScan.matches },
-      'Contexto de preços rejeitado por content-scanner — não foi passado ao LLM',
-    )
-    return base
-  }
-
-  const offset = base.context ? base.context.split('\n\n').length : 0
-  const numbered = priceChunks
-    .map((text, i) => `[${offset + i + 1}] (Fonte: ${priceSource})\n${text}`)
-    .join('\n\n')
-  return {
-    context: base.context ? `${numbered}\n\n${base.context}` : numbered,
-    ragSources: [...base.ragSources, priceSource],
-  }
-}
-
 async function buildChatContext(
   sessionId: string,
   tenantSlug: string,
@@ -378,33 +149,27 @@ async function buildChatContext(
 ): Promise<ChatContextResult | null> {
   const history = await getHistory(sessionId, tenantSlug, actorKey)
   const turnMessages = resolveTurnMessages(messages, history)
-  if (turnMessages.length === 0) {
-    return null
-  }
+  if (turnMessages.length === 0) return null
 
   const lastUserMessage = getLastUserMessage(turnMessages)
-  let assembly: RagAssembly = { context: '', ragSources: [] }
-
-  if (lastUserMessage) {
-    assembly = await resolveRagContext(lastUserMessage.content, tenantSlug, config)
-    assembly = await withCatalogContext(assembly, tenantSlug, config.rag.namespace)
-    assembly = await withPriceContext(
-      assembly,
-      tenantSlug,
-      config.rag.namespace,
-      config.rag.priceSource,
-      lastUserMessage.content,
-    )
+  if (!lastUserMessage) {
+    return {
+      history, turnMessages, allMessages: [...history, ...turnMessages],
+      context: '', ragSources: [], injectionDetected: false,
+    }
   }
 
+  const assembly = await assembleContext(lastUserMessage.content, tenantSlug, config)
   return {
     history,
     turnMessages,
     allMessages: [...history, ...turnMessages],
     context: assembly.context,
     ragSources: assembly.ragSources,
+    injectionDetected: assembly.injectionDetected,
   }
 }
+
 
 function setSseHeaders(res: Response, sessionId: string, ragSources: string[]): void {
   res.setHeader('Content-Type', 'text/event-stream')
@@ -431,15 +196,19 @@ async function persistConversation(
   turnMessages: Message[],
   assistantContent: string,
 ): Promise<boolean> {
+  let conflictInTurn = false
   for (const message of turnMessages) {
+    // SEC-021: never persist assistant messages originating from the client
+    if (message.role !== 'user') continue
     const result = await appendMessage(sessionId, tenantSlug, actorKey, message)
     if (result === 'conflict') {
-      return true
+      conflictInTurn = true
+      break
     }
   }
 
   if (!assistantContent) {
-    return false
+    return conflictInTurn
   }
 
   const result = await appendMessage(sessionId, tenantSlug, actorKey, {
@@ -447,7 +216,7 @@ async function persistConversation(
     content: assistantContent,
   })
 
-  return result === 'conflict'
+  return conflictInTurn || result === 'conflict'
 }
 
 function writeSessionConflictEvent(res: Response): void {
@@ -532,19 +301,16 @@ router.post(
     }
 
     const { tenantSlug, requestData, sessionId, actorKey } = prepared
-    if (!(await validateSessionBinding(res, sessionId, tenantSlug, actorKey))) {
-      return
-    }
-
-    if (!validateLastUserMessage(res, requestData.messages)) {
-      return
-    }
 
     const tenantResult = await getTenant(tenantSlug)
     if (!tenantResult.ok) {
       res.status(tenantResult.error.statusHttp).json({
         error: { code: tenantResult.error.code, message: tenantResult.error.message },
       })
+      return
+    }
+
+    if (!(await validateSessionBinding(res, sessionId, tenantSlug, actorKey))) {
       return
     }
 
@@ -557,6 +323,11 @@ router.post(
     )
     if (!chatContext) {
       respondBadRequest(res, 'At least one new message is required')
+      return
+    }
+
+    if (chatContext.injectionDetected) {
+      res.status(422).json({ error: { code: 'CONTENT_REJECTED', message: 'Mensagem contém conteúdo não permitido' } })
       return
     }
 
@@ -601,9 +372,12 @@ router.post(
     setSseHeaders(res, sessionId, chatContext.ragSources)
 
     let assistantContent = ''
+    let clientClosed = false
+    req.on('close', () => { clientClosed = true })
 
     try {
       for await (const chunk of streamResult.value) {
+        if (clientClosed) break
         if (!chunk.done) {
           assistantContent += chunk.delta
         }

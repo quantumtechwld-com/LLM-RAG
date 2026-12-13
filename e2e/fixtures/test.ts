@@ -1,11 +1,10 @@
 import { test as base, type Page } from '@playwright/test'
-
-const STRUCTURAL_CLOCK_TIME = new Date('2026-07-12T17:08:00Z').getTime()
+import { E2E_FIXED_NOW } from './test-data'
 
 export const test = base.extend<{ page: Page }>({
   page: async ({ page }, use, testInfo) => {
     if (testInfo.project.name === 'structural') {
-      await page.clock.install({ time: STRUCTURAL_CLOCK_TIME })
+      await page.clock.install({ time: new Date(E2E_FIXED_NOW) })
     }
 
     await use(page)

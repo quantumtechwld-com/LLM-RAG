@@ -11,6 +11,8 @@ export interface DashboardWidgetProps {
   tenant: string
   locale: string
   analytics: AnalyticsData
+  /** Optional: called when user clicks a calendar slot or "create" button. Pre-fills date/time in the AdminPage form. */
+  onCreateAppointment?: (date: string, time?: string) => void
 }
 
 /**
@@ -33,24 +35,6 @@ export interface DashboardWidget {
  * por agora todos os widgets abaixo são exibidos para todos os tenants.
  */
 export const DASHBOARD_WIDGETS: DashboardWidget[] = [
-  {
-    id: 'kpis',
-    title: 'Indicadores',
-    size: 'full',
-    component: lazy(() => import('./KpiRow')),
-  },
-  {
-    id: 'sessions-chart',
-    title: 'Sessões de chat (7 dias)',
-    size: 'half',
-    component: lazy(() => import('./SessionsChart')),
-  },
-  {
-    id: 'appointments-status-chart',
-    title: 'Marcações por estado',
-    size: 'half',
-    component: lazy(() => import('./AppointmentsStatusChart')),
-  },
   {
     id: 'appointments-calendar',
     title: 'Calendário de marcações',

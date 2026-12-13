@@ -2,11 +2,12 @@ import { useState, useEffect, useRef, useCallback, type KeyboardEvent, type Comp
 import { useParams, Navigate } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import { useTranslation, Trans } from 'react-i18next'
-import { ThumbsUp, ThumbsDown, MessageCircle, SendHorizonal } from 'lucide-react'
+import { ThumbsUp, ThumbsDown, SendHorizonal, Plus, CalendarClock, CreditCard, MapPin, Activity } from 'lucide-react'
 import { useTenantLocale } from '@hooks/useTenantLocale'
 import { streamMessage, submitFeedback } from '@api/chat'
 import { ensureChatToken, storeKey } from '@api/auth'
 import { AppFooter } from '@components/AppFooter'
+import { ChatSidebar } from '@components/ChatSidebar'
 import type { Message } from '@shared/types'
 
 // Componentes de markdown para mensagens do assistente
@@ -43,10 +44,6 @@ function newId(): string {
   return crypto.randomUUID()
 }
 
-function formatTime(date: Date, locale = 'pt-PT'): string {
-  return date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
-}
-
 /** Technical/internal error messages that should never reach the user verbatim —
  * translated via i18n (`chat.session_error`) instead of a hardcoded PT/EN check,
  * so any locale the app supports (including future additions) is covered
@@ -66,7 +63,7 @@ function renderMessageContent(message: ChatMessage, isStreaming: boolean): JSX.E
 
   if (isStreaming) {
     return (
-      <span className="inline-flex gap-1">
+      <span className="inline-flex gap-1 py-1">
         <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-gray-400 [animation-delay:0ms]" />
         <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-gray-400 [animation-delay:150ms]" />
         <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-gray-400 [animation-delay:300ms]" />
@@ -77,6 +74,28 @@ function renderMessageContent(message: ChatMessage, isStreaming: boolean): JSX.E
   return null
 }
 
+// Mostra logo se existir e carregar; fallback para inicial colorida se falhar
+function LogoOrInitial({ displayName, logo, color }: Readonly<{ displayName?: string; logo?: string; color: string }>): JSX.Element {
+  const [imgFailed, setImgFailed] = useState(false)
+  const initial = displayName?.charAt(0) ?? '…'
+  if (logo && !imgFailed) {
+    return (
+      <img
+        src={logo}
+        alt={displayName ?? ''}
+        className="h-12 w-12 rounded-xl object-contain"
+        style={{ backgroundColor: color }}
+        onError={() => setImgFailed(true)}
+      />
+    )
+  }
+  return (
+    <div className="flex h-12 w-12 items-center justify-center rounded-xl text-lg font-bold text-white" style={{ backgroundColor: color }}>
+      {initial}
+    </div>
+  )
+}
+
 export default function ChatPage(): JSX.Element {
   const { tenant } = useParams<{ tenant: string }>()
   if (!tenant) return <Navigate to="/" replace />
@@ -85,7 +104,7 @@ export default function ChatPage(): JSX.Element {
 
 function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
   const { t } = useTranslation()
-  const { config, configError, locale } = useTenantLocale(tenant)
+  const { config, configError } = useTenantLocale(tenant)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
@@ -263,187 +282,275 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
     })
   }
 
-  if (!authChecked) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-gray-50">
-        <p className="text-sm text-gray-500">{t('chat.verifying_access')}</p>
-      </div>
-    )
+  function handleNewChat(): void {
+    setMessages([])
+    setInput('')
+    setChatError(null)
+    sessionIdRef.current = undefined
+    setTimeout(() => inputRef.current?.focus(), 50)
   }
 
-  if (authBlocked) {
-    return (
-      <div className="flex h-screen items-center justify-center p-8">
-        <div className="rounded-lg border border-red-200 bg-red-50 p-6 text-center text-red-700 max-w-sm">
-          <p className="font-medium">{t('chat.unauthorized_title')}</p>
-          <p className="mt-1 text-sm">{t('chat.unauthorized_desc')}</p>
-        </div>
-      </div>
-    )
+  function handleQuickAction(message: string): void {
+    setInput(message)
+    setTimeout(() => inputRef.current?.focus(), 50)
   }
 
-  if (configError) {
-    return (
-      <div className="flex h-screen items-center justify-center p-8">
-        <div className="rounded-lg border border-red-200 bg-red-50 p-6 text-red-700">
-          <p className="font-medium">{t('chat.config_error_title')}</p>
-          <p className="mt-1 text-sm">{configError}</p>
-        </div>
-      </div>
-    )
-  }
+  const isEmpty = messages.length === 0
+  const suggestionChips: { icon: React.ReactNode; label: string; message: string }[] = [
+    { icon: <CalendarClock className="h-4 w-4" />, label: t('chat.suggestion_appointment'), message: t('chat.suggestion_appointment') },
+    { icon: <CreditCard className="h-4 w-4" />, label: t('chat.suggestion_prices'), message: t('chat.suggestion_prices') },
+    { icon: <MapPin className="h-4 w-4" />, label: t('chat.suggestion_units'), message: t('chat.suggestion_units') },
+    { icon: <Activity className="h-4 w-4" />, label: t('chat.suggestion_specialties'), message: t('chat.suggestion_specialties') },
+  ]
 
   return (
-    <div className="flex h-screen flex-col bg-gray-50 font-sans">
-      {/* Header */}
-      <header
-        className="flex items-center gap-3 px-5 py-4 shadow-sm"
-        style={{ backgroundColor: color }}
-      >
-        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20 text-sm font-bold text-white">
-          {config?.ui.displayName?.charAt(0) ?? '…'}
+    <div className="flex h-screen flex-col bg-white">
+
+      {/* ── Error / loading states ── */}
+      {!authChecked && (
+        <div className="flex h-screen items-center justify-center">
+          <p className="text-sm text-gray-500">{t('chat.verifying_access')}</p>
         </div>
-        <div>
-          <p className="text-sm font-semibold leading-none text-white">
-            {config?.ui.displayName ?? '…'}
-          </p>
-          <p className="mt-0.5 text-xs text-white/70">
-            {streaming ? t('chat.status_typing') : t('chat.status_online')}
-          </p>
+      )}
+      {authChecked && authBlocked && (
+        <div className="flex h-screen items-center justify-center p-8">
+          <div className="max-w-sm rounded-lg border border-red-200 bg-red-50 p-6 text-center text-red-700">
+            <p className="font-medium">{t('chat.unauthorized_title')}</p>
+            <p className="mt-1 text-sm">{t('chat.unauthorized_desc')}</p>
+          </div>
         </div>
-      </header>
-
-      {/* Messages */}
-      <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-5">
-        {messages.length === 0 && config && (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
-            <div
-              className="flex h-12 w-12 items-center justify-center rounded-full text-white"
-              style={{ backgroundColor: color }}
-            >
-              <MessageCircle className="h-6 w-6" />
-            </div>
-            <p className="mt-2 text-sm text-gray-400">{config.ui.placeholder ?? t('chat.input_placeholder')}</p>
+      )}
+      {authChecked && !authBlocked && configError && (
+        <div className="flex h-screen items-center justify-center p-8">
+          <div className="rounded-lg border border-red-200 bg-red-50 p-6 text-red-700">
+            <p className="font-medium">{t('chat.config_error_title')}</p>
+            <p className="mt-1 text-sm">{configError}</p>
           </div>
-        )}
-
-        {messages.map((msg, idx) => (
-          <div
-            key={msg.id}
-            className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
-          >
-            <div
-              className={`max-w-[72%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
-                msg.role === 'user'
-                  ? 'rounded-br-sm text-white'
-                  : 'rounded-bl-sm text-gray-800 shadow-sm'
-              }`}
-              style={
-                msg.role === 'user'
-                  ? { backgroundColor: color }
-                  : { backgroundColor: '#f0f2f5', borderLeft: `3px solid ${color}` }
-              }
-            >
-              {renderMessageContent(msg, streaming)}
-            </div>
-            <span className="mt-0.5 text-[10px] text-gray-400">
-              {formatTime(msg.createdAt, locale)}
-            </span>
-            {msg.role === 'assistant' && msg.content && !streaming && (() => {
-              // Only show feedback when the preceding user message looks like a knowledge question
-              // — not when it's a data input (phone number, date, time, single word)
-              const prevContent = messages[idx - 1]?.content ?? ''
-              return prevContent.length >= 10 && /[a-zA-ZÀ-ú]{3}/.test(prevContent)
-            })() && (
-              <div className="mt-1 flex gap-1">
-                <button
-                  onClick={() => handleFeedback(msg.id, 'up', idx)}
-                  title={t('chat.vote_up')}
-                  aria-label={t('chat.vote_up')}
-                  className={`rounded p-1 transition-colors ${feedbackMap[msg.id] === 'up' ? 'bg-green-100 text-green-700' : 'text-gray-400 hover:text-green-600'}`}
-                >
-                  <ThumbsUp className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  onClick={() => handleFeedback(msg.id, 'down', idx)}
-                  title={t('chat.vote_down')}
-                  aria-label={t('chat.vote_down')}
-                  className={`rounded p-1 transition-colors ${feedbackMap[msg.id] === 'down' ? 'bg-red-100 text-red-700' : 'text-gray-400 hover:text-red-600'}`}
-                >
-                  <ThumbsDown className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-          </div>
-        ))}
-
-        {chatError && (
-          <div className="flex justify-center">
-            <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">{chatError}</p>
-          </div>
-        )}
-        <div ref={bottomRef} />
-      </div>
-
-      {/* Consent Banner — GDPR Art. 7: consentimento antes da primeira mensagem */}
-      {!consentGiven && (
-        <div className="border-t border-amber-200 bg-amber-50 px-4 py-3">
-          <label className="flex items-start gap-3 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              onChange={handleConsent}
-              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer"
-            />
-            <span className="text-xs text-gray-600 leading-relaxed">
-              <Trans
-                i18nKey="chat.consent_text"
-                components={{
-                  privacyLink: (
-                    <a
-                      href={`/${tenant}/privacy`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline"
-                      style={{ color }}
-                      aria-label={t('chat.privacy_link_text')}
-                      onClick={(e) => e.stopPropagation()}
-                    />
-                  ),
-                }}
-              />
-            </span>
-          </label>
         </div>
       )}
 
-      {/* Input */}
-      <div className="border-t border-gray-200 bg-white px-4 py-3">
-        <div className="flex items-end gap-3">
-          <textarea
-            ref={inputRef}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={config?.ui.placeholder ?? t('chat.input_placeholder')}
-            rows={2}
-            disabled={streaming || !consentGiven}
-            autoFocus={consentGiven}
-            className="flex-1 resize-none rounded-xl border border-gray-300 bg-gray-50 px-4 py-2.5 text-sm text-gray-800 placeholder-gray-400 outline-none transition focus:border-transparent focus:ring-2 disabled:opacity-50"
-            style={{ '--tw-ring-color': color } as React.CSSProperties}
-          />
-          <button
-            onClick={() => void handleSend()}
-            disabled={streaming || !input.trim() || !consentGiven}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-sm transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-            style={{ backgroundColor: color }}
-            aria-label={t('chat.send_aria')}
-          >
-            <SendHorizonal className="h-4 w-4" />
-          </button>
+      {authChecked && !authBlocked && !configError && (
+        <div className="flex flex-1 overflow-hidden">
+
+          {/* ── Sidebar icon-only ── */}
+          <ChatSidebar onNewChat={handleNewChat} onQuickAction={handleQuickAction} />
+
+          {/* ── Main content ── */}
+          <main className="flex flex-1 flex-col overflow-hidden">
+
+            {/* Logo + nome da clínica — sempre visível no topo */}
+            <div className="flex shrink-0 flex-col items-center pt-5 pb-4">
+              <LogoOrInitial displayName={config?.ui.displayName} logo={config?.ui.logo} color={color} />
+              <p className="mt-2 text-[15px] font-semibold text-gray-900">
+                {config?.ui.displayName ?? '…'}
+              </p>
+              <p className="text-xs text-gray-400">{t('chat.assistant_label')}</p>
+            </div>
+
+            {/* ── EMPTY STATE ── */}
+            {isEmpty && (
+              <div className="flex flex-1 flex-col items-center justify-center gap-6 px-4 pb-8">
+                <h1 className="text-center text-2xl font-semibold tracking-tight text-gray-900">
+                  {t('chat.empty_heading')}
+                </h1>
+
+                {/* Input pill centrado */}
+                <div className="w-full max-w-165">
+                  <div className="flex items-center gap-3 rounded-full border border-gray-200 bg-white px-4 py-3 shadow-sm transition-shadow focus-within:border-gray-400 focus-within:shadow-md">
+                    <button
+                      aria-label={t('chat.attach_aria')}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-500 hover:bg-gray-50"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                    <textarea
+                      ref={inputRef}
+                      value={input}
+                      onChange={(e) => setInput(e.target.value)}
+                      onKeyDown={handleKeyDown}
+                      placeholder={config?.ui.placeholder ?? t('chat.input_placeholder')}
+                      rows={1}
+                      disabled={streaming || !consentGiven}
+                      autoFocus={consentGiven}
+                      className="flex-1 resize-none bg-transparent text-[15px] text-gray-800 placeholder-gray-400 outline-none"
+                    />
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        onClick={() => void handleSend()}
+                        disabled={streaming || !input.trim() || !consentGiven}
+                        aria-label={t('chat.send_aria')}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-white transition disabled:cursor-not-allowed disabled:opacity-40"
+                        style={{ backgroundColor: color }}
+                      >
+                        <SendHorizonal className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Consent compacto no empty state */}
+                {!consentGiven && (
+                  <div className="w-full max-w-165">
+                    <label className="flex cursor-pointer select-none items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5">
+                      <input type="checkbox" onChange={handleConsent} className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer" />
+                      <span className="text-xs leading-relaxed text-gray-600">
+                        <Trans
+                          i18nKey="chat.consent_text"
+                          components={{
+                            privacyLink: (
+                              <a href={`/${tenant}/privacy`} target="_blank" rel="noopener noreferrer" className="underline" style={{ color }} aria-label={t('chat.privacy_link_text')} onClick={(e) => e.stopPropagation()} />
+                            ),
+                          }}
+                        />
+                      </span>
+                    </label>
+                  </div>
+                )}
+
+                {/* Sugestões — mesmos ícones do sidebar */}
+                <div className="flex flex-wrap justify-center gap-2">
+                  {suggestionChips.map((chip) => (
+                    <button
+                      key={chip.label}
+                      onClick={() => handleQuickAction(chip.message)}
+                      className="flex items-center gap-2 rounded-full border border-gray-200 bg-white px-4 py-2 text-sm text-gray-600 transition hover:border-gray-400 hover:text-gray-900"
+                    >
+                      <span className="text-gray-400">{chip.icon}</span>
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-center text-[11px] text-gray-400">{t('chat.input_hint')}</p>
+                <AppFooter />
+              </div>
+            )}
+
+            {/* ── CONVERSATION STATE ── */}
+            {!isEmpty && (
+              <>
+                {/* Messages */}
+                <div className="flex-1 overflow-y-auto px-4 py-4">
+                  <div className="mx-auto flex max-w-175 flex-col gap-5">
+
+                    {messages.map((msg, idx) => (
+                      <div key={msg.id} className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}>
+                        {msg.role === 'assistant' && (
+                          <p className="mb-1.5 text-xs font-semibold" style={{ color }}>
+                            {t('chat.assistant_name')}
+                          </p>
+                        )}
+                        <div
+                          className={`text-sm leading-relaxed ${
+                            msg.role === 'user'
+                              ? 'max-w-[70%] rounded-2xl rounded-br-sm px-4 py-2.5 text-white'
+                              : 'max-w-[88%] text-gray-800'
+                          }`}
+                          style={msg.role === 'user' ? { backgroundColor: color } : undefined}
+                        >
+                          {renderMessageContent(msg, streaming && idx === messages.length - 1)}
+                        </div>
+
+                        {/* Feedback — só em respostas com conteúdo que não estão a fazer stream */}
+                        {msg.role === 'assistant' && msg.content && !streaming && (() => {
+                          const prevContent = messages[idx - 1]?.content ?? ''
+                          return prevContent.length >= 10 && /[a-zA-ZÀ-ú]{3}/.test(prevContent)
+                        })() && (
+                          <div className="mt-1.5 flex gap-1">
+                            <button
+                              onClick={() => handleFeedback(msg.id, 'up', idx)}
+                              title={t('chat.vote_up')}
+                              aria-label={t('chat.vote_up')}
+                              className={`rounded p-1 transition-colors ${feedbackMap[msg.id] === 'up' ? 'bg-green-100 text-green-700' : 'text-gray-300 hover:text-green-600'}`}
+                            >
+                              <ThumbsUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleFeedback(msg.id, 'down', idx)}
+                              title={t('chat.vote_down')}
+                              aria-label={t('chat.vote_down')}
+                              className={`rounded p-1 transition-colors ${feedbackMap[msg.id] === 'down' ? 'bg-red-100 text-red-700' : 'text-gray-300 hover:text-red-600'}`}
+                            >
+                              <ThumbsDown className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+
+                    {chatError && (
+                      <div className="flex justify-center">
+                        <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">{chatError}</p>
+                      </div>
+                    )}
+                    <div ref={bottomRef} />
+                  </div>
+                </div>
+
+                {/* Consent Banner */}
+                {!consentGiven && (
+                  <div className="border-t border-amber-200 bg-amber-50 px-4 py-3">
+                    <label className="flex cursor-pointer select-none items-start gap-3">
+                      <input type="checkbox" onChange={handleConsent} className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer" />
+                      <span className="text-xs leading-relaxed text-gray-600">
+                        <Trans
+                          i18nKey="chat.consent_text"
+                          components={{
+                            privacyLink: (
+                              <a
+                                href={`/${tenant}/privacy`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="underline"
+                                style={{ color }}
+                                aria-label={t('chat.privacy_link_text')}
+                                onClick={(e) => e.stopPropagation()}
+                              />
+                            ),
+                          }}
+                        />
+                      </span>
+                    </label>
+                  </div>
+                )}
+
+                {/* Bottom input */}
+                <div className="border-t border-gray-100 bg-white px-4 py-3">
+                  <div className="mx-auto max-w-175">
+                    <div className="flex items-end gap-3 rounded-xl border border-gray-200 bg-white px-3 py-2.5 transition-shadow focus-within:border-gray-400 focus-within:shadow-sm">
+                      <button aria-label={t('chat.attach_aria')} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-gray-200 text-gray-400 hover:bg-gray-50">
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                      <textarea
+                        ref={inputRef}
+                        value={input}
+                        onChange={(e) => setInput(e.target.value)}
+                        onKeyDown={handleKeyDown}
+                        placeholder={config?.ui.placeholder ?? t('chat.input_placeholder')}
+                        rows={2}
+                        disabled={streaming || !consentGiven}
+                        autoFocus={consentGiven}
+                        className="flex-1 resize-none bg-transparent text-sm text-gray-800 placeholder-gray-400 outline-none disabled:opacity-50"
+                      />
+                      <button
+                        onClick={() => void handleSend()}
+                        disabled={streaming || !input.trim() || !consentGiven}
+                        aria-label={t('chat.send_aria')}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white transition disabled:cursor-not-allowed disabled:opacity-40"
+                        style={{ backgroundColor: color }}
+                      >
+                        <SendHorizonal className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <p className="mt-1.5 text-center text-[11px] text-gray-400">{t('chat.input_hint')}</p>
+                    <AppFooter />
+                  </div>
+                </div>
+              </>
+            )}
+
+          </main>
         </div>
-        <p className="mt-2 text-center text-xs text-gray-400">{t('chat.input_hint')}</p>
-        <AppFooter />
-      </div>
+      )}
     </div>
   )
 }

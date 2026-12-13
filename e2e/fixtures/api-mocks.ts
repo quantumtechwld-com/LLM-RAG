@@ -30,6 +30,10 @@ import {
  */
 
 const MOCK_JWT = 'e2e-mock-jwt-token'
+const MOCK_ADMIN_JWTS = {
+  knowledge_manager: 'e30.eyJyb2xlIjoia25vd2xlZGdlX21hbmFnZXIifQ.e2e',
+  super_admin: 'e30.eyJyb2xlIjoic3VwZXJfYWRtaW4ifQ.e2e',
+} as const
 
 // ─── Auth injection ───────────────────────────────────────────────────────────
 
@@ -38,13 +42,17 @@ const MOCK_JWT = 'e2e-mock-jwt-token'
  * Keeps a localStorage copy for legacy E2E consumers.
  * Must be called before page.goto().
  */
-export async function injectAdminToken(page: Page, tenant: string): Promise<void> {
+export async function injectAdminToken(
+  page: Page,
+  tenant: string,
+  role: keyof typeof MOCK_ADMIN_JWTS = 'knowledge_manager',
+): Promise<void> {
   await page.addInitScript(
     ({ t, token }: { t: string; token: string }) => {
       sessionStorage.setItem(`jwt_admin_${t}`, token)
       localStorage.setItem(`jwt_admin_${t}`, token)
     },
-    { t: tenant, token: MOCK_JWT },
+    { t: tenant, token: MOCK_ADMIN_JWTS[role] },
   )
 }
 
@@ -86,7 +94,7 @@ export async function setupAdminMocks(page: Page, tenant: string): Promise<void>
 
   // Appointments
   await page.route(`**/admin/${t}/appointments**`, (route) =>
-    route.fulfill({ status: 200, json: { appointments: mockAppointments } }),
+    route.fulfill({ status: 200, json: { appointments: mockAppointments, total: mockAppointments.length, page: 1, limit: 100 } }),
   )
   await page.route(`**/admin/${t}/appointments/*`, (route) =>
     route.fulfill({ status: 200, json: { ok: true } }),
@@ -127,10 +135,16 @@ export async function setupAdminMocks(page: Page, tenant: string): Promise<void>
 
   // Knowledge — docs
   await page.route(`**/knowledge/${t}/docs/drafts**`, (route) =>
-    route.fulfill({ status: 200, json: { drafts: mockDocDrafts } }),
+    route.fulfill({
+      status: 200,
+      json: { drafts: mockDocDrafts, total: mockDocDrafts.length, page: 1, limit: 20 },
+    }),
   )
   await page.route(`**/knowledge/${t}/docs/sources**`, (route) =>
-    route.fulfill({ status: 200, json: { sources: mockActiveSources } }),
+    route.fulfill({
+      status: 200,
+      json: { sources: mockActiveSources, total: mockActiveSources.length, page: 1, limit: 20 },
+    }),
   )
   await page.route(`**/knowledge/${t}/docs`, (route) =>
     route.fulfill({ status: 200, json: { source: 'test', chunkCount: 3 } }),

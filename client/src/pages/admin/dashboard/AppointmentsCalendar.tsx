@@ -1,219 +1,314 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Calendar, CalendarDays, CalendarClock, List } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@components/ui/select'
 import { Card, CardContent, CardHeader, CardTitle } from '@components/ui/card'
 import { Button } from '@components/ui/button'
-import { Badge } from '@components/ui/badge'
-import { cn } from '@lib/utils'
 import { fetchAppointments, type Appointment } from '@api/admin'
 import type { DashboardWidgetProps } from './dashboardWidgetRegistry'
+import {
+  toISODate,
+  parseISODate,
+  getMonthBounds,
+  getWeekBounds,
+  getAgendaBounds,
+  groupByDate,
+} from './calendar/calendarUtils'
+import { MonthView } from './calendar/MonthView'
+import { WeekView } from './calendar/WeekView'
+import { DayView } from './calendar/DayView'
+import { AgendaView } from './calendar/AgendaView'
+import { AppointmentDetailDialog } from './calendar/AppointmentDetailDialog'
+import { MiniCalendar } from './calendar/MiniCalendar'
 
-const STATUS_DOT: Record<string, string> = {
-  active: 'bg-blue-500',
-  attended: 'bg-green-500',
-  no_show: 'bg-red-500',
-  cancelled: 'bg-gray-400',
-}
+type ViewMode = 'month' | 'week' | 'day' | 'agenda'
 
-/** Iniciais dos dias da semana (D/S/T…) calculadas dinamicamente para o locale do tenant — evita hardcode em português. */
-function getWeekdayLabels(locale: string): string[] {
-  const formatter = new Intl.DateTimeFormat(locale, { weekday: 'narrow' })
-  // 2024-01-07 é um domingo — usado apenas como referência para gerar a semana completa.
-  return Array.from({ length: 7 }, (_, i) => formatter.format(new Date(2024, 0, 7 + i)))
-}
+const VIEW_ICONS = {
+  month: Calendar,
+  week: CalendarDays,
+  day: CalendarClock,
+  agenda: List,
+} as const
 
-function toISODate(d: Date): string {
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
-}
-
-function parseISODate(iso: string): Date {
-  const [y, m, d] = iso.split('-').map(Number)
-  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
-}
-
-/** Widget "Calendário de marcações" — grelha mensal + painel de detalhe do dia seleccionado. */
-export default function AppointmentsCalendar({ tenant, locale }: Readonly<DashboardWidgetProps>): JSX.Element {
+/** Widget "Calendário de marcações" com vistas Mês / Semana / Dia / Agenda. */
+export default function AppointmentsCalendar({
+  tenant,
+  locale,
+  onCreateAppointment,
+}: Readonly<DashboardWidgetProps>): JSX.Element {
   const { t } = useTranslation()
-  const weekdayLabels = useMemo(() => getWeekdayLabels(locale), [locale])
   const today = useMemo(() => new Date(), [])
-  const [cursor, setCursor] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1))
-  const [selectedDate, setSelectedDate] = useState(() => toISODate(today))
+  const todayIso = useMemo(() => toISODate(today), [today])
+
+  const [viewMode, setViewMode] = useState<ViewMode>('month')
+  const [cursor, setCursor] = useState<Date>(() => new Date(today))
+  const [selectedDate, setSelectedDate] = useState(todayIso)
+  const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null)
   const [appointments, setAppointments] = useState<Appointment[]>([])
   const [loading, setLoading] = useState(false)
+  const [filterProfessional, setFilterProfessional] = useState('')
+  const [filterUnit, setFilterUnit] = useState('')
 
-  const year = cursor.getFullYear()
-  const month = cursor.getMonth()
+  const dateRange = useMemo(() => {
+    if (viewMode === 'month') return getMonthBounds(cursor.getFullYear(), cursor.getMonth())
+    if (viewMode === 'week') return getWeekBounds(cursor)
+    if (viewMode === 'day') { const iso = toISODate(cursor); return { from: iso, to: iso } }
+    return getAgendaBounds(today)
+  }, [viewMode, cursor, today])
+
+  // Use string values as deps so a new object reference (same period) does not re-trigger a fetch
+  const rangeFrom = dateRange.from
+  const rangeTo = dateRange.to
 
   useEffect(() => {
     let cancelled = false
     setLoading(true)
-    const from = toISODate(new Date(year, month, 1))
-    const to = toISODate(new Date(year, month + 1, 0))
-
-    // O endpoint limita `limit` a 100 por página — um mês com mais marcações do que isso
-    // precisa de ser reunido em múltiplas páginas (a grelha do calendário precisa de TODAS
-    // as marcações do mês, não de uma página só).
-    async function loadAllAppointmentsForMonth(): Promise<Appointment[]> {
+    async function loadAll(): Promise<Appointment[]> {
       const pageSize = 100
-      const first = await fetchAppointments(tenant, { dateFrom: from, dateTo: to }, { page: 1, limit: pageSize })
-      const totalPages = Math.ceil(first.total / pageSize)
-      const remainingPages = await Promise.all(
+      const first = await fetchAppointments(tenant, { dateFrom: rangeFrom, dateTo: rangeTo }, { page: 1, limit: pageSize })
+      const totalPages = Math.ceil((first.total ?? 0) / pageSize)
+      const rest = await Promise.all(
         Array.from({ length: Math.max(0, totalPages - 1) }, (_, i) =>
-          fetchAppointments(tenant, { dateFrom: from, dateTo: to }, { page: i + 2, limit: pageSize }),
+          fetchAppointments(tenant, { dateFrom: rangeFrom, dateTo: rangeTo }, { page: i + 2, limit: pageSize }),
         ),
       )
-      return [...first.appointments, ...remainingPages.flatMap((p) => p.appointments)]
+      return [...first.appointments, ...rest.flatMap((p) => p.appointments)]
     }
+    loadAll()
+      .then((all) => { if (!cancelled) setAppointments(all) })
+      .catch(() => { if (!cancelled) setAppointments([]) })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [tenant, rangeFrom, rangeTo])
 
-    loadAllAppointmentsForMonth()
-      .then((all) => {
-        if (!cancelled) setAppointments(all)
-      })
-      .catch(() => {
-        if (!cancelled) setAppointments([])
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
+  const professionals = useMemo(() => {
+    const names = new Set<string>()
+    for (const a of appointments) {
+      if (a.offerSnapshot?.professionalName) names.add(a.offerSnapshot.professionalName)
     }
-  }, [tenant, year, month])
-
-  const byDate = useMemo(() => {
-    const map = new Map<string, Appointment[]>()
-    for (const appt of appointments) {
-      const list = map.get(appt.date) ?? []
-      list.push(appt)
-      map.set(appt.date, list)
-    }
-    return map
+    return Array.from(names).sort((a, b) => a.localeCompare(b))
   }, [appointments])
 
-  const days = useMemo(() => {
-    const first = new Date(year, month, 1)
-    const last = new Date(year, month + 1, 0)
-    const gridStart = new Date(first)
-    gridStart.setDate(gridStart.getDate() - first.getDay())
-    const gridEnd = new Date(last)
-    gridEnd.setDate(gridEnd.getDate() + (6 - last.getDay()))
-
-    const cells: Array<{ date: Date; iso: string; inMonth: boolean }> = []
-    for (const d = new Date(gridStart); d <= gridEnd; d.setDate(d.getDate() + 1)) {
-      cells.push({ date: new Date(d), iso: toISODate(d), inMonth: d.getMonth() === month })
+  const units = useMemo(() => {
+    const names = new Set<string>()
+    for (const a of appointments) {
+      if (a.unidade) names.add(a.unidade)
     }
-    return cells
-  }, [year, month])
+    return Array.from(names).sort((a, b) => a.localeCompare(b))
+  }, [appointments])
 
-  const selectedAppointments = byDate.get(selectedDate) ?? []
-  const monthLabel = cursor.toLocaleDateString(locale, { month: 'long', year: 'numeric' })
-  const todayIso = toISODate(today)
+  const filteredAppointments = useMemo(
+    () => appointments.filter((a) => {
+      if (filterProfessional && a.offerSnapshot?.professionalName !== filterProfessional) return false
+      if (filterUnit && a.unidade !== filterUnit) return false
+      return true
+    }),
+    [appointments, filterProfessional, filterUnit],
+  )
+
+  const byDate = useMemo(() => groupByDate(filteredAppointments), [filteredAppointments])
+
+  function advance(delta: number): void {
+    const next = new Date(cursor)
+    if (viewMode === 'month') next.setMonth(cursor.getMonth() + delta)
+    else if (viewMode === 'week') next.setDate(cursor.getDate() + delta * 7)
+    else next.setDate(cursor.getDate() + delta)
+    setCursor(next)
+  }
+
+  const periodLabel = useMemo(() => {
+    if (viewMode === 'month') {
+      return cursor.toLocaleDateString(locale, { month: 'long', year: 'numeric' })
+    }
+    if (viewMode === 'week') {
+      const { from, to } = getWeekBounds(cursor)
+      const f = parseISODate(from).toLocaleDateString(locale, { day: '2-digit', month: 'short' })
+      const toStr = parseISODate(to).toLocaleDateString(locale, { day: '2-digit', month: 'short', year: 'numeric' })
+      return `${f} – ${toStr}`
+    }
+    if (viewMode === 'day') {
+      return cursor.toLocaleDateString(locale, { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })
+    }
+    return t('admin.dashboard.view_agenda')
+  }, [viewMode, cursor, locale, t])
+
+  const isCurrentPeriod = useMemo(() => toISODate(cursor) === todayIso, [cursor, todayIso])
+  const showMiniCal = viewMode === 'week' || viewMode === 'day'
+
+  function handleMiniCalSelect(iso: string): void {
+    setSelectedDate(iso)
+    setCursor(parseISODate(iso))
+  }
 
   return (
     <Card>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-sm font-medium capitalize">{monthLabel}</CardTitle>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label={t('admin.dashboard.prev_month')}
-            onClick={() => setCursor(new Date(year, month - 1, 1))}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label={t('admin.dashboard.next_month')}
-            onClick={() => setCursor(new Date(year, month + 1, 1))}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_260px]">
-          <div>
-            <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-muted-foreground">
-              {weekdayLabels.map((label, i) => (
-                // eslint-disable-next-line react/no-array-index-key -- rótulos calculados por posição na semana, sem re-ordenação
-                <div key={`${label}-${i}`} className="py-1">{label}</div>
-              ))}
-            </div>
-            <div className="grid grid-cols-7 gap-1">
-              {days.map(({ date, iso, inMonth }) => {
-                const dayAppointments = byDate.get(iso) ?? []
-                const isSelected = iso === selectedDate
-                const isToday = iso === todayIso
+      <CardHeader className="space-y-3">
+        {/* Period label + view selector + navigation */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-sm font-medium capitalize truncate max-w-50">
+            {periodLabel}
+          </CardTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* View selector */}
+            <div className="flex overflow-hidden rounded-md border divide-x">
+              {(['month', 'week', 'day', 'agenda'] as ViewMode[]).map((v) => {
+                const Icon = VIEW_ICONS[v]
                 return (
-                  <button
-                    key={iso}
-                    type="button"
-                    onClick={() => setSelectedDate(iso)}
-                    className={cn(
-                      'flex h-16 flex-col items-center justify-start gap-1 rounded-md border p-1 text-xs transition-colors',
-                      inMonth ? 'text-foreground' : 'text-muted-foreground/50',
-                      isSelected ? 'border-primary bg-primary/10' : 'border-transparent hover:bg-muted',
-                      isToday && !isSelected ? 'border-muted-foreground/40' : '',
-                    )}
+                  <Button
+                    key={v}
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={viewMode === v}
+                    className={`rounded-none h-8 px-2 text-xs gap-1 ${viewMode === v ? 'bg-muted' : ''}`}
+                    onClick={() => setViewMode(v)}
                   >
-                    <span className={cn('font-medium', isToday && 'text-primary')}>{date.getDate()}</span>
-                    {dayAppointments.length > 0 && (
-                      <span className="flex items-center gap-0.5">
-                        {dayAppointments.slice(0, 3).map((a) => (
-                          <span key={a._id} className={cn('h-1.5 w-1.5 rounded-full', STATUS_DOT[a.status])} />
-                        ))}
-                        {dayAppointments.length > 3 && (
-                          <span className="text-[10px] text-muted-foreground">+{dayAppointments.length - 3}</span>
-                        )}
-                      </span>
-                    )}
-                  </button>
+                    <Icon className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{t(`admin.dashboard.view_${v}`)}</span>
+                  </Button>
                 )
               })}
             </div>
-          </div>
-
-          <div className="rounded-md border p-3">
-            <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {parseISODate(selectedDate).toLocaleDateString(locale, { day: '2-digit', month: 'long' })}
-            </p>
-            <DayPanelContent loading={loading} appointments={selectedAppointments} />
+            {/* Today + prev/next */}
+            {viewMode !== 'agenda' && !isCurrentPeriod && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 px-2 text-xs"
+                onClick={() => { setCursor(new Date(today)); setSelectedDate(todayIso) }}
+              >
+                {t('admin.dashboard.today')}
+              </Button>
+            )}
+            {viewMode !== 'agenda' && (
+              <>
+                <Button variant="outline" size="icon-sm" aria-label={t('admin.dashboard.prev_period')} onClick={() => advance(-1)}>
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <Button variant="outline" size="icon-sm" aria-label={t('admin.dashboard.next_period')} onClick={() => advance(1)}>
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </>
+            )}
           </div>
         </div>
+
+        {/* Filters — only shown when the loaded data has multiple professionals or units */}
+        {(professionals.length > 1 || units.length > 1) && (
+          <div className="flex flex-wrap gap-2">
+            {professionals.length > 1 && (
+              <Select
+                value={filterProfessional || 'all'}
+                onValueChange={(v) => setFilterProfessional(!v || v === 'all' ? '' : v)}
+              >
+                <SelectTrigger className="h-7 w-44 text-xs">
+                  <SelectValue placeholder={t('admin.dashboard.all_professionals')} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t('admin.dashboard.all_professionals')}</SelectItem>
+                  {professionals.map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
+            {units.length > 1 && (
+              <Select
+                value={filterUnit || 'all'}
+                onValueChange={(v) => setFilterUnit(!v || v === 'all' ? '' : v)}
+              >
+                <SelectTrigger className="h-7 w-44 text-xs">
+                  <SelectValue placeholder={t('admin.dashboard.all_units')} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t('admin.dashboard.all_units')}</SelectItem>
+                  {units.map((u) => <SelectItem key={u} value={u}>{u}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
+        )}
+      </CardHeader>
+
+      <CardContent>
+        <div className={showMiniCal ? 'grid grid-cols-1 gap-4 lg:grid-cols-[1fr_160px]' : ''}>
+          {/* Main view */}
+          <div>
+            {viewMode === 'month' && (
+              <MonthView
+                year={cursor.getFullYear()}
+                month={cursor.getMonth()}
+                byDate={byDate}
+                selectedDate={selectedDate}
+                todayIso={todayIso}
+                locale={locale}
+                loading={loading}
+                onSelectDate={setSelectedDate}
+                onSelectAppointment={setSelectedAppointment}
+                onCreateSlot={onCreateAppointment}
+              />
+            )}
+            {viewMode === 'week' && (
+              <WeekView
+                cursor={cursor}
+                byDate={byDate}
+                selectedDate={selectedDate}
+                todayIso={todayIso}
+                locale={locale}
+                loading={loading}
+                onSelectDate={(iso) => { setSelectedDate(iso); setCursor(parseISODate(iso)) }}
+                onSelectAppointment={setSelectedAppointment}
+                onCreateSlot={onCreateAppointment}
+              />
+            )}
+            {viewMode === 'day' && (
+              <DayView
+                cursor={cursor}
+                appointments={byDate.get(toISODate(cursor)) ?? []}
+                locale={locale}
+                loading={loading}
+                onSelectAppointment={setSelectedAppointment}
+                onCreateSlot={onCreateAppointment}
+              />
+            )}
+            {viewMode === 'agenda' && (
+              <AgendaView
+                appointments={filteredAppointments}
+                locale={locale}
+                loading={loading}
+                onSelectAppointment={setSelectedAppointment}
+              />
+            )}
+          </div>
+
+          {/* Mini-calendar shown for week/day views */}
+          {showMiniCal && (
+            <div className="hidden lg:block pt-1">
+              <MiniCalendar
+                cursor={cursor}
+                selectedDate={selectedDate}
+                todayIso={todayIso}
+                byDate={byDate}
+                locale={locale}
+                onSelectDate={handleMiniCalSelect}
+                onCursorChange={setCursor}
+              />
+            </div>
+          )}
+        </div>
       </CardContent>
+
+      {selectedAppointment && (
+        <AppointmentDetailDialog
+          appointment={selectedAppointment}
+          locale={locale}
+          onClose={() => setSelectedAppointment(null)}
+        />
+      )}
     </Card>
   )
 }
 
-interface DayPanelContentProps {
-  loading: boolean
-  appointments: Appointment[]
-}
-
-function DayPanelContent({ loading, appointments }: Readonly<DayPanelContentProps>): JSX.Element {
-  const { t } = useTranslation()
-  if (loading) {
-    return <p className="text-xs text-muted-foreground">{t('common.loading')}</p>
-  }
-  if (appointments.length === 0) {
-    return <p className="text-xs text-muted-foreground">{t('admin.dashboard.no_appointments_day')}</p>
-  }
-  return (
-    <ul className="space-y-2">
-      {appointments
-        .slice()
-        .sort((a, b) => a.time.localeCompare(b.time))
-        .map((a) => (
-          <li key={a._id} className="flex items-center justify-between gap-2 text-xs">
-            <p className="min-w-0 truncate font-medium text-foreground">{a.time} — {a.paciente}</p>
-            <Badge variant="outline" className="shrink-0 capitalize">{t(`admin.analytics.status_${a.status}`)}</Badge>
-          </li>
-        ))}
-    </ul>
-  )
-}

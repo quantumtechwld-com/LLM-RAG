@@ -28,6 +28,7 @@ import {
   incrementEmailOtpAttempts,
   saveEmailOtpCode,
 } from '@repositories/email-otp-code.repository'
+import { getSessionChannel } from '@repositories/session.repository'
 
 const OTP_SESSION_TTL_MS = 30 * 60 * 1000 // 30 minutes
 const EMAIL_OTP_TTL_MS = 10 * 60 * 1000 // 10 minutes
@@ -117,6 +118,10 @@ export async function isOtpVerified(
   countryCode = '351',
 ): Promise<boolean> {
   if (!env.OTP_ENABLED) return true // bypass in dev/test
+
+  // WhatsApp sessions: phone is verified by the Meta/Twilio platform — no OTP needed
+  const channel = await getSessionChannel(sessionId, tenantSlug)
+  if (channel === 'whatsapp') return true
 
   // BUG-FIX (waitlist lookup false-negative): canonicalize to E.164 before comparing —
   // otherwise a session verified with a full international number ("+351912091197")

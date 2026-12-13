@@ -143,6 +143,7 @@ export interface ToolCall {
   tenantSlug: string
   tenantConfig?: TenantConfig
   sessionId?: string
+  channel?: 'web' | 'whatsapp'
 }
 
 // Minimum interface a tenant tools.js module must export

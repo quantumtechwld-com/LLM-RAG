@@ -23,6 +23,8 @@ import {
   paymentAdminRouter,
 } from './routes/payment.route'
 import adminPaymentsRouter from './routes/admin-payments.route'
+import { whatsappRouter } from './routes/whatsapp.route'
+import { contactRouter, contactFormLimiter } from './routes/contact.route'
 import { getActiveLocalSmokeEnvironmentMarker } from '@services/local-smoke-environment.service'
 
 // Strict limit for auth endpoints — prevents brute-force on login/refresh
@@ -90,6 +92,18 @@ const paymentWebhookLimiter = rateLimit({
   },
 })
 
+// WhatsApp webhook — Twilio always uses same IPs; generous limit but separate from chatLimiter
+const whatsappWebhookLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env['NODE_ENV'] === 'test',
+  message: {
+    error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many webhook requests' },
+  },
+})
+
 export function getHelmetOptions(nodeEnv: string): Parameters<typeof helmet>[0] | undefined {
   if (nodeEnv !== 'production') return undefined
 
@@ -124,6 +138,8 @@ export function createApp(): express.Application {
       },
     }),
   )
+  // Twilio webhooks are sent as application/x-www-form-urlencoded
+  app.use(express.urlencoded({ extended: false }))
   app.use(pinoHttp({ logger }))
 
   app.get('/health', generalLimiter, (_req, res) => {
@@ -176,6 +192,9 @@ export function createApp(): express.Application {
   app.use('/payments/:tenant', generalLimiter, asyncRoute(authenticate), paymentAdminRouter)
   // TASK-07: admin payment management routes (list, detail, settle-balance)
   app.use('/admin/:tenant/payments', generalLimiter, asyncRoute(authenticate), adminPaymentsRouter)
+  // WhatsApp bidirectional webhook — no auth (validated via X-Twilio-Signature)
+  app.use('/webhook/whatsapp/:tenant', whatsappWebhookLimiter, whatsappRouter)
+  app.use('/contact', contactFormLimiter, contactRouter)
 
   app.use((_req: Request, res: Response, _next: NextFunction) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } })

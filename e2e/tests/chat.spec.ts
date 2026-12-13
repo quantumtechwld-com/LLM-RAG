@@ -17,13 +17,14 @@ test.describe('Chat — Página de chat (estrutural)', () => {
     await injectChatToken(page, TENANT)
     await setupChatMocks(page, TENANT)
     await page.goto(`/${TENANT}`)
-    // Wait for config to load and placeholder to appear
-    await expect(page.getByText('Como posso ajudá-lo?')).toBeVisible({ timeout: 8000 })
+    // New layout: wait for the empty-state heading instead of placeholder text
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 8000 })
   })
 
   test('renderiza displayName e placeholder do tenant', async ({ page }) => {
+    // New layout: displayName in logo header area, heading centred
     await expect(page.getByText('Grupo Saúde Plus — Ana')).toBeVisible()
-    await expect(page.getByText('Como posso ajudá-lo?')).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 
     await expect(page).toHaveScreenshot('chat-empty.png')
   })

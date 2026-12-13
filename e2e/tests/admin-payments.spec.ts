@@ -25,14 +25,14 @@ test.describe('Admin — Tab Pagamentos', () => {
     await expect(page.getByRole('columnheader', { name: 'Estado' })).toBeVisible()
 
     // Fixture data — 3 pagamentos mockados
-    await expect(page.getByText('€50,00')).toBeVisible()
-    await expect(page.getByText('€25,00')).toBeVisible()
-    await expect(page.getByText('€45,00')).toBeVisible()
+    await expect(page.getByText(/^50,00\s*€$/u)).toBeVisible()
+    await expect(page.getByText(/^25,00\s*€$/u).first()).toBeVisible()
+    await expect(page.getByText(/^45,00\s*€$/u)).toBeVisible()
 
     // Status badges
-    await expect(page.locator('[data-slot="badge"]').filter({ hasText: 'paid' })).toBeVisible()
-    await expect(page.locator('[data-slot="badge"]').filter({ hasText: 'pending' })).toBeVisible()
-    await expect(page.locator('[data-slot="badge"]').filter({ hasText: 'failed' })).toBeVisible()
+    await expect(page.locator('[data-slot="badge"]').filter({ hasText: 'paid' }).first()).toBeVisible()
+    await expect(page.locator('[data-slot="badge"]').filter({ hasText: 'pending' }).first()).toBeVisible()
+    await expect(page.locator('[data-slot="badge"]').filter({ hasText: 'failed' }).first()).toBeVisible()
 
     await expect(page).toHaveScreenshot('tab-pagamentos.png')
   })
@@ -47,17 +47,21 @@ test.describe('Admin — Tab Pagamentos', () => {
     await page.getByRole('button', { name: 'Pagamentos' }).click()
 
     // pay-004 is a paid deposit — button should be visible
-    await expect(page.getByRole('button', { name: 'Marcar como liquidado' })).toBeVisible()
+    const settleButton = page.getByRole('button', { name: 'Marcar como liquidado', exact: true })
+    await expect(settleButton).toHaveCount(1)
+    await expect(settleButton).toBeVisible()
 
     // Click the trigger button to open the AlertDialog
-    await page.getByRole('button', { name: 'Marcar como liquidado' }).click()
+    await settleButton.click()
 
     // AlertDialog should appear with confirmation text
-    await expect(page.getByText('Confirmar liquidação')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Confirmar liquidação' })).toBeVisible()
     await expect(page.getByText('Confirma que o saldo em dívida')).toBeVisible()
 
     // Confirm the action
-    await page.getByRole('button', { name: 'Confirmar liquidação' }).click()
+    const confirmButton = page.getByRole('alertdialog').locator('[data-slot="button"]').filter({ hasText: 'Confirmar liquidação' })
+    await expect(confirmButton).toHaveCount(1)
+    await confirmButton.click()
 
     // After settle, the success message should appear
     await expect(page.getByText('Saldo marcado como liquidado.')).toBeVisible({ timeout: 5000 })
