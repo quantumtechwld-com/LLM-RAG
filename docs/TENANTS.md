@@ -251,7 +251,38 @@ A tabela de preços pode ser editada pelo admin web e é re-ingerida automaticam
 
 ---
 
-## Criar um novo tenant — passo a passo
+## Provisionamento básico local
+
+Na branch `feat/whatsapp-audio`, o comando abaixo cria a configuração do tenant em `CONFIGS_DIR`,
+uma pasta `docs/` vazia e um catálogo operacional vazio no MongoDB. **Esta implementação é local e
+ainda não foi implantada em produção.**
+
+Execute a partir da pasta `server`, com `.env` configurado e MongoDB acessível:
+
+```bash
+npm run tenant:provision -- \
+  --slug clinica-br \
+  --display-name "Clínica Brasil" \
+  --currency BRL \
+  --locale pt-BR \
+  --phone-country-code 55
+```
+
+Todos os cinco argumentos são obrigatórios. A moeda deve ser suportada por `Intl` (ISO-4217); locale
+e código telefónico são explícitos para evitar aplicar formatos e prefixos de outro país.
+
+O provisionador **não** cria credenciais, utilizadores, unidades, especialidades, profissionais,
+serviços, ofertas ou documentos RAG, e não ativa pagamentos (`payment.enabled=false`). O Admin
+permite criar ofertas apenas quando as entidades correspondentes já existem no catálogo. Portanto,
+este comando é uma base técnica, não um onboarding comercial pronto para clientes.
+
+As ofertas são geridas em `/knowledge/:tenant/catalog/offers` por `knowledge_manager` ou role
+superior. A API valida as referências no catálogo do mesmo tenant; desativar uma oferta também
+cancela entradas pendentes/notificadas da waitlist relacionadas. O preço é apresentado conforme
+`payment.currency` (ou EUR quando não definido) e `ui.locale`; moeda configurada inválida é erro,
+nunca fallback silencioso.
+
+## Criar um novo tenant — processo manual completo
 
 ```bash
 # 1. Criar estrutura de directorias

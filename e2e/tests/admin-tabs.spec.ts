@@ -138,6 +138,15 @@ test.describe('Admin — Dashboard tabs', () => {
     await expect(page).toHaveScreenshot('tab-conhecimento-fontes.png')
   })
 
+  test('tab Conhecimento — Catálogo mostra ofertas na moeda do tenant', async ({ page }) => {
+    await page.getByRole('button', { name: 'Base de Conhecimento' }).click()
+    await page.getByRole('button', { name: 'Catálogo' }).click()
+
+    await expect(page.getByText('Ofertas de serviços')).toBeVisible()
+    await expect(page.getByText('Primeira consulta')).toBeVisible()
+    await expect(page.getByText(/150,00/)).toBeVisible()
+  })
+
   // ── Tab: Pacientes ──────────────────────────────────────────────────────────
 
   test('tab Pacientes — lista carrega e botão GDPR visível', async ({ page }) => {

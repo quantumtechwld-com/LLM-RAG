@@ -124,9 +124,45 @@ export interface TenantPaymentConfig {
     mode: 'percent' | 'fixed'  // percent: 0-100; fixed: value in cents
     value: number
   }
+
   stripe?: {
     amountIncludesIof?: 'never' | 'always'  // Pix IOF handling for non-BR accounts
   }
+
+}
+
+export interface ManagedCatalogOffer {
+  id: string
+  unitId: string
+  specialtyId: string
+  professionalId: string
+  serviceId: string
+  priceCents: number
+  eligibilityRequired: boolean
+  returnEligibilityRole: 'none' | 'qualifying_origin' | 'eligible_return'
+  active: boolean
+}
+
+export interface ManagedCatalogEntity {
+  id: string
+  name: string
+  active: boolean
+}
+
+export interface ManagedCatalogProfessional extends ManagedCatalogEntity {
+  specialtyId: string
+  unitIds: string[]
+}
+
+export interface CatalogOffersResponse {
+  tenant: string
+  offers: ManagedCatalogOffer[]
+  units: ManagedCatalogEntity[]
+  specialties: ManagedCatalogEntity[]
+  professionals: ManagedCatalogProfessional[]
+  services: ManagedCatalogEntity[]
+  currency: string
+  locale: string
 }
 
 // ─── Tool Contract ─────────────────────────────────────────────────────────────

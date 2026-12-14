@@ -9,7 +9,7 @@ import type { TenantConfig } from '@shared/types'
 const cache = new Map<string, TenantConfig>()
 const TenantSlugSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 
-const TenantConfigSchema = z.object({
+export const TenantConfigSchema = z.object({
   slug: z.string().min(1),
   persona: z.object({
     name: z.string().min(1),

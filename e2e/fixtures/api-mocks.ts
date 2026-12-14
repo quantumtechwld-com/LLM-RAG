@@ -133,6 +133,51 @@ export async function setupAdminMocks(page: Page, tenant: string): Promise<void>
     return route.fulfill({ status: 200, json: { rows: mockPriceTable, ragChunks: 3 } })
   })
 
+  // Operational catalog offers
+  await page.route(`**/knowledge/${t}/catalog/specialties`, (route) =>
+    route.fulfill({
+      status: 200,
+      json: {
+        tenant: t,
+        specialties: [{ id: 'specialty-cardio', name: 'Cardiologia', active: true }],
+      },
+    }),
+  )
+  await page.route(`**/knowledge/${t}/catalog/offers`, (route) =>
+    route.fulfill({
+      status: 200,
+      json: {
+        tenant: t,
+        offers: [{
+          id: 'offer-cardio-first',
+          unitId: 'unit-main',
+          specialtyId: 'specialty-cardio',
+          professionalId: 'professional-ana',
+          serviceId: 'service-first',
+          priceCents: 15000,
+          eligibilityRequired: false,
+          returnEligibilityRole: 'none',
+          active: true,
+        }],
+        units: [{ id: 'unit-main', name: 'Unidade Centro', active: true }],
+        specialties: [{ id: 'specialty-cardio', name: 'Cardiologia', active: true }],
+        professionals: [{
+          id: 'professional-ana',
+          name: 'Dra. Ana',
+          specialtyId: 'specialty-cardio',
+          unitIds: ['unit-main'],
+          active: true,
+        }],
+        services: [{ id: 'service-first', name: 'Primeira consulta', active: true }],
+        currency: 'BRL',
+        locale: 'pt-BR',
+      },
+    }),
+  )
+  await page.route(`**/knowledge/${t}/catalog/offers/*`, (route) =>
+    route.fulfill({ status: 200, json: { tenant: t, ok: true } }),
+  )
+
   // Knowledge — docs
   await page.route(`**/knowledge/${t}/docs/drafts**`, (route) =>
     route.fulfill({

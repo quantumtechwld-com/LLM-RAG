@@ -1,10 +1,17 @@
 import type { ICatalogInsuranceCoverage, ICatalogOffer } from '@models/operational-catalog.model'
+import { randomUUID } from 'node:crypto'
+import { AppError, ErrorCode } from '@core/errors'
 import {
   getOperationalCatalog,
+  insertOperationalOffer,
   setOperationalOfferActive,
+  updateOperationalOffer,
+  type OperationalOfferUpdate,
 } from '@repositories/operational-catalog.repository'
 import { cancelWaitlistEntriesForOffer } from '@repositories/waitlist.repository'
 import { isReferenced, isReferencedWithAliases } from '@utils/catalog-text-matcher'
+import { getTenant } from './tenant.service'
+import type { CatalogOffersResponse } from '@shared/types'
 
 export interface ActiveOffer extends ICatalogOffer {
   unitName: string
@@ -50,6 +57,7 @@ export interface EvaluateOperationalResponseOptions {
 // quote lookup fails. Not used for partial matches (those return not-operational or confirmed).
 const OPERATIONAL_FALLBACK =
   'Não tenho confirmação suficiente para responder com segurança. Posso verificar as opções registadas ou encaminhar para validação.'
+const SUPPORTED_CURRENCIES = new Set(Intl.supportedValuesOf('currency'))
 
 const OPERATIONAL_INTENT_PATTERN =
   /\b(preço|preco|valor|custo|disponibilidade|disponível|disponivel|vaga|agendar|marcar|consulta|unidade|especialidade|seguro|convênio|convenio|waitlist|lista de espera)\b/i
@@ -66,8 +74,26 @@ const PROFESSIONAL_INTENT_PATTERN =
 const AVAILABILITY_OR_BOOKING_INTENT_PATTERN =
   /\b(disponibilidade|disponível|disponivel|vaga|agendar|marcar|waitlist|lista de espera)\b/i
 
-function formatEuro(cents: number): string {
-  return new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(cents / 100)
+function formatCurrency(cents: number, currency: string, locale: string): string {
+  return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(cents / 100)
+}
+
+async function getCurrencyAndLocale(tenantSlug: string): Promise<{ currency: string; locale: string }> {
+  const tenant = await getTenant(tenantSlug)
+  if (!tenant.ok) throw tenant.error
+  const currency = tenant.value.payment?.currency ?? 'EUR'
+  if (!SUPPORTED_CURRENCIES.has(currency)) {
+    throw new AppError(
+      ErrorCode.TENANT_CONFIG_INVALID,
+      `Tenant '${tenantSlug}' has an unsupported catalog currency.`,
+      500,
+      { tenantSlug, currency },
+    )
+  }
+  return {
+    currency,
+    locale: tenant.value.ui.locale ?? 'pt-PT',
+  }
 }
 
 export async function evaluateOperationalResponse(
@@ -86,6 +112,8 @@ export async function evaluateOperationalResponse(
   if (!catalog) {
     return { kind: 'not-operational' }
   }
+  const { currency, locale } = await getCurrencyAndLocale(tenantSlug)
+  const formatPrice = (cents: number): string => formatCurrency(cents, currency, locale)
 
   const isAvailabilityOrBookingIntent = AVAILABILITY_OR_BOOKING_INTENT_PATTERN.test(message)
   const deferAvailabilityToTool =
@@ -139,8 +167,8 @@ export async function evaluateOperationalResponse(
       const priceRange =
         minPrice !== null && maxPrice !== null
           ? minPrice === maxPrice
-            ? formatEuro(minPrice)
-            : `${formatEuro(minPrice)}–${formatEuro(maxPrice)}`
+            ? formatPrice(minPrice)
+            : `${formatPrice(minPrice)}–${formatPrice(maxPrice)}`
           : null
 
       return {
@@ -219,8 +247,8 @@ export async function evaluateOperationalResponse(
   let insuranceFact = 'Nenhum seguro foi confirmado para este pedido.'
   if (requestedInsurance) {
     insuranceFact = insurer
-      ? `Seguro parceiro confirmado: ${insuredQuote.insurer?.insurerName}; valor a pagar: ${formatEuro(insuredQuote.patientPriceCents)}.`
-      : `O seguro indicado não é parceiro registado; aplica-se pagamento particular de ${formatEuro(insuredQuote.privatePriceCents)}.`
+    ? `Seguro parceiro confirmado: ${insuredQuote.insurer?.insurerName}; valor a pagar: ${formatPrice(insuredQuote.patientPriceCents)}.`
+    : `O seguro indicado não é parceiro registado; aplica-se pagamento particular de ${formatPrice(insuredQuote.privatePriceCents)}.`
   }
 
   return {
@@ -232,7 +260,7 @@ export async function evaluateOperationalResponse(
       'FATOS OPERACIONAIS CANÔNICOS (autoridade para preço, unidade, especialidade e seguro; NÃO para disponibilidade ou lista de espera):',
       `Oferta ativa: ${quote.offer.id}.`,
       `Unidade: ${quote.offer.unitName}. Especialidade: ${quote.offer.specialtyName}. Profissional: ${quote.offer.professionalName}. Serviço: ${quote.offer.serviceName}.`,
-      `Preço particular: ${formatEuro(quote.privatePriceCents)}.`,
+      `Preço particular: ${formatPrice(quote.privatePriceCents)}.`,
       insuranceFact,
       'A disponibilidade de vagas e a posição em lista de espera só podem vir do resultado das ferramentas de agenda em tempo real; nunca afirme vaga, horário livre ou posição em lista de espera sem esse resultado.',
       'Não confirme fatos operacionais fora destes dados. Documentos RAG podem apenas explicar informações gerais.',
@@ -398,4 +426,153 @@ export async function deactivateOfferAndCancelWaitlist(
 
   const cancelledWaitlistEntries = await cancelWaitlistEntriesForOffer(tenantSlug, offerId)
   return { cancelledWaitlistEntries }
+}
+
+export interface OfferManagementInput {
+  unitId: string
+  specialtyId: string
+  professionalId: string
+  serviceId: string
+  priceCents: number
+  eligibilityRequired: boolean
+  returnEligibilityRole: ICatalogOffer['returnEligibilityRole']
+}
+
+function assertActiveOfferReferences(
+  catalog: NonNullable<Awaited<ReturnType<typeof getOperationalCatalog>>>,
+  input: Pick<OfferManagementInput, 'unitId' | 'specialtyId' | 'professionalId' | 'serviceId'>,
+): void {
+  const unit = catalog.units.find((item) => item.id === input.unitId && item.active)
+  const specialty = catalog.specialties.find(
+    (item) => item.id === input.specialtyId && item.active,
+  )
+  const professional = catalog.professionals.find(
+    (item) =>
+      item.id === input.professionalId &&
+      item.active &&
+      item.specialtyId === input.specialtyId &&
+      item.unitIds.includes(input.unitId),
+  )
+  const service = catalog.services.find((item) => item.id === input.serviceId && item.active)
+  if (!unit || !specialty || !professional || !service) {
+    throw new AppError(
+      ErrorCode.BAD_REQUEST,
+      'A oferta deve referenciar entidades activas e um profissional da unidade e especialidade seleccionadas.',
+      400,
+    )
+  }
+}
+
+function assertUniqueOfferSelection(
+  catalog: NonNullable<Awaited<ReturnType<typeof getOperationalCatalog>>>,
+  selection: Pick<OfferManagementInput, 'unitId' | 'specialtyId' | 'professionalId' | 'serviceId'>,
+  excludedOfferId?: string,
+): void {
+  const duplicate = catalog.offers.some(
+    (offer) =>
+      offer.id !== excludedOfferId &&
+      offer.unitId === selection.unitId &&
+      offer.specialtyId === selection.specialtyId &&
+      offer.professionalId === selection.professionalId &&
+      offer.serviceId === selection.serviceId,
+  )
+  if (duplicate) {
+    throw new AppError(
+      ErrorCode.CONFLICT,
+      'Já existe uma oferta com esta combinação de unidade, especialidade, profissional e serviço.',
+      409,
+    )
+  }
+}
+
+export async function createOperationalOffer(
+  tenantSlug: string,
+  input: OfferManagementInput,
+): Promise<ICatalogOffer> {
+  const catalog = await getOperationalCatalog(tenantSlug)
+  if (!catalog) {
+    throw new AppError(ErrorCode.TENANT_NOT_FOUND, 'Catálogo operacional não encontrado.', 404)
+  }
+  assertActiveOfferReferences(catalog, input)
+  assertUniqueOfferSelection(catalog, input)
+
+  const offer: ICatalogOffer = {
+    id: `offer-${randomUUID()}`,
+    ...input,
+    active: true,
+  }
+  const inserted = await insertOperationalOffer(tenantSlug, offer)
+  if (!inserted) {
+    throw new AppError(
+      ErrorCode.CONFLICT,
+      'Já existe uma oferta com esta combinação de unidade, especialidade, profissional e serviço.',
+      409,
+    )
+  }
+  return offer
+}
+
+export async function updateOperationalOfferDetails(
+  tenantSlug: string,
+  offerId: string,
+  changes: OperationalOfferUpdate,
+): Promise<{ offer: ICatalogOffer; cancelledWaitlistEntries: number }> {
+  const catalog = await getOperationalCatalog(tenantSlug)
+  if (!catalog) {
+    throw new AppError(ErrorCode.TENANT_NOT_FOUND, 'Catálogo operacional não encontrado.', 404)
+  }
+  const current = catalog.offers.find((offer) => offer.id === offerId)
+  if (!current) {
+    throw new AppError(ErrorCode.TENANT_NOT_FOUND, 'Oferta não encontrada.', 404)
+  }
+  const selected = {
+    unitId: changes.unitId ?? current.unitId,
+    specialtyId: changes.specialtyId ?? current.specialtyId,
+    professionalId: changes.professionalId ?? current.professionalId,
+    serviceId: changes.serviceId ?? current.serviceId,
+  }
+  const isDeactivationOnly =
+    changes.active === false && Object.keys(changes).every((key) => key === 'active')
+  if (!isDeactivationOnly) {
+    assertActiveOfferReferences(catalog, selected)
+    assertUniqueOfferSelection(catalog, selected, offerId)
+  }
+
+  const updated = await updateOperationalOffer(
+    tenantSlug,
+    offerId,
+    changes,
+    selected,
+    !isDeactivationOnly,
+  )
+  if (!updated) {
+    throw new AppError(
+      ErrorCode.CONFLICT,
+      'A oferta entrou em conflito com outra oferta ou foi alterada concorrentemente.',
+      409,
+    )
+  }
+  const cancelledWaitlistEntries =
+    changes.active === false
+      ? await cancelWaitlistEntriesForOffer(tenantSlug, offerId)
+      : 0
+  return { offer: updated, cancelledWaitlistEntries }
+}
+
+export async function listManagedOffers(
+  tenantSlug: string,
+): Promise<Omit<CatalogOffersResponse, 'tenant'>> {
+  const [catalog, configuration] = await Promise.all([
+    getOperationalCatalog(tenantSlug),
+    getCurrencyAndLocale(tenantSlug),
+  ])
+  return {
+    offers: catalog?.offers ?? [],
+    units: catalog?.units ?? [],
+    specialties: catalog?.specialties ?? [],
+    professionals: catalog?.professionals ?? [],
+    services: catalog?.services ?? [],
+    currency: configuration.currency,
+    locale: configuration.locale,
+  }
 }

@@ -9,6 +9,7 @@ export enum ErrorCode {
   BAD_REQUEST = 'BAD_REQUEST',
   UNAUTHORIZED = 'UNAUTHORIZED',
   FORBIDDEN = 'FORBIDDEN',
+  CONFLICT = 'CONFLICT',
 }
 
 export class AppError extends Error {

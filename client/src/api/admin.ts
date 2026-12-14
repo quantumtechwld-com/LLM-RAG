@@ -1,4 +1,10 @@
 import { apiFetch } from './http'
+import type {
+  CatalogOffersResponse,
+  ManagedCatalogEntity,
+  ManagedCatalogOffer,
+  ManagedCatalogProfessional,
+} from '@shared/types'
 
 export type AppointmentStatus = 'active' | 'attended' | 'no_show' | 'cancelled' | 'pending_payment'
 export type NoShowRisk = 'low' | 'medium' | 'high'
@@ -224,6 +230,46 @@ export async function setCatalogSpecialtyActive(tenant: string, id: string, acti
     body: JSON.stringify({ active }),
   })
   if (!res.ok) throw new Error(`Erro ao actualizar especialidade: ${res.status}`)
+}
+
+export type CatalogOffer = ManagedCatalogOffer
+export type CatalogEntityOption = ManagedCatalogEntity
+export type CatalogOfferProfessionalOption = ManagedCatalogProfessional
+export type CatalogOfferAdminData = CatalogOffersResponse
+export type ReturnEligibilityRole = CatalogOffer['returnEligibilityRole']
+export type CatalogOfferInput = Omit<CatalogOffer, 'id' | 'active'>
+
+export async function fetchCatalogOffers(tenant: string): Promise<CatalogOfferAdminData> {
+  const res = await apiFetch(tenant, `/api/knowledge/${tenant}/catalog/offers`, 'admin')
+  if (!res.ok) throw new Error(`Erro ao carregar ofertas: ${res.status}`)
+  return (await res.json()) as CatalogOfferAdminData
+}
+
+export async function createCatalogOffer(tenant: string, offer: CatalogOfferInput): Promise<void> {
+  const res = await apiFetch(tenant, `/api/knowledge/${tenant}/catalog/offers`, 'admin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(offer),
+  })
+  if (!res.ok) throw new Error(`Erro ao criar oferta: ${res.status}`)
+}
+
+export async function updateCatalogOffer(
+  tenant: string,
+  id: string,
+  changes: Partial<CatalogOfferInput> | { active: boolean },
+): Promise<void> {
+  const res = await apiFetch(
+    tenant,
+    `/api/knowledge/${tenant}/catalog/offers/${encodeURIComponent(id)}`,
+    'admin',
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(changes),
+    },
+  )
+  if (!res.ok) throw new Error(`Erro ao actualizar oferta: ${res.status}`)
 }
 
 // ─── Knowledge / Documentos ───────────────────────────────────────────────────

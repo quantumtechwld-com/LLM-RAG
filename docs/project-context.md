@@ -1,6 +1,6 @@
 # demo-engine — Context Package
 
-> **Última actualização:** 2026-07-29 | Mantido por: `@knowledge-manager`
+> **Última actualização:** 2026-12-14 | Mantido por: `@knowledge-manager`
 > Este ficheiro é o **ponto de entrada de contexto** para todos os agentes e engenheiros.
 > A contagem de testes abaixo é a **fonte canónica** do projecto — outros documentos (`START-HERE.md`, `FEATURES.md`, `TESTING.md`, `DEPLOYMENT.md`, `STABILIZATION-GAPS.md`) devem referenciar este ficheiro em vez de repetir o número, para evitar desactualização espalhada.
 
@@ -116,13 +116,12 @@ log estruturado (`event: 'origin.rejected'`) para observabilidade. Detalhe compl
 ## Stack de Testes (deve estar verde antes de qualquer commit)
 
 ```bash
-cd server && npx vitest run          # 2026-07-29: 51 ficheiros, 974 testes, 0 falhas (inclui módulo de pagamento)
+cd server && npx vitest run          # 2026-12-14: 59 ficheiros, 1109 testes, 0 falhas
 cd server && npx tsc --noEmit        # 0 erros
 cd client && npx tsc --noEmit        # 0 erros
 npx tsc --project tsconfig.e2e.json --noEmit  # 0 erros E2E
-cd client && npm run build           # ⚠️ 2026-07-25: bloqueado pelo gate `npm audit --audit-level=high`
-                                      # (postcss + react-router, vulnerabilidades pré-existentes,
-                                      # não relacionadas a mudanças recentes — ver secção abaixo)
+cd client && npm run build           # 2026-12-14: EXIT 0; npm audit sem vulnerabilidades
+                                      # Vite mantém aviso de chunk principal > 500 KB
 ```
 
 ---
@@ -282,8 +281,11 @@ Antes de qualquer chamada ao LLM, o guardrail classifica a mensagem e determina 
 - **Catálogo operacional editável via Admin (T1-02/T1-04, 2026-07-20)** — sub-tab "Catálogo" no
   Admin permite activar/desactivar especialidades (`PATCH /knowledge/:tenant/catalog/specialties/:id`),
   engine-level (funciona para qualquer tenant com catálogo persistido, sem hardcode de slug).
-  **Continua pendente**: um provisionador genérico de catálogo (criação/revisão/publicação de
-  novas ofertas) para tenants além do seed fictício `clinica-demo` — ver
+  **Implementação local, não implantada nesta branch:** gestão Admin `GET/POST/PATCH
+  /knowledge/:tenant/catalog/offers` e CLI `npm run tenant:provision`. O CLI cria a config no
+  filesystem e catálogo MongoDB vazio, com pagamentos desligados e sem credenciais. A gestão de
+  ofertas exige entidades já existentes; catálogo-base, conteúdo/ingestão RAG, credenciais e
+  onboarding completo continuam pendentes. Ver [TENANTS.md](TENANTS.md#provisionamento-básico-local),
   [ENGINE.md](ENGINE.md#pendências-conhecidas) e [STABILIZATION-GAPS.md](STABILIZATION-GAPS.md).
 - **Widget embutido para sites externos ("Opção C", 2026-07-20)** — `client/widget/widget.ts`,
   compilado por `npm run build:widget` para `client/dist-widget/widget.js`. **Artefacto

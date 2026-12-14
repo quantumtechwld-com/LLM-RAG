@@ -24,6 +24,11 @@ import {
   setCatalogSpecialtyActive,
   type OperationalCatalog,
 } from '@repositories/operational-catalog.repository'
+import {
+  createOperationalOffer,
+  listManagedOffers,
+  updateOperationalOfferDetails,
+} from '@services/operational-catalog.service'
 import { AuditLogModel } from '@models/audit-log.model'
 import { splitIntoChunks } from '@core/chunker'
 import { scanContent } from '@core/content-scanner'
@@ -420,6 +425,94 @@ const CatalogSpecialtyActiveSchema = z.object({
 })
 
 const catalogRouter = Router({ mergeParams: true })
+
+const CatalogTenantParamsSchema = z.object({
+  tenant: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+})
+const CatalogOfferParamsSchema = CatalogTenantParamsSchema.extend({
+  id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/),
+})
+const ManagedOfferFieldsSchema = z
+  .object({
+    unitId: z.string().min(1).max(100),
+    specialtyId: z.string().min(1).max(100),
+    professionalId: z.string().min(1).max(100),
+    serviceId: z.string().min(1).max(100),
+    priceCents: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    eligibilityRequired: z.boolean(),
+    returnEligibilityRole: z.enum(['none', 'qualifying_origin', 'eligible_return']),
+  })
+  .strict()
+const CreateManagedOfferSchema = ManagedOfferFieldsSchema
+const UpdateManagedOfferSchema = ManagedOfferFieldsSchema.partial()
+  .extend({ active: z.boolean().optional() })
+  .strict()
+  .refine((value) => Object.keys(value).length > 0, 'É necessário indicar pelo menos um campo.')
+
+// GET /knowledge/:tenant/catalog/offers — contrato administrativo estável.
+catalogRouter.get(
+  '/offers',
+  requireRole('knowledge_manager'),
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const params = CatalogTenantParamsSchema.safeParse(req.params)
+    if (!params.success) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Tenant inválido.' } })
+      return
+    }
+    const result = await listManagedOffers(params.data.tenant)
+    res.json({ tenant: params.data.tenant, ...result })
+  }),
+)
+
+catalogRouter.post(
+  '/offers',
+  requireRole('knowledge_manager'),
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const params = CatalogTenantParamsSchema.safeParse(req.params)
+    const body = CreateManagedOfferSchema.safeParse(req.body)
+    if (!params.success || !body.success) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Dados da oferta inválidos.' } })
+      return
+    }
+    const offer = await createOperationalOffer(params.data.tenant, body.data)
+    const actor = resolveActor(res)
+    await writeAuditLog(params.data.tenant, 'catalog_update', 'operational-offer', actor, {
+      action: 'offer_created',
+      offerId: offer.id,
+    })
+    res.status(201).json({ tenant: params.data.tenant, offer })
+  }),
+)
+
+catalogRouter.patch(
+  '/offers/:id',
+  requireRole('knowledge_manager'),
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const params = CatalogOfferParamsSchema.safeParse(req.params)
+    const body = UpdateManagedOfferSchema.safeParse(req.body)
+    if (!params.success || !body.success) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Dados da oferta inválidos.' } })
+      return
+    }
+    const result = await updateOperationalOfferDetails(
+      params.data.tenant,
+      params.data.id,
+      body.data,
+    )
+    const actor = resolveActor(res)
+    await writeAuditLog(params.data.tenant, 'catalog_update', 'operational-offer', actor, {
+      action: body.data.active === undefined ? 'offer_updated' : 'offer_activation_changed',
+      offerId: result.offer.id,
+      active: result.offer.active,
+      cancelledWaitlistEntries: result.cancelledWaitlistEntries,
+    })
+    res.json({
+      tenant: params.data.tenant,
+      offer: result.offer,
+      cancelledWaitlistEntries: result.cancelledWaitlistEntries,
+    })
+  }),
+)
 
 // GET /knowledge/:tenant/catalog/specialties — lista especialidades do catálogo operacional
 catalogRouter.get(

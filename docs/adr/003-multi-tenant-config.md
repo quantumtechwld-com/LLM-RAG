@@ -1,7 +1,7 @@
 # ADR-003 — Multi-Tenant Configuration Strategy
 
 **Date:** 2026-05-30
-**Status:** Accepted
+**Status:** Accepted — filesystem configuration is the current implementation (verified 2026-12-14)
 
 ---
 
@@ -21,7 +21,9 @@ Three strategies were considered:
 
 ## Decision
 
-Use a **filesystem + database mirror** strategy with Zod schema validation on both paths.
+Use **filesystem-only tenant configuration** with Zod schema validation. MongoDB remains the source
+for tenant-scoped operational data such as the operational catalog; it is not a second source for
+`TenantConfig`.
 
 ---
 
@@ -30,40 +32,46 @@ Use a **filesystem + database mirror** strategy with Zod schema validation on bo
 **Development ergonomics**
 During development, adding a new tenant is as simple as creating a directory and a `config.json`. No API calls, no database seeding scripts required. This accelerates iteration and makes the demo setup straightforward.
 
-**Production flexibility**
-In production, the admin API writes configs to MongoDB. The loader checks the database first, so runtime changes (e.g., updating a persona prompt) take effect immediately without a file deployment.
+**Production consistency**
+The same `configs/<slug>/config.json` source is used in development and production. This avoids
+different configuration semantics between environments and keeps tenant configuration changes
+explicitly managed as filesystem changes.
 
 **Config validation at load time**
-Both paths pass through the same Zod schema validation. An invalid config is rejected before any request is processed — it never silently serves a broken tenant. The Zod schema is the single source of truth for the `TenantConfig` type.
+The filesystem config passes through Zod validation. An invalid config is rejected before any
+request is processed — it never silently serves a broken tenant. The Zod schema is the single
+source of truth for the `TenantConfig` type.
 
 **Tenant isolation**
-Each tenant has its own directory (`configs/<slug>/`), its own document namespace in MongoDB (`documents` filtered by `tenantSlug`), and its own conversation history. There is no shared mutable state between tenants.
+Each tenant has its own directory (`configs/<slug>/`), its own document namespace in MongoDB
+(`documents` filtered by `tenantSlug`), and its own conversation history. Operational catalog
+records are separately isolated by `tenantSlug`.
 
 ---
 
 ## Config Loading Order
 
 ```
-1. Query MongoDB tenants collection for { slug }
-2. If found → validate with Zod → return frozen config
-3. If not found → read configs/<slug>/config.json from disk
-4. Validate with Zod → return frozen config
-5. If neither exists → return Result.err(AppError TENANT_NOT_FOUND)
+1. Validate the requested slug against the tenant slug pattern.
+2. Read `configs/<slug>/config.json` from the configured filesystem directory.
+3. Parse JSON and validate it with Zod.
+4. Require `config.slug` to match the requested slug; cache and return the validated config.
+5. If the file is absent or invalid, return a tenant/config error.
 ```
 
 ---
 
 ## Security Considerations
 
-- Tenant slug is validated against `/^[a-z0-9-]{3,50}$/` before any file path is constructed.
-- The resolved file path is checked to ensure it starts with the `CONFIGS_DIR` prefix, preventing path traversal attacks.
-- The config object is frozen with `Object.freeze()` after loading — no route handler or service can mutate it.
+- Tenant slug is validated against `/^[a-z0-9]+(?:-[a-z0-9]+)*$/` before any file path is constructed.
+- The requested slug and `config.slug` are checked; matching `rag.namespace` to the tenant slug is still an operational validation gap.
 
 ---
 
 ## Consequences
 
 - **Positive:** Zero-friction local development — create a directory, add `config.json`, done.
-- **Positive:** Production supports dynamic config updates via admin API without redeployment.
+- **Positive:** Development and production use the same configuration source.
 - **Positive:** Invalid configs fail loudly at load time, not silently at runtime.
-- **Negative:** Two sources of truth require a sync strategy — if a filesystem config and a DB config both exist for the same slug, the DB wins (by load order). This must be documented clearly for operators.
+- **Negative:** Configuration changes require filesystem access and the configured cache must be evicted or the process reloaded before the new config is observed.
+- **Implementation note:** The originally considered database mirror/admin-write path was not implemented and is not the current contract. The local `tenant:provision` command creates a filesystem config plus an empty MongoDB operational catalog; it does not provision credentials, RAG content, or catalog entities and is not deployed.

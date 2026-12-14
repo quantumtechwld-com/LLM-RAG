@@ -439,6 +439,7 @@ function buildAppointmentReservation(
   slotId: string,
   noShowScore: NoShowAssessment,
   quote: OfferQuote,
+  currency: string,
 ) {
   return {
     tenantSlug: input.tenantSlug,
@@ -466,7 +467,7 @@ function buildAppointmentReservation(
       coveragePercent: quote.insurer?.coveragePercent ?? 0,
       coverageCents: quote.coverageCents,
       patientCopaymentCents: quote.patientPriceCents,
-      currency: 'EUR',
+      currency,
       regime: quote.insurer ? ('partner_insurance' as const) : ('private' as const),
       ...(quote.insurer
         ? { insurerId: quote.insurer.insurerId, insurerName: quote.insurer.insurerName }
@@ -686,7 +687,13 @@ async function createReservationRecord(
 
   const paymentConfig = call.tenantConfig?.payment
   const needsPayment = paymentConfig?.enabled && paymentConfig?.mandatory
-  const reservation = buildAppointmentReservation(input, slotId, noShowScore, quote)
+  const reservation = buildAppointmentReservation(
+    input,
+    slotId,
+    noShowScore,
+    quote,
+    call.tenantConfig?.payment?.currency ?? 'EUR',
+  )
 
   try {
     const created = isReturnEligible

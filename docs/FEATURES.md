@@ -1,9 +1,9 @@
 # Features — Inventário Completo
 
-## Estado do sistema (actualizado 2026-07-29)
+## Estado do sistema (actualizado 2026-12-14)
 
 **Stack:** Node.js 20 + TypeScript + Express + MongoDB + React 18 + Vite
-**Testes:** ver contagem actual em [project-context.md](project-context.md) (fonte canónica — confirmado 2026-07-29: 51 ficheiros, 974 testes, 0 falhas)
+**Testes:** ver contagem actual em [project-context.md](project-context.md) (fonte canónica)
 **TypeScript:** 0 erros (server + client)
 **Produção:** `demo.quantumtechwld.com` (HostGator VPS)
 
@@ -259,14 +259,18 @@
 - Taxa de consistência multilíngue: ~95-97%
 - `phoneCountryCode` — OTP responde no country code correcto por tenant
 
-### F22 — Catálogo Operacional Editável via Admin (Tier 1, 2026-07-20)
+### F22 — Gestão de Ofertas e Provisionamento Básico (implementação local)
 | Componente | Ficheiro | Estado |
 |---|---|---|
 | `GET /knowledge/:tenant/catalog/specialties` — lista especialidades do catálogo | `routes/knowledge.route.ts` | ✅ |
 | `PATCH /knowledge/:tenant/catalog/specialties/:id` — activa/desactiva + resincroniza RAG | `routes/knowledge.route.ts` | ✅ |
 | Sub-tab "Catálogo — Especialidades" no Admin (toggle activo/inactivo) | `pages/AdminPage.tsx` | ✅ |
-| Engine-level (funciona para qualquer tenant com catálogo persistido) | — | ✅ |
-| Provisionador genérico de catálogo para tenants novos (criação/revisão/publicação) | — | ❌ pendente — ver [STABILIZATION-GAPS.md](STABILIZATION-GAPS.md) |
+| `GET/POST/PATCH /knowledge/:tenant/catalog/offers` — gestão de ofertas existentes no catálogo | `routes/knowledge.route.ts` | ✅ local |
+| Painel Admin de ofertas, preços e estado activo | `pages/admin/CatalogOffersPanel.tsx` | ✅ local |
+| Formatação de preço por `payment.currency` e `ui.locale` do tenant | `operational-catalog.service.ts` + `agenda.tool.ts` | ✅ local |
+| `npm run tenant:provision` — cria config em filesystem e catálogo MongoDB vazio | `scripts/provision-tenant.ts` | ✅ local |
+| Disponível em produção | — | ❌ Não implantado |
+| Criar unidades, especialidades, profissionais, serviços, conteúdo RAG e credenciais no onboarding | — | ❌ Não incluído; continua manual/pendente |
 
 ### F23 — Widget Embutível para Sites Externos ("Opção C", 2026-07-20)
 | Componente | Ficheiro | Estado |
@@ -412,7 +416,7 @@ Ver [ADR-014](adr/014-whatsapp-audio-processing.md) para a decisão, alternativa
 | Self-Reflection (LLM avalia resposta antes de enviar) | Média | Média | Pré-requisito para Planeamento Dinâmico |
 | Dashboard de queries falhadas RAG | Média | Média | Logs já existem |
 | Human handoff (escalada para agente humano via CometChat) | Média | Alta | Activar quando escalationRate > 5% |
-| Provisionador genérico de tenant (config + catálogo + RAG + credenciais numa operação) | Média | Alta | Ver [ENGINE.md](ENGINE.md#pendências-conhecidas) |
+| Provisionamento completo de tenant (entidades do catálogo + RAG + credenciais + validação operacional) | Média | Alta | O provisionador local cria apenas config e catálogo vazio; ver [TENANTS.md](TENANTS.md#provisionamento-básico-local) |
 
 ---
 

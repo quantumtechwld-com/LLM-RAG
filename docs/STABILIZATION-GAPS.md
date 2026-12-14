@@ -10,7 +10,7 @@ O catálogo de `clinica-demo` é um conjunto de dados fictícios de demonstraç�
 
 ## Validação de Estabilização Concluída
 
-- O Vitest do servidor passou com 693 testes em 40 arquivos (estado 2026-07-17; para a contagem actual, ver [project-context.md](project-context.md), confirmado 2026-07-22: 45 ficheiros, 772 testes).
+- A contagem actual dos testes do servidor está em [project-context.md](project-context.md), fonte canónica.
 - Os typechecks de server, client e E2E passaram, assim como os builds de server e client.
 - O E2E estrutural Playwright passou 17/17 com API mockada, token de fixture em `sessionStorage` e relógio UTC congelado.
 - As fixtures Mongo permanecem isoladas por tenant e sessão durante a execução paralela.
@@ -49,12 +49,11 @@ Os testes atuais cobrem, entre outros, isolamento do catálogo por tenant, rejei
 
 ## Próximos Passos Pendentes
 
-1. **Parcialmente resolvido pelo Tier 1 (2026-07-20):** a desactivação/reactivação de
-   especialidades do catálogo já tem um mecanismo via Admin —
-   `PATCH /knowledge/:tenant/catalog/specialties/:id` + sub-tab "Catálogo" no `AdminPage.tsx`
-   (engine-level, funciona para qualquer tenant com catálogo persistido). **Continua pendente**:
-   um processo genérico de criação/revisão/publicação de **novas** ofertas (o Tier 1 só activa ou
-   desactiva entradas já existentes) e um provisionador de catálogo para tenants completamente
-   novos, além do seed fictício de `clinica-demo` — ver [ENGINE.md](ENGINE.md#pendências-conhecidas).
+1. **Gestão de ofertas e provisionamento básico — implementação local, não implantada:** o Admin
+   permite criar/editar/activar/desactivar ofertas que referenciem entidades já existentes; o
+   provisionador cria config por filesystem e catálogo MongoDB vazio, sem credenciais. Ficam
+   pendentes a criação das entidades-base do catálogo, documentos e ingestão RAG, credenciais e
+   onboarding completo para tenants novos — ver [TENANTS.md](TENANTS.md#provisionamento-básico-local)
+   e [ENGINE.md](ENGINE.md#pendências-conhecidas).
 2. Melhorar a visibilidade administrativa do catálogo, dos snapshots comerciais e das entradas de waitlist marcadas para acompanhamento humano.
 3. Evoluir a waitlist de notificação para um ciclo completo de aceite, expiração e confirmação da vaga, caso seja necessário para a operação.

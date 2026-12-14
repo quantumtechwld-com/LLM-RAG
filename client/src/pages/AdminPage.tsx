@@ -27,6 +27,7 @@ import { useTenantLocale } from '@hooks/useTenantLocale'
 import { AppFooter } from '@components/AppFooter'
 import { LanguageSwitcher } from '@components/LanguageSwitcher'
 import { DashboardTab } from '@pages/admin/dashboard/DashboardTab'
+import { CatalogOffersPanel } from '@pages/admin/CatalogOffersPanel'
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@components/ui/alert'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@components/ui/tooltip'
@@ -465,6 +466,10 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
   const { t } = useTranslation()
   const { locale } = useTenantLocale(tenant)
   const isSuperAdmin = useMemo(() => getStoredAdminRole(tenant) === 'super_admin', [tenant])
+  const canManageCatalog = useMemo(() => {
+    const role = getStoredAdminRole(tenant)
+    return role === 'knowledge_manager' || role === 'super_admin'
+  }, [tenant])
   const navItems = useMemo(
     () => ADMIN_NAV_ITEMS.filter((item) => !SUPER_ADMIN_ONLY_TABS.has(item.key) || isSuperAdmin),
     [isSuperAdmin],
@@ -695,6 +700,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
   }, [tenant, sourcesPage, sourcesLimit])
 
   const loadCatalog = useCallback(async () => {
+    if (!canManageCatalog) return
     setLoading(true)
     setError(null)
     try {
@@ -704,7 +710,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
     } finally {
       setLoading(false)
     }
-  }, [tenant])
+  }, [tenant, canManageCatalog])
 
   const loadAuditLog = useCallback(async () => {
     setLoading(true)
@@ -1951,6 +1957,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
             <div className="flex gap-1 border-b border-gray-100 mb-2">
               {(['prices', 'docs', 'sources', 'catalog'] as const)
                 .filter((s) => !SUPER_ADMIN_ONLY_KNOWLEDGE_SUBS.has(s) || isSuperAdmin)
+                .filter((s) => s !== 'catalog' || canManageCatalog)
                 .map((s) => (
                 <button
                   key={s}
@@ -2414,6 +2421,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
                     ))}
                   </div>
                 )}
+                {canManageCatalog && <CatalogOffersPanel key={tenant} tenant={tenant} />}
               </div>
             )}
           </div>

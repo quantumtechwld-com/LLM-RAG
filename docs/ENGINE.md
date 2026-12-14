@@ -14,7 +14,7 @@ O caminho de identidade esperado é:
 tenantSlug da rota/operação -> configs/<tenantSlug>/config.json -> config.slug e config.rag.namespace
 ```
 
-O carregador atual valida a estrutura do `config.json` com Zod e o RAG usa o namespace declarado em `config.rag.namespace`. A igualdade `tenantSlug == config.slug == rag.namespace` ainda **não é validada automaticamente**; ela é um invariante operacional obrigatório e uma lacuna a fechar antes de tratar o provisionamento como totalmente genérico.
+O carregador atual lê `configs/<slug>/config.json` do filesystem e valida a estrutura com Zod; configuração de tenant não é espelhada nem carregada do MongoDB. O RAG usa o namespace declarado em `config.rag.namespace`. O `config.slug` é validado contra o slug solicitado, mas a igualdade `tenantSlug == config.slug == rag.namespace` ainda **não é validada completamente**; a coerência do namespace continua sendo um invariante operacional obrigatório.
 
 ---
 
@@ -63,7 +63,7 @@ Cada feature deve funcionar para qualquer tenant a partir do `tenantSlug` recebi
 - Configuração: cada tenant tem seu diretório e configuração, carregados pelo slug solicitado.
 
 ### 3. Config-driven com limites explícitos
-Configuração permite declarar persona, parâmetros LLM, namespace RAG, UI, ferramentas e agente. Isso não significa que todo domínio esteja provisionado por arquivo: o catálogo operacional é persistido por tenant e hoje só existe um seed de exemplo para `clinica-demo`. Consulte [STABILIZATION-GAPS.md](STABILIZATION-GAPS.md) para as limitações e próximos passos do catálogo.
+Persona, parâmetros LLM, namespace RAG, UI, ferramentas e agente são declarados no arquivo do tenant. O catálogo operacional, em contraste, é persistido no MongoDB e isolado por `tenantSlug`. Há gestão Admin de ofertas para entidades já existentes e um provisionador básico local que cria uma configuração e um catálogo vazio; não cria as entidades do catálogo, conteúdo RAG ou credenciais. Consulte [TENANTS.md](TENANTS.md#provisionamento-básico-local) e [STABILIZATION-GAPS.md](STABILIZATION-GAPS.md).
 
 ### 4. Streaming-first
 O chat usa Server-Sent Events (SSE) para streaming de tokens em tempo real. Todos os agentes geram resposta via `streamChat()`.
@@ -84,11 +84,11 @@ Se não há chunks relevantes (score < minScore), o agente responde sem contexto
 
 ## Invariantes obrigatórias
 
-1. **Identidade coerente:** para cada tenant provisionado, o slug da operação, `config.slug` e `config.rag.namespace` devem representar o mesmo tenant. A verificação automática dessa igualdade é pendente; até existir, a revisão e o checklist de provisionamento são mandatórios.
+1. **Identidade coerente:** o slug solicitado e `config.slug` devem coincidir; o `rag.namespace` também deve representar o tenant, mas essa igualdade ainda exige validação operacional.
 2. **Persistência isolada:** toda leitura, atualização, exclusão e índice de unicidade de dados tenant-scoped deve considerar `tenantSlug`. Nunca buscar por ID e então assumir que pertence ao tenant da rota.
 3. **Capacidades declarativas:** ferramentas e fluxos opcionais são ativados por configuração/capacidade do tenant. Não introduzir listas de slugs para liberar comportamento.
 4. **Catálogo por tenant:** seleções, elegibilidade, preço, cobertura e disponibilidade operacional usam o catálogo do tenant. O catálogo atual é isolado por `tenantSlug` e os testes cobrem essa separação.
-5. **Seeds de exemplo contidos:** dados fictícios permanecem explícitos e limitados a `clinica-demo`. O script atual rejeita outro slug; não copiar nem adaptar esse seed como se fosse um provisionador genérico.
+5. **Seeds de exemplo contidos:** dados fictícios permanecem explícitos e limitados a `clinica-demo`. O provisionador básico não copia o seed e cria catálogo vazio; não representa provisionamento comercial completo.
 6. **Fallback seguro:** ausência de uma capacidade declarada, de uma oferta válida ou de um catálogo configurado não autoriza o engine a inferir dados, trocar de tenant ou executar ferramenta. O fluxo deve responder sem confirmar o fato e encaminhar para canal/ação humana ou consulta operacional apropriada. Para RAG sem chunks relevantes, a resposta segue sem contexto RAG.
 
 ## Estado dos controles
@@ -104,11 +104,9 @@ Se não há chunks relevantes (score < minScore), o agente responde sem contexto
 ### Pendências conhecidas
 
 - Validar no carregamento/provisionamento que o slug solicitado, `config.slug` e `config.rag.namespace` são coerentes.
-- **Parcialmente resolvido (Tier 1, 2026-07-20):** a desactivação/reactivação de especialidades
-  já existentes no catálogo tem um mecanismo via Admin (`PATCH /knowledge/:tenant/catalog/specialties/:id`,
-  engine-level). **Continua pendente**: um processo genérico de manutenção que inclua também a
-  criação e revisão/publicação de **novas** ofertas para tenants além do seed fictício de `clinica-demo`.
-- Não há provisionador genérico que crie e valide configuração, catálogo, conhecimento RAG e credenciais para qualquer tenant em uma única operação.
+- A criação/edição/activação de ofertas existentes no catálogo já pode ser feita no Admin, com validação tenant-scoped e RBAC. Não há interface para criar unidades, especialidades, profissionais ou serviços; esses dados devem ser provisionados por processo separado.
+- O provisionador `npm run tenant:provision` cria localmente a config em filesystem, pasta `docs/` e catálogo MongoDB vazio, com pagamentos desativados e sem credenciais. **Está nesta branch e não foi implantado.**
+- Continua pendente o onboarding completo e validado de tenant: entidades do catálogo, documentos e ingestão RAG, credenciais e validação automática da identidade entre slug e namespace.
 
 ---
 
@@ -167,14 +165,14 @@ Se não há chunks relevantes (score < minScore), o agente responde sem contexto
 
 ## Provisionamento e manutenção de tenant
 
-Ver [TENANTS.md](TENANTS.md) para o guia complementar. O roteiro abaixo descreve o contrato atual; ele não pressupõe um provisionador genérico.
+Ver [TENANTS.md](TENANTS.md) para o guia complementar e o comando de provisionamento básico local. O checklist abaixo continua necessário para completar o onboarding operacional.
 
 ### Checklist de provisionamento
 
 - [ ] Escolher um slug novo e usá-lo de forma idêntica no diretório, em `config.slug` e em `config.rag.namespace`.
 - [ ] Criar `configs/<slug>/config.json` válido com persona, LLM, RAG, UI e somente as capacidades que o tenant deve expor.
 - [ ] Criar `configs/<slug>/docs/` e adicionar apenas conhecimento do tenant; não misturar documentos de outros tenants.
-- [ ] Provisionar um catálogo operacional próprio quando o tenant usa fluxos operacionais. Não usar o seed de `clinica-demo` como dados reais nem supor que exista seed genérico.
+- [ ] Completar o catálogo operacional com unidades, especialidades, profissionais, serviços e ofertas. O provisionador básico deixa o catálogo vazio; não usar o seed de `clinica-demo` como dados reais.
 - [ ] Ingerir o conhecimento RAG pelo slug e confirmar no resultado o namespace esperado.
 - [ ] Configurar credenciais de acesso de forma segura, quando aplicável, sem registrar hashes ou secrets na documentação ou no repositório.
 - [ ] Executar os gates e os testes de isolamento antes de disponibilizar o tenant.

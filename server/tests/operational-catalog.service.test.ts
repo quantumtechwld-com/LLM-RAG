@@ -1,26 +1,177 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { clinicaDemoCatalog } from '../src/catalogs/clinica-demo.catalog'
 import { OperationalCatalogModel } from '../src/models/operational-catalog.model'
 import { upsertOperationalCatalog } from '../src/repositories/operational-catalog.repository'
 import { WaitlistModel } from '../src/models/waitlist.model'
 import { addToWaitlist } from '../src/repositories/waitlist.repository'
 import {
+  createOperationalOffer,
   deactivateOfferAndCancelWaitlist,
   evaluateOperationalResponse,
   getActiveOffer,
+  listManagedOffers,
   quoteActiveOffer,
+  updateOperationalOfferDetails,
 } from '../src/services/operational-catalog.service'
+import { getTenant } from '../src/services/tenant.service'
+import { ok, err } from '../src/core/result'
+import { AppError, ErrorCode } from '../src/core/errors'
+import type { TenantConfig } from '../../shared/types'
+
+vi.mock('../src/services/tenant.service', () => ({ getTenant: vi.fn() }))
 
 const TENANT = 'catalog-test'
 const OTHER_TENANT = 'catalog-other-test'
 
 beforeEach(async () => {
+  vi.mocked(getTenant).mockResolvedValue(
+    ok({
+      slug: TENANT,
+      persona: { name: 'Bot', systemPrompt: 'test' },
+      llm: { model: 'gpt-4o-mini', temperature: 0, maxTokens: 100 },
+      rag: { topK: 5, namespace: TENANT },
+      ui: { logo: '', primaryColor: '#000000', displayName: 'Bot' },
+    }),
+  )
   await OperationalCatalogModel.deleteMany({ tenantSlug: { $in: [TENANT, OTHER_TENANT] } })
   await WaitlistModel.deleteMany({ tenantSlug: { $in: [TENANT, OTHER_TENANT] } })
-  await upsertOperationalCatalog(TENANT, clinicaDemoCatalog)
+  await upsertOperationalCatalog(TENANT, {
+    ...clinicaDemoCatalog,
+    services: [...clinicaDemoCatalog.services, { id: 'custom-service', name: 'custom', active: true }],
+  })
 })
 
 describe('operational catalog', () => {
+  it('creates an offer with a generated ID and updates editable fields without changing its ID', async () => {
+    const created = await createOperationalOffer(TENANT, {
+      unitId: 'uc',
+      specialtyId: 'psychology',
+      professionalId: 'ines-carvalho',
+      serviceId: 'custom-service',
+      priceCents: 12500,
+      eligibilityRequired: false,
+      returnEligibilityRole: 'none',
+    })
+    expect(created.id).toMatch(/^offer-[0-9a-f-]{36}$/i)
+
+    const updated = await updateOperationalOfferDetails(TENANT, created.id, { priceCents: 13000 })
+    expect(updated.offer).toMatchObject({ id: created.id, priceCents: 13000 })
+  })
+
+  it('rejects duplicate offer tuples on create and update', async () => {
+    await expect(
+      createOperationalOffer(TENANT, {
+        unitId: 'uc',
+        specialtyId: 'dermatology',
+        professionalId: 'miguel-azevedo',
+        serviceId: 'first-consultation',
+        priceCents: 10000,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+      }),
+    ).rejects.toMatchObject({ statusHttp: 409 })
+
+    await expect(
+      updateOperationalOfferDetails(TENANT, 'uc-dermatology-miguel-follow-up', {
+        serviceId: 'first-consultation',
+      }),
+    ).rejects.toMatchObject({ statusHttp: 409 })
+  })
+
+  it('prevents concurrent duplicate tuple creation with tenant-scoped repository filters', async () => {
+    const input = {
+      unitId: 'uc',
+      specialtyId: 'psychology',
+      professionalId: 'ines-carvalho',
+      serviceId: 'custom-service',
+      priceCents: 5000,
+      eligibilityRequired: false,
+      returnEligibilityRole: 'none' as const,
+    }
+    const attempts = await Promise.allSettled([
+      createOperationalOffer(TENANT, input),
+      createOperationalOffer(TENANT, input),
+    ])
+    expect(attempts.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(1)
+    expect(attempts.filter((attempt) => attempt.status === 'rejected')).toHaveLength(1)
+  })
+
+  it('rejects references that are missing, inactive, or do not match professional specialty/unit', async () => {
+    await expect(
+      createOperationalOffer(TENANT, {
+        unitId: 'un',
+        specialtyId: 'dermatology',
+        professionalId: 'miguel-azevedo',
+        serviceId: 'first-consultation',
+        priceCents: 10000,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+      }),
+    ).rejects.toMatchObject({ statusHttp: 400 })
+  })
+
+  it('allows deactivating an offer after a referenced specialty becomes inactive', async () => {
+    await OperationalCatalogModel.updateOne(
+      { tenantSlug: TENANT },
+      { $set: { 'specialties.$[specialty].active': false } },
+      { arrayFilters: [{ 'specialty.id': 'dermatology' }] },
+    ).exec()
+
+    await expect(
+      updateOperationalOfferDetails(TENANT, 'uc-dermatology-miguel-first', { active: false }),
+    ).resolves.toMatchObject({ offer: { active: false } })
+  })
+
+  it('does not expose or update another tenant offer', async () => {
+    const foreign = {
+      ...clinicaDemoCatalog.offers[0]!,
+      id: 'foreign-offer-id',
+    }
+    await upsertOperationalCatalog(OTHER_TENANT, { ...clinicaDemoCatalog, offers: [foreign] })
+
+    await expect(updateOperationalOfferDetails(TENANT, foreign.id, { priceCents: 1 }))
+      .rejects.toMatchObject({ statusHttp: 404 })
+    await expect(listManagedOffers(TENANT)).resolves.toMatchObject({
+      offers: expect.not.arrayContaining([expect.objectContaining({ id: foreign.id })]),
+    })
+  })
+
+  it('returns tenant BRL currency/locale and formats canonical prices without EUR', async () => {
+    const config: TenantConfig = {
+      slug: TENANT,
+      persona: { name: 'Bot', systemPrompt: 'test' },
+      llm: { model: 'gpt-4o-mini', temperature: 0, maxTokens: 100 },
+      rag: { topK: 5, namespace: TENANT },
+      ui: { logo: '', primaryColor: '#000000', displayName: 'Bot', locale: 'pt-BR' },
+      payment: { enabled: false, provider: 'stripe', currency: 'BRL' },
+    }
+    vi.mocked(getTenant).mockResolvedValue(ok(config))
+
+    await expect(listManagedOffers(TENANT)).resolves.toMatchObject({
+      currency: 'BRL',
+      locale: 'pt-BR',
+    })
+
+    const response = await evaluateOperationalResponse(
+      TENANT,
+      'qual o preço na unidade uc da dermatology com miguel-azevedo para first-consultation?',
+    )
+    expect(response.kind).toBe('confirmed')
+    if (response.kind === 'confirmed') {
+      expect(response.context).toContain('R$')
+      expect(response.context).not.toContain('€')
+    }
+  })
+
+  it('surfaces an unavailable tenant config instead of silently formatting prices as EUR', async () => {
+    vi.mocked(getTenant).mockResolvedValue(
+      err(new AppError(ErrorCode.TENANT_CONFIG_INVALID, 'config missing', 500)),
+    )
+    await expect(listManagedOffers(TENANT)).rejects.toMatchObject({
+      code: ErrorCode.TENANT_CONFIG_INVALID,
+    })
+  })
+
   it('isolates catalog offers by tenantSlug', async () => {
     await upsertOperationalCatalog(OTHER_TENANT, {
       ...clinicaDemoCatalog,
@@ -122,6 +273,34 @@ describe('operational catalog', () => {
 
     const entry = await WaitlistModel.findById(entryId).lean().exec()
     expect(entry).toMatchObject({ status: 'cancelled', humanFollowUpRequired: true })
+  })
+
+  it('cancels waitlist entries when an offer is deactivated through the management update service', async () => {
+    const offerId = 'uc-dermatology-miguel-first'
+    const entryId = await addToWaitlist({
+      tenantSlug: TENANT,
+      paciente: 'Contacto Humano',
+      telefone: '+351900000002',
+      offer: {
+        offerId,
+        unitId: 'uc',
+        specialtyId: 'dermatology',
+        professionalId: 'miguel-azevedo',
+        serviceId: 'first-consultation',
+      },
+      acceptAnyEligibleUnit: true,
+    })
+
+    await expect(
+      updateOperationalOfferDetails(TENANT, offerId, { active: false }),
+    ).resolves.toMatchObject({
+      offer: { active: false },
+      cancelledWaitlistEntries: 1,
+    })
+    await expect(WaitlistModel.findById(entryId).lean().exec()).resolves.toMatchObject({
+      status: 'cancelled',
+      humanFollowUpRequired: true,
+    })
   })
 })
 

@@ -15,6 +15,7 @@
     "ingest:docs": "tsx scripts/ingest-docs.ts",
     "seed:catalog": "tsx scripts/seed-operational-catalog.ts",
     "tenant:secret": "tsx scripts/create-secret.ts",
+    "tenant:provision": "tsx scripts/provision-tenant.ts",
     "admin:create-user": "tsx scripts/create-admin-user.ts",
     "eval:rag": "tsx scripts/eval-rag.ts",
     "smoke:otp:real": "tsx scripts/real-otp-smoke.ts",

@@ -1,9 +1,16 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import { ChunkModel } from '../src/models/chunk.model'
 import { AuditLogModel } from '../src/models/audit-log.model'
 import { PriceTableModel } from '../src/models/price-table.model'
 import { OperationalCatalogModel } from '../src/models/operational-catalog.model'
+import { clinicaDemoCatalog } from '../src/catalogs/clinica-demo.catalog'
+import { upsertOperationalCatalog } from '../src/repositories/operational-catalog.repository'
+import { generateTokens } from '../src/services/auth.service'
+import { evictTenantCache } from '../src/services/tenant.service'
+import { env } from '../src/env'
 
 // ── Mock OpenAI before any app import ────────────────────────────────────────
 
@@ -21,6 +28,37 @@ import { createApp } from '../src/app'
 const app = createApp()
 const TENANT = 'cmp'  // isolated namespace — chat.route.test.ts uses 'demo'
 const NS     = TENANT
+const OFFERS_TENANT = 'managed-offers-api-test'
+const OTHER_OFFERS_TENANT = 'managed-offers-other-test'
+const offersTenantDirectory = path.join(env.CONFIGS_DIR, OFFERS_TENANT)
+
+beforeAll(async () => {
+  await mkdir(offersTenantDirectory, { recursive: true })
+  await writeFile(
+    path.join(offersTenantDirectory, 'config.json'),
+    JSON.stringify({
+      slug: OFFERS_TENANT,
+      persona: { name: 'Offers test', systemPrompt: 'test' },
+      llm: { model: 'gpt-4o-mini', temperature: 0, maxTokens: 100 },
+      rag: { topK: 5, namespace: OFFERS_TENANT },
+      ui: {
+        logo: '',
+        primaryColor: '#000000',
+        displayName: 'Offers test',
+        locale: 'pt-BR',
+      },
+      payment: { enabled: false, provider: 'stripe', currency: 'BRL' },
+      secretHash: 'test-only-auth-required',
+    }),
+    'utf-8',
+  )
+  evictTenantCache(OFFERS_TENANT)
+})
+
+afterAll(async () => {
+  evictTenantCache(OFFERS_TENANT)
+  await rm(offersTenantDirectory, { recursive: true, force: true })
+})
 
 function makeEmbedding(): number[] {
   const v = new Array(1536).fill(0) as number[]
@@ -37,6 +75,144 @@ beforeEach(async () => {
   ])
   mockEmbeddingsCreate.mockReset()
   mockEmbeddingsCreate.mockResolvedValue({ data: [{ embedding: makeEmbedding() }] })
+})
+
+describe('GET/POST/PATCH /knowledge/:tenant/catalog/offers', () => {
+  beforeEach(async () => {
+    await OperationalCatalogModel.deleteMany({
+      tenantSlug: { $in: [OFFERS_TENANT, OTHER_OFFERS_TENANT] },
+    })
+    await upsertOperationalCatalog(OFFERS_TENANT, {
+      ...clinicaDemoCatalog,
+      services: [...clinicaDemoCatalog.services, { id: 'custom-service', name: 'custom', active: true }],
+    })
+    await upsertOperationalCatalog(OTHER_OFFERS_TENANT, {
+      ...clinicaDemoCatalog,
+      offers: [{ ...clinicaDemoCatalog.offers[0]!, id: 'foreign-offer' }],
+    })
+  })
+
+  const knowledgeManagerToken = (): string =>
+    generateTokens(OFFERS_TENANT, 'knowledge_manager').accessToken
+
+  it('returns the stable list contract including configured currency and locale', async () => {
+    const response = await request(app)
+      .get(`/knowledge/${OFFERS_TENANT}/catalog/offers`)
+      .set('Authorization', `Bearer ${knowledgeManagerToken()}`)
+
+    expect(response.status).toBe(200)
+    expect(response.body).toMatchObject({
+      tenant: OFFERS_TENANT,
+      currency: 'BRL',
+      locale: 'pt-BR',
+      offers: expect.any(Array),
+      units: expect.any(Array),
+      specialties: expect.any(Array),
+      professionals: expect.any(Array),
+      services: expect.any(Array),
+    })
+  })
+
+  it('creates and updates an offer, while rejecting edits to its ID', async () => {
+    const token = knowledgeManagerToken()
+    const created = await request(app)
+      .post(`/knowledge/${OFFERS_TENANT}/catalog/offers`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        unitId: 'uc',
+        specialtyId: 'psychology',
+        professionalId: 'ines-carvalho',
+        serviceId: 'custom-service',
+        priceCents: 12500,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+      })
+
+    expect(created.status).toBe(201)
+    expect(created.body.offer.id).toMatch(/^offer-[0-9a-f-]{36}$/i)
+
+    const updated = await request(app)
+      .patch(`/knowledge/${OFFERS_TENANT}/catalog/offers/${created.body.offer.id as string}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ priceCents: 13000 })
+    expect(updated.status).toBe(200)
+    expect(updated.body.offer).toMatchObject({
+      id: created.body.offer.id,
+      priceCents: 13000,
+    })
+    await expect(
+      AuditLogModel.countDocuments({
+        tenant: OFFERS_TENANT,
+        source: 'operational-offer',
+      }),
+    ).resolves.toBe(2)
+
+    const attemptedIdEdit = await request(app)
+      .patch(`/knowledge/${OFFERS_TENANT}/catalog/offers/${created.body.offer.id as string}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ id: 'another-id' })
+    expect(attemptedIdEdit.status).toBe(400)
+  })
+
+  it('rejects invalid/inactive or cross-tenant catalog references', async () => {
+    const token = knowledgeManagerToken()
+    const invalidReference = await request(app)
+      .post(`/knowledge/${OFFERS_TENANT}/catalog/offers`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        unitId: 'un',
+        specialtyId: 'dermatology',
+        professionalId: 'miguel-azevedo',
+        serviceId: 'first-consultation',
+        priceCents: 10000,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+      })
+    expect(invalidReference.status).toBe(400)
+
+    const duplicateTuple = await request(app)
+      .post(`/knowledge/${OFFERS_TENANT}/catalog/offers`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        unitId: 'uc',
+        specialtyId: 'dermatology',
+        professionalId: 'miguel-azevedo',
+        serviceId: 'first-consultation',
+        priceCents: 10000,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+      })
+    expect(duplicateTuple.status).toBe(409)
+
+    const collidingUpdate = await request(app)
+      .patch(
+        `/knowledge/${OFFERS_TENANT}/catalog/offers/uc-dermatology-miguel-follow-up`,
+      )
+      .set('Authorization', `Bearer ${token}`)
+      .send({ serviceId: 'first-consultation' })
+    expect(collidingUpdate.status).toBe(409)
+
+    const foreignOffer = await request(app)
+      .patch(`/knowledge/${OFFERS_TENANT}/catalog/offers/foreign-offer`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ active: false })
+    expect(foreignOffer.status).toBe(404)
+  })
+
+  it('requires knowledge_manager or a higher role for offer management', async () => {
+    const editorToken = generateTokens(OFFERS_TENANT, 'tenant_editor').accessToken
+    const adminToken = generateTokens(OFFERS_TENANT, 'super_admin').accessToken
+
+    const editorResponse = await request(app)
+      .get(`/knowledge/${OFFERS_TENANT}/catalog/offers`)
+      .set('Authorization', `Bearer ${editorToken}`)
+    expect(editorResponse.status).toBe(403)
+
+    const adminResponse = await request(app)
+      .get(`/knowledge/${OFFERS_TENANT}/catalog/offers`)
+      .set('Authorization', `Bearer ${adminToken}`)
+    expect(adminResponse.status).toBe(200)
+  })
 })
 
 // ─── GET /knowledge/:tenant/prices ───────────────────────────────────────────

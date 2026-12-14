@@ -154,13 +154,24 @@ import type { ToolCall } from '../src/../../shared/types'
 
 const TENANT = 'test-tenant'
 const SESSION = 'session-abc'
-function call(fn: string, args: Record<string, unknown> = {}, sessionId?: string): ToolCall {
+function call(
+  fn: string,
+  args: Record<string, unknown> = {},
+  sessionId?: string,
+  tenantConfig?: ToolCall['tenantConfig'],
+): ToolCall {
   const offerSelection = fn === 'reservar_consulta' || fn === 'entrar_na_fila'
     ? { unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo', serviceId: 'first-consultation' }
     : fn === 'buscar_disponibilidade'
       ? { professionalId: 'miguel-azevedo' }
       : {}
-  return { function: fn, arguments: { ...offerSelection, ...args }, tenantSlug: TENANT, sessionId }
+  return {
+    function: fn,
+    arguments: { ...offerSelection, ...args },
+    tenantSlug: TENANT,
+    sessionId,
+    ...(tenantConfig ? { tenantConfig } : {}),
+  }
 }
 
 beforeEach(() => {
@@ -494,6 +505,59 @@ describe('reservar_consulta', () => {
         patientCopaymentCents: 2850, currency: 'EUR', regime: 'partner_insurance',
       }),
     }))
+  })
+
+  it('stores the configured BRL currency in the booking commercial snapshot while payment is disabled', async () => {
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-brl', shortCode: 'appt-brl' })
+    mockQuoteActiveOfferBySelection.mockResolvedValueOnce({
+      offer: {
+        id: 'uc-dermatology-miguel-first',
+        unitId: 'uc',
+        specialtyId: 'dermatology',
+        professionalId: 'miguel-azevedo',
+        serviceId: 'first-consultation',
+        unitName: 'Unidade Centro',
+        specialtyName: 'Dermatologia',
+        professionalName: 'Dr Miguel Azevedo',
+        serviceName: 'primeira consulta',
+        priceCents: 9500,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+        active: true,
+      },
+      insurer: null,
+      privatePriceCents: 9500,
+      coverageCents: 0,
+      patientPriceCents: 9500,
+    })
+
+    await agendaTool.handler(
+      call(
+        'reservar_consulta',
+        { paciente: 'Paciente BRL', data: '2026-07-08', hora: '10:00' },
+        undefined,
+        {
+          slug: TENANT,
+          persona: { name: 'Bot', systemPrompt: 'test' },
+          llm: { model: 'gpt-4o-mini', temperature: 0, maxTokens: 100 },
+          rag: { topK: 5, namespace: TENANT },
+          ui: { logo: '', primaryColor: '#000000', displayName: 'Bot', locale: 'pt-BR' },
+          payment: { enabled: false, provider: 'stripe', currency: 'BRL' },
+        },
+      ),
+    )
+
+    expect(mockCreateAppointment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        commercialSnapshot: expect.objectContaining({
+          privatePriceCents: 9500,
+          patientCopaymentCents: 9500,
+          currency: 'BRL',
+        }),
+      }),
+    )
   })
 
   it('returns an error when the slot is already booked', async () => {
