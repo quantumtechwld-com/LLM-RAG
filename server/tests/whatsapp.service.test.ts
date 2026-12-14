@@ -10,6 +10,7 @@ const mockRouteMessage = vi.hoisted(() => vi.fn())
 const mockGetHistory = vi.hoisted(() => vi.fn())
 const mockAppendMessage = vi.hoisted(() => vi.fn())
 const mockFindOrCreate = vi.hoisted(() => vi.fn())
+const mockTranscribeWhatsAppAudio = vi.hoisted(() => vi.fn())
 const mockLogWarn = vi.hoisted(() => vi.fn())
 const mockLogError = vi.hoisted(() => vi.fn())
 const mockLogInfo = vi.hoisted(() => vi.fn())
@@ -26,6 +27,9 @@ vi.mock('../src/repositories/session.repository', () => ({
   getHistory: mockGetHistory,
   appendMessage: mockAppendMessage,
   findOrCreateWhatsAppSession: mockFindOrCreate,
+}))
+vi.mock('../src/services/whatsapp-audio.service', () => ({
+  transcribeWhatsAppAudio: mockTranscribeWhatsAppAudio,
 }))
 vi.mock('../src/logger', () => ({
   logger: { warn: mockLogWarn, error: mockLogError, info: mockLogInfo, debug: vi.fn() },
@@ -84,15 +88,18 @@ describe('processWhatsAppMessage', () => {
     expect(mockLogWarn).toHaveBeenCalled()
   })
 
-  it('ignora mensagem duplicada (idempotência)', async () => {
+  it('processa o mesmo Body novamente quando o MessageSid é diferente', async () => {
     mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
     mockGetHistory.mockResolvedValue([{ role: 'user', content: 'Olá' }])
+    mockStreamChat.mockResolvedValue({ ok: true, value: makeGenerator(['Resposta nova']) })
 
-    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Olá', 'MM-003')
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Olá', 'MM-003-DIFFERENT-SID')
 
-    expect(mockStreamChat).not.toHaveBeenCalled()
-    expect(mockMessagesCreate).not.toHaveBeenCalled()
-    expect(mockLogInfo).toHaveBeenCalledWith(expect.anything(), expect.stringContaining('Duplicate'))
+    expect(mockStreamChat).toHaveBeenCalled()
+    expect(mockMessagesCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ body: 'Resposta nova' }),
+    )
+    expect(mockAppendMessage).toHaveBeenCalledTimes(2)
   })
 
   it('usa routeMessage quando agent.enabled=true', async () => {
@@ -151,5 +158,79 @@ describe('processWhatsAppMessage', () => {
 
     expect(mockAppendMessage).not.toHaveBeenCalled()
     expect(mockMessagesCreate).not.toHaveBeenCalled()
+  })
+
+  it('combina Body e transcrição de áudio antes de enviar ao pipeline conversacional', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    mockTranscribeWhatsAppAudio.mockResolvedValue('na próxima semana')
+    mockStreamChat.mockResolvedValue({ ok: true, value: makeGenerator(['Vou verificar.']) })
+
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Quero consulta', 'MM-AUDIO-1', {
+      numMedia: 1,
+      items: [{ url: 'https://api.twilio.com/media/ME-audio-1', contentType: 'audio/ogg' }],
+    })
+
+    expect(mockTranscribeWhatsAppAudio).toHaveBeenCalledWith(
+      'https://api.twilio.com/media/ME-audio-1',
+      'audio/ogg',
+    )
+    expect(mockStreamChat.mock.calls[0]?.[0]).toContainEqual({
+      role: 'user',
+      content: 'Quero consulta\nna próxima semana',
+    })
+  })
+
+  it.each([
+    {
+      label: 'mídia não suportada',
+      media: {
+        numMedia: 1,
+        items: [{ url: 'https://api.twilio.com/media/ME-file', contentType: 'application/pdf' }],
+      },
+    },
+    {
+      label: 'mais de uma mídia',
+      media: {
+        numMedia: 2,
+        items: [
+          { url: 'https://api.twilio.com/media/ME-a', contentType: 'audio/ogg' },
+          { url: 'https://api.twilio.com/media/ME-b', contentType: 'audio/mpeg' },
+        ],
+      },
+    },
+  ])('pede mensagem de texto quando há $label sem Body', async ({ media }) => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    mockTranscribeWhatsAppAudio.mockResolvedValue('não deve ser usado')
+
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', '', 'MM-AUDIO-FALLBACK', media)
+
+    expect(mockTranscribeWhatsAppAudio).not.toHaveBeenCalled()
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(mockMessagesCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringMatching(/texto/i) }),
+    )
+  })
+
+  it.each([
+    ['falha no download ou Whisper', new Error('áudio indisponível')],
+    ['transcrição vazia', '   '],
+    ['limite de concorrência atingido', new Error('limite de concorrência de áudio atingido')],
+  ])('pede mensagem de texto quando ocorre %s', async (_label, transcription) => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    if (transcription instanceof Error) {
+      mockTranscribeWhatsAppAudio.mockRejectedValue(transcription)
+    } else {
+      mockTranscribeWhatsAppAudio.mockResolvedValue(transcription)
+    }
+
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', '', 'MM-AUDIO-EMPTY', {
+      numMedia: 1,
+      items: [{ url: 'https://api.twilio.com/media/ME-silent', contentType: 'audio/ogg' }],
+    })
+
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(mockMessagesCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringMatching(/texto/i) }),
+    )
   })
 })

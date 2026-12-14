@@ -368,6 +368,38 @@ search/reranking, RAG eval) mapeado como plano pendente em
 
 **Feature off por defeito** — activada por tenant via `config.payment.enabled = true`. Nenhum tenant activo actualmente. Sprint 2 pendente: Admin UI de pagamentos, `consultar_minhas_consultas` com `pending_payment`, activação do tenant `cmp`.
 
+### F30 — Conversação WhatsApp por texto e áudio (2026-12-14)
+
+**Estado:** suporte de texto existente e processamento de áudio aprovado/disponível apenas na
+worktree local `feat/whatsapp-audio`. **O WhatsApp continua desactivado em produção; esta
+implementação local não equivale a deploy nem a autorização para o activar.**
+
+| Capacidade / limite | Comportamento |
+|---|---|
+| Conversação por texto | Mensagens WhatsApp seguem o pipeline conversacional do tenant. |
+| Áudio recebido | Um áudio por mensagem; MIME permitido: `audio/ogg`, `audio/mpeg`, `audio/mp4`, `audio/wav` ou `audio/webm`. |
+| Tamanho | Máximo de **5.000.000 bytes** por áudio. |
+| Transcrição | O áudio é enviado ao Whisper para transcrição; quando a mensagem também contém texto, ambos são combinados como um único turno textual do utilizador. |
+| Download protegido | Aceita apenas um redirect HTTP **307**, para os hosts exactos `media.twiliocdn.com` ou `s3-external-1.amazonaws.com`; o header `Authorization` é removido no redirect. Timeout total: **10 segundos**. |
+| Concorrência | Até **4** processamentos de áudio simultâneos; não há fila. Uma operação acima do limite falha imediatamente. |
+| Idempotência | Deduplicação pela combinação de tenant e `MessageSid`, com TTL de **7 dias**. |
+| Fallback | Se o áudio não puder ser processado, pedir ao utilizador que envie a mensagem por texto; não inventar uma transcrição. |
+| Armazenamento | Os bytes do áudio não são persistidos localmente. A transcrição, combinada com o texto quando aplicável, é conteúdo textual da conversa e pode ser guardada no histórico de sessão existente. |
+
+**Confiabilidade (trade-off aprovado):** o receipt de idempotência é gravado antes do ACK, mas o
+trabalho é agendado em `setImmediate`, sem outbox ou worker durável. Se o processo cair após o ACK,
+uma redelivery será deduplicada e a mensagem pode ficar sem processamento até o receipt expirar
+(7 dias). O fluxo é best-effort, não exactly-once nem durável; recuperação automática está fora do
+escopo actual.
+
+**Dados pessoais e revisão legal:** áudio e transcrição podem conter dados pessoais e,
+dependendo do conteúdo, dados de saúde potencialmente abrangidos pelo Art. 9 do RGPD/GDPR.
+Enviar áudio/transcrição para a OpenAI depende de base legal, consentimento e termos de
+tratamento/subprocessamento já aprovados pelo responsável pelo tratamento. A implementação
+técnica não comprova automaticamente conformidade GDPR nem substitui essa aprovação.
+
+Ver [ADR-014](adr/014-whatsapp-audio-processing.md) para a decisão, alternativas e trade-offs.
+
 ---
 
 ## Features em desenvolvimento / backlog
@@ -400,3 +432,4 @@ search/reranking, RAG eval) mapeado como plano pendente em
 | [010](adr/010-dashboard-architecture.md) | Dashboard admin padrão (Recharts + TanStack Table + sidebar + widgets config-driven) | Extensível engine-level sem reescrever para Next.js |
 | [011](adr/011-google-calendar-per-professional.md) | Google Calendar por profissional via OAuth2, sincronização best-effort | Cada profissional usa o calendário que já conhece, sem ponto único de falha |
 | [012](adr/012-payment-provider-adapter.md) | Pagamento via Payment Provider Adapter (registry por tenant, multi-PSP, multi-país) | Novo tenant/país custa só um adapter, nunca reescrita do motor; reembolso já modelado sem migração futura |
+| [014](adr/014-whatsapp-audio-processing.md) | Processamento efémero de áudio WhatsApp com transcrição e controlos de download | Adiciona entrada por áudio sem persistir ficheiros locais; permanece desligado em produção até decisão e aprovação operacional/legal |

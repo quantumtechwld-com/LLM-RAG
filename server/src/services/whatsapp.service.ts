@@ -14,12 +14,19 @@ import {
   findOrCreateWhatsAppSession,
 } from '@repositories/session.repository'
 import { toE164 } from '@services/otp.service'
+import { transcribeWhatsAppAudio } from '@services/whatsapp-audio.service'
+import type { WhatsAppInboundMedia } from '@services/whatsapp-audio.service'
+import {
+  combineWhatsAppTextAndTranscript,
+  isSupportedWhatsAppAudioContentType,
+} from './whatsapp-audio.utils'
 import type { Message, ChatChunk } from '@shared/types'
 import type { Result } from '@core/result'
 import type { AppError } from '@core/errors'
 
 const MAX_WHATSAPP_LENGTH = 1600
-
+const AUDIO_FALLBACK =
+  'Não consegui processar o áudio. Por favor, envie a mensagem por texto ou um áudio curto.'
 async function collectResponse(gen: AsyncGenerator<ChatChunk>): Promise<string> {
   let result = ''
   for await (const chunk of gen) {
@@ -60,6 +67,7 @@ export async function processWhatsAppMessage(
   from: string,
   body: string,
   messageSid: string,
+  media?: WhatsAppInboundMedia,
 ): Promise<void> {
   const logCtx = { event: 'whatsapp.process', tenantSlug, messageSid }
 
@@ -71,19 +79,49 @@ export async function processWhatsAppMessage(
     }
     const config = tenantResult.value
 
+    let userContent = body
+    if (media && media.numMedia > 0) {
+      if (
+        media.numMedia !== 1 ||
+        media.items.length !== 1 ||
+        !isSupportedWhatsAppAudioContentType(media.items[0]?.contentType ?? '')
+      ) {
+        await sendWhatsAppReply(from, AUDIO_FALLBACK)
+        return
+      }
+
+      const attachment = media.items[0]
+      if (!attachment) {
+        await sendWhatsAppReply(from, AUDIO_FALLBACK)
+        return
+      }
+
+      let transcript: string
+      try {
+        transcript = await transcribeWhatsAppAudio(attachment.url, attachment.contentType)
+      } catch (error) {
+        logger.warn(
+          { ...logCtx, errorName: error instanceof Error ? error.name : 'UnknownError' },
+          'WhatsApp audio could not be transcribed',
+        )
+        await sendWhatsAppReply(from, AUDIO_FALLBACK)
+        return
+      }
+
+      if (transcript.trim().length === 0) {
+        await sendWhatsAppReply(from, AUDIO_FALLBACK)
+        return
+      }
+      userContent = combineWhatsAppTextAndTranscript(body, transcript)
+    }
+
     const normalizedPhone = toE164(from.replace(/^whatsapp:/i, ''))
     const { sessionId, actorKey } = await findOrCreateWhatsAppSession(tenantSlug, normalizedPhone)
 
-    // Idempotency: skip if last user message is identical (Twilio retry within 30s window)
     const history = await getHistory(sessionId, tenantSlug)
-    const lastUserMsg = history.filter((m) => m.role === 'user').at(-1)
-    if (lastUserMsg?.content === body) {
-      logger.info({ ...logCtx, sessionId }, 'Duplicate WhatsApp message — skipping')
-      return
-    }
 
     // Passos 1–7: assemblar contexto RAG com paridade total face ao Web Chat
-    const assembly = await assembleContext(body, tenantSlug, config)
+    const assembly = await assembleContext(userContent, tenantSlug, config)
     if (assembly.injectionDetected) {
       logger.warn({ ...logCtx }, 'Prompt injection detectado — mensagem WhatsApp rejeitada')
       await sendWhatsAppReply(from, 'Não foi possível processar a sua mensagem.')
@@ -91,10 +129,10 @@ export async function processWhatsAppMessage(
     }
 
     // Guardrail do catálogo operacional (canal-específico: fallback enviado via Twilio)
-    const lastUserMessage: Message = { role: 'user', content: body }
+    const lastUserMessage: Message = { role: 'user', content: userContent }
     const allMessages: Message[] = [...history, lastUserMessage]
     const hasAgendaTool = config.tools?.includes('agenda') ?? false
-    const operationalGuardrail = await evaluateOperationalResponse(tenantSlug, body, {
+    const operationalGuardrail = await evaluateOperationalResponse(tenantSlug, userContent, {
       allowAvailabilityToolDeferral: hasAgendaTool,
     })
     if (operationalGuardrail.kind === 'fallback') {
@@ -142,11 +180,21 @@ export async function processWhatsAppMessage(
     await sendWhatsAppReply(from, response)
     logger.info({ ...logCtx, sessionId, responseLength: response.length }, 'WhatsApp reply sent')
   } catch (err) {
-    logger.error({ ...logCtx, err }, 'Unhandled error processing WhatsApp message')
+    logger.error(
+      { ...logCtx, errorName: err instanceof Error ? err.name : 'UnknownError' },
+      'Unhandled error processing WhatsApp message',
+    )
     try {
       await sendWhatsAppReply(from, 'Ocorreu um erro inesperado. Por favor tente mais tarde.')
-    } catch {
-      // ignore secondary send failure
+    } catch (replyError) {
+      logger.warn(
+        {
+          ...logCtx,
+          event: 'whatsapp.reply.failed',
+          errorName: replyError instanceof Error ? replyError.name : 'UnknownError',
+        },
+        'Unable to send WhatsApp fallback reply',
+      )
     }
   }
 }
