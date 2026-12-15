@@ -80,6 +80,7 @@ export const mockWaitlist = [
     telefone: '+351 900 000 005',
     especialidade: 'Cardiologia',
     status: 'waiting',
+    humanFollowUpRequired: true,
     createdAt: '2026-07-10T09:00:00.000Z',
   },
   {
@@ -88,6 +89,7 @@ export const mockWaitlist = [
     telefone: '+351 900 000 006',
     especialidade: 'Dermatologia',
     status: 'notified',
+    humanFollowUpRequired: false,
     createdAt: '2026-07-09T11:00:00.000Z',
   },
   {
@@ -96,6 +98,7 @@ export const mockWaitlist = [
     telefone: '+351 900 000 007',
     especialidade: 'Ortopedia',
     status: 'booked',
+    humanFollowUpRequired: false,
     createdAt: '2026-07-08T14:00:00.000Z',
   },
 ]

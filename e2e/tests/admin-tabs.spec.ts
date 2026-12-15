@@ -77,6 +77,7 @@ test.describe('Admin — Dashboard tabs', () => {
     await expect(page.getByText('À espera')).toBeVisible()
     await expect(page.getByText('Notificado')).toBeVisible()
     await expect(page.getByText('Marcado')).toBeVisible()
+    await expect(page.getByText('Requer acompanhamento humano')).toBeVisible()
 
     await expect(page).toHaveScreenshot('tab-espera.png')
   })

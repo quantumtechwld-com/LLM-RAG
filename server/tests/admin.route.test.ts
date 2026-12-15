@@ -16,6 +16,7 @@ import { OperationalCatalogModel } from '../src/models/operational-catalog.model
 import { ProfessionalAbsenceModel } from '../src/models/professional-absence.model'
 
 const mockGetTenant = vi.hoisted(() => vi.fn())
+const mockSendWaitlistOfferSms = vi.hoisted(() => vi.fn())
 vi.mock('openai', () => ({
   default: vi.fn().mockImplementation(() => ({
     embeddings: { create: vi.fn() },
@@ -23,6 +24,10 @@ vi.mock('openai', () => ({
   })),
 }))
 vi.mock('../src/services/tenant.service', () => ({ getTenant: mockGetTenant, evictTenantCache: vi.fn() }))
+vi.mock('../src/services/notification.service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/notification.service')>()
+  return { ...actual, sendWaitlistOfferSms: mockSendWaitlistOfferSms }
+})
 
 import { createApp } from '../src/app'
 import { ok } from '../src/core/result'
@@ -57,6 +62,7 @@ beforeEach(async () => {
   ])
   mockGetTenant.mockReset()
   mockGetTenant.mockResolvedValue(ok(makePublicTenant()))
+  mockSendWaitlistOfferSms.mockReset().mockResolvedValue(true)
 })
 
 // ─── GET /admin/:tenant/appointments ─────────────────────────────────────────
@@ -164,7 +170,7 @@ describe('PATCH /admin/:tenant/appointments/:id/status', () => {
   it('notifies only the compatible waitlist entry when cancelling a canonical appointment', async () => {
     const appointment = await AppointmentModel.create({
       tenantSlug: TENANT,
-      slotId: 'slot-admin-cancel',
+      slotId: 'slot-2026-07-11-0900-miguel-azevedo',
       paciente: 'Consulta Cancelada',
       date: '2026-07-11',
       time: '09:00',
@@ -181,7 +187,8 @@ describe('PATCH /admin/:tenant/appointments/:id/status', () => {
     })
     const compatible = await WaitlistModel.create({
       tenantSlug: TENANT, paciente: 'Compativel', telefone: '+351900000002', status: 'waiting',
-      unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
+      offerId: 'uc-dermatology-miguel-first', unitId: 'uc', specialtyId: 'dermatology',
+      professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
     })
 
     const res = await request(app)
@@ -329,6 +336,8 @@ describe('POST /admin/:tenant/waitlist/:id/notify', () => {
   it('marks the entry as notified and logs an audit entry', async () => {
     const entry = await WaitlistModel.create({
       tenantSlug: TENANT, paciente: 'Filipe', telefone: '+351910000003', status: 'waiting',
+      offerId: 'uc-dermatology-miguel-first', unitId: 'uc', specialtyId: 'dermatology',
+      professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
     })
 
     const res = await request(app)

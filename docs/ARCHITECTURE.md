@@ -400,17 +400,89 @@ Slots are generated dynamically (weekdays, 08:00–17:30, 30-min intervals, 14-d
 {
   tenantSlug: string
   paciente:   string
-  telefone:   string               // SMS — required for automatic notification
+  telefone:   string               // destino do SMS de oferta
   dataPref?:  string               // preferred date "YYYY-MM-DD", absent = any date
-  status:     'waiting' | 'notified' | 'booked'
+  status:     'waiting' | 'notified' | 'booked' | 'cancelled'
+  offeredSlotId?: string
+  offeredDate?: string
+  offeredTime?: string
+  offerExpiresAt?: Date            // oferta, não reserva, expira em 15 min
+  promotionAttempts?: { sourceId: string; reason: string }[]
+  humanFollowUpRequired?: boolean
   createdAt:  Date
   updatedAt:  Date
 }
 ```
 
-Index: `{ tenantSlug, status, createdAt }`.
+Indexes include `{ tenantSlug, status, createdAt }` and a partial unique index on
+`{ tenantSlug, offeredSlotId }` while an entry is `notified`. The latter prevents two active
+offers for the same slot; it does **not** reserve the appointment itself.
 
-When a slot is cancelled, `cancelar_consulta` queries `getNextInQueue(tenantSlug, date)` and sends an SMS notification automatically.
+#### Automatic waitlist promotion
+
+The appointment cancellation update stores a durable `waitlistPromotion` intent in the same
+atomic MongoDB update that marks the appointment cancelled and frees its slot. A fast path then
+processes the intent; `scripts/expire-payments.ts` also calls the payment expiry service, whose
+cron recovery pass resumes pending/expired waitlist promotions. Leases prevent concurrent
+workers from issuing duplicate offers.
+
+```mermaid
+sequenceDiagram
+    participant C as Cancellation flow
+    participant A as Appointment repository
+    participant W as Waitlist promotion service
+    participant Q as Waitlist repository
+    participant S as SMS provider
+    participant P as Patient chat
+    participant T as Payment expiry cron
+
+    C->>A: cancel appointment + persist promotion intent atomically
+    A-->>C: freed slot and promotion source
+    C->>W: fast-path processing
+    W->>A: claim source lease; revalidate slot and absence
+    W->>Q: assign next eligible entry (15-minute offer)
+    Note over Q,A: Offer is not a slot reservation
+    W->>S: send SMS with one-time 8-digit code
+    P->>W: ACEITAR [código] / RECUSAR [código]
+    W->>Q: atomically claim valid, unexpired code
+    alt accept
+        W->>A: revalidate offer and slot; atomic unique slot guard on create
+        A-->>W: appointment created or slot conflict
+    else refuse / expiry / confirmed SMS failure
+        W->>Q: record attempt for source; exclude this patient on rotation
+        W->>Q: offer the vacancy to the next eligible entry
+    end
+    T->>W: resume durable or expired promotions after interruption
+```
+
+Acceptance requires the entire current chat turn to be `ACEITAR <código>`; refusal requires
+`RECUSAR <código>`. The code is claimed once and must still be valid. Before creating the
+appointment, the service checks the slot, professional absence and active catalog offer again.
+The appointment collection's unique reservable-slot index is the final atomic concurrency guard,
+so a race with another booking cannot create two appointments.
+
+Decline, expiry and confirmed SMS-delivery failure record `(sourceId, reason)` in
+`promotionAttempts`; FIFO selection excludes entries already attempted for that source. An
+ambiguous SMS exception is not treated as a confirmed delivery failure: recovery finds the
+existing active offer and does not send another SMS. If the vacancy becomes occupied or the
+professional is absent, rotation stops rather than offering an unavailable slot.
+
+Professional absence is a different case from a patient cancellation: the professional is
+unavailable, so no usable vacancy exists for the existing queue. The affected patients are
+cancelled and added to the waitlist when contact and offer data are available; existing waiters
+are not promoted for those slots.
+
+Payment status follows the tenant's booking rule: `pending_payment` is used only when both
+`payment.enabled` and `payment.mandatory` are true. Eligible return appointments remain free.
+Google Calendar changes are queued independently and best-effort; calendar synchronization
+failure does not block cancellation or waitlist processing.
+
+The `humanFollowUpRequired` field is returned by waitlist reads and displayed by the Admin's
+human-follow-up indicator when an offer cannot be completed automatically.
+
+See [FEATURES.md](FEATURES.md#f32--promoção-automática-da-lista-de-espera-2026-12-15) for the
+patient-facing behavior and [TESTING.md](TESTING.md#automatic-waitlist-promotion) for focused
+verification commands.
 
 ### `refresh_tokens` collection — JWT refresh token store
 

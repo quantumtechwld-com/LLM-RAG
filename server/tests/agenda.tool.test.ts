@@ -21,6 +21,12 @@ const mockScorePatient = vi.hoisted(() => vi.fn())
 const mockSendReminder = vi.hoisted(() => vi.fn())
 const mockSendPaymentLinkSms = vi.hoisted(() => vi.fn())
 const mockSendWaitlistNotification = vi.hoisted(() => vi.fn())
+const mockPromoteWaitlist = vi.hoisted(() => vi.fn())
+const mockClaimWaitlistOffer = vi.hoisted(() => vi.fn())
+const mockCloseWaitlistOffer = vi.hoisted(() => vi.fn())
+const mockDeclineWaitlistOffer = vi.hoisted(() => vi.fn())
+const mockMarkWaitlistOfferBooked = vi.hoisted(() => vi.fn())
+const mockReleaseWaitlistOffer = vi.hoisted(() => vi.fn())
 const mockSendOtp = vi.hoisted(() => vi.fn())
 const mockVerifyOtp = vi.hoisted(() => vi.fn())
 const mockIsOtpVerified = vi.hoisted(() => vi.fn())
@@ -89,6 +95,15 @@ vi.mock('../src/services/notification.service', () => ({
   sendReminder: mockSendReminder,
   sendWaitlistNotification: mockSendWaitlistNotification,
   sendPaymentLinkSms: mockSendPaymentLinkSms,
+}))
+
+vi.mock('../src/services/waitlist-automatic.service', () => ({
+  promoteWaitlistAfterCancellation: mockPromoteWaitlist,
+  claimWaitlistOffer: mockClaimWaitlistOffer,
+  closeWaitlistOfferAsUnavailable: mockCloseWaitlistOffer,
+  declineWaitlistOffer: mockDeclineWaitlistOffer,
+  markWaitlistOfferBooked: mockMarkWaitlistOfferBooked,
+  releaseWaitlistOfferForRetry: mockReleaseWaitlistOffer,
 }))
 
 const mockCreatePaymentForAppointment = vi.hoisted(() => vi.fn())
@@ -225,6 +240,12 @@ beforeEach(async () => {
     instructions: 'Complete o pagamento',
   })
   mockSendWaitlistNotification.mockResolvedValue(undefined)
+  mockPromoteWaitlist.mockResolvedValue(null)
+  mockClaimWaitlistOffer.mockResolvedValue({ kind: 'invalid' })
+  mockCloseWaitlistOffer.mockResolvedValue(true)
+  mockDeclineWaitlistOffer.mockResolvedValue({ declined: false })
+  mockMarkWaitlistOfferBooked.mockResolvedValue(true)
+  mockReleaseWaitlistOffer.mockResolvedValue(true)
   mockMarkNotified.mockResolvedValue(undefined)
   mockUpsertPatientProfile.mockResolvedValue(undefined)
   mockGetPatientProfile.mockResolvedValue(null)
@@ -831,15 +852,169 @@ describe('cancelar_consulta', () => {
     expect(result.sucesso).toBe(true)
   })
 
+  describe('aceitar_vaga_lista_espera', () => {
+    const code = '48291507'
+    const offered = {
+      id: '000000000000000000000099',
+      claimId: 'claim-acceptance',
+      tenantSlug: TENANT,
+      paciente: 'Ana Costa',
+      telefone: '+351912000001',
+      status: 'notified' as const,
+      createdAt: new Date(),
+      offeredSlotId: 'slot-2026-07-13-0900-miguel-azevedo',
+      offeredDate: '2026-07-13',
+      offeredTime: '09:00',
+      offeredOfferId: 'uc-dermatology-miguel-first',
+      unitId: 'uc',
+      specialtyId: 'dermatology',
+      professionalId: 'miguel-azevedo',
+      serviceId: 'first-consultation',
+    }
+
+    function acceptanceCall(userTurnText: string, tenantConfig?: ToolCall['tenantConfig']): ToolCall {
+      return {
+        ...call('aceitar_vaga_lista_espera', { codigo: code }),
+        userTurnText,
+        ...(tenantConfig ? { tenantConfig } : {}),
+      }
+    }
+
+    it('não aceita quando o texto literal não contém a instrução ACEITAR', async () => {
+      const result = await agendaTool.handler(
+        acceptanceCall(`O meu código é ${code}`),
+      ) as { error: string }
+
+      expect(result.error).toBe('CODIGO_NAO_CONFIRMADO')
+      expect(mockClaimWaitlistOffer).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [`Não ACEITAR ${code}`, 'negação'],
+      [`ACEITAR ${code}, mas afinal NÃO`, 'contradição'],
+      [`Por favor ACEITAR ${code}`, 'texto extra'],
+    ])('rejeita comando não literal (%s: %s)', async (userTurnText) => {
+      const result = await agendaTool.handler(
+        acceptanceCall(userTurnText),
+      ) as { error: string }
+
+      expect(result.error).toBe('CODIGO_NAO_CONFIRMADO')
+      expect(mockClaimWaitlistOffer).not.toHaveBeenCalled()
+    })
+
+    it('responde claramente e não roda quando o slot já está ocupado', async () => {
+      mockClaimWaitlistOffer.mockResolvedValueOnce({ kind: 'claimed', offer: offered })
+      mockIsSlotBooked.mockResolvedValueOnce(true)
+
+      const result = await agendaTool.handler(
+        acceptanceCall(`ACEITAR ${code}`),
+      ) as { error: string; mensagem: string }
+
+      expect(result.error).toBe('VAGA_JA_INDISPONIVEL')
+      expect(result.mensagem).toContain('já não está disponível')
+      expect(mockCloseWaitlistOffer).toHaveBeenCalledWith(
+        TENANT,
+        offered.id,
+        offered.claimId,
+        undefined,
+      )
+      expect(mockCreateAppointment).not.toHaveBeenCalled()
+      expect(mockPromoteWaitlist).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [`Não RECUSAR 48291507`, 'negação'],
+      [`RECUSAR 48291507, afinal ACEITAR`, 'contradição'],
+      [`Por favor RECUSAR 48291507`, 'texto extra'],
+    ])('não trata recusa não literal como comando (%s: %s)', async (userTurnText) => {
+      const result = await agendaTool.handler({
+        ...call('recusar_vaga_lista_espera', { codigo: '48291507' }),
+        userTurnText,
+      }) as { error: string }
+
+      expect(result.error).toBe('CODIGO_NAO_CONFIRMADO')
+      expect(mockDeclineWaitlistOffer).not.toHaveBeenCalled()
+    })
+
+    it('cria consulta confirmada sem forçar cobrança quando pagamento não é obrigatório', async () => {
+      mockClaimWaitlistOffer.mockResolvedValueOnce({ kind: 'claimed', offer: offered })
+      mockIsSlotBooked.mockResolvedValue(false)
+      mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+      mockCreateAppointment.mockResolvedValueOnce({ id: 'appointment-internal', shortCode: 'APT42' })
+      const config = {
+        payment: { enabled: true, mandatory: false, provider: 'stripe', currency: 'EUR' },
+      } as unknown as ToolCall['tenantConfig']
+
+      const result = await agendaTool.handler(
+        acceptanceCall(`ACEITAR ${code}`, config),
+      ) as { sucesso: boolean; status: string }
+
+      expect(result).toMatchObject({ sucesso: true, status: 'active' })
+      expect(mockCreateAppointment).toHaveBeenCalledWith(
+        expect.not.objectContaining({ initialStatus: 'pending_payment' }),
+      )
+      expect(mockCreatePaymentForAppointment).not.toHaveBeenCalled()
+      expect(mockMarkWaitlistOfferBooked).toHaveBeenCalledWith(
+        TENANT,
+        offered.id,
+        offered.claimId,
+        undefined,
+      )
+    })
+
+    it('inicia checkout normal quando pagamento é enabled e mandatory', async () => {
+      mockClaimWaitlistOffer.mockResolvedValueOnce({ kind: 'claimed', offer: offered })
+      mockIsSlotBooked.mockResolvedValue(false)
+      mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+      mockCreateAppointment.mockResolvedValueOnce({ id: 'appointment-internal', shortCode: 'APT43' })
+      const config = {
+        payment: {
+          enabled: true,
+          mandatory: true,
+          provider: 'stripe',
+          currency: 'EUR',
+          expiryMinutes: 20,
+        },
+      } as unknown as ToolCall['tenantConfig']
+
+      const result = await agendaTool.handler(
+        acceptanceCall(`ACEITAR ${code}`, config),
+      ) as { sucesso: boolean; status: string; checkoutUrl?: string }
+
+      expect(result).toMatchObject({ sucesso: true, status: 'pending_payment' })
+      expect(mockCreateAppointment).toHaveBeenCalledWith(
+        expect.objectContaining({ initialStatus: 'pending_payment' }),
+      )
+      expect(mockCreatePaymentForAppointment).toHaveBeenCalledWith(
+        expect.objectContaining({ appointmentId: 'appointment-internal' }),
+      )
+      expect(mockSendPaymentLinkSms).toHaveBeenCalledOnce()
+    })
+  })
+
   it('notifies the next waitlist patient on cancellation', async () => {
     mockFindAppointmentStatusForCancel.mockResolvedValueOnce({ id: 'appt-abc', status: 'active' })
-    mockCancelAppointment.mockResolvedValueOnce({ paciente: 'Maria', date: '2026-07-06', time: '09:00', originalStatus: 'active' })
-    mockGetNextInQueue.mockResolvedValueOnce({ id: 'wl-1', paciente: 'Fila', telefone: '+351900000001', status: 'waiting', createdAt: new Date() })
+    const cancelled = {
+      id: 'appt-abc',
+      slotId: 'slot-2026-07-06-0900-professional-a',
+      paciente: 'Maria',
+      date: '2026-07-06',
+      time: '09:00',
+      originalStatus: 'active' as const,
+      offer: {
+        offerId: 'offer-a',
+        unitId: 'unit-a',
+        specialtyId: 'specialty-a',
+        professionalId: 'professional-a',
+        serviceId: 'service-a',
+      },
+    }
+    mockCancelAppointment.mockResolvedValueOnce(cancelled)
+    mockPromoteWaitlist.mockResolvedValueOnce({ id: 'wl-1', paciente: 'Fila' })
 
     await agendaTool.handler(call('cancelar_consulta', { consultaId: 'appt-abc' }))
 
-    await vi.waitFor(() => expect(mockSendWaitlistNotification).toHaveBeenCalledOnce())
-    await vi.waitFor(() => expect(mockMarkNotified).toHaveBeenCalledWith('wl-1'))
+    expect(mockPromoteWaitlist).toHaveBeenCalledWith(TENANT, cancelled)
   })
 
   it('uses the eligible waitlist selection when cancelling a canonical appointment', async () => {
@@ -848,13 +1023,20 @@ describe('cancelar_consulta', () => {
       professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
     }
     mockFindAppointmentStatusForCancel.mockResolvedValueOnce({ id: 'appt-canonical', status: 'active' })
-    mockCancelAppointment.mockResolvedValueOnce({ paciente: 'Maria', date: '2026-07-06', time: '09:00', offer, originalStatus: 'active' })
-    mockGetNextEligibleInQueue.mockResolvedValueOnce(null)
+    const cancelled = {
+      id: 'appt-canonical',
+      slotId: 'slot-2026-07-06-0900-miguel-azevedo',
+      paciente: 'Maria',
+      date: '2026-07-06',
+      time: '09:00',
+      offer,
+      originalStatus: 'active' as const,
+    }
+    mockCancelAppointment.mockResolvedValueOnce(cancelled)
 
     await agendaTool.handler(call('cancelar_consulta', { consultaId: 'appt-canonical' }))
 
-    expect(mockGetNextEligibleInQueue).toHaveBeenCalledWith(TENANT, offer, '2026-07-06')
-    expect(mockGetNextInQueue).not.toHaveBeenCalled()
+    expect(mockPromoteWaitlist).toHaveBeenCalledWith(TENANT, cancelled)
   })
 
   it('uses the canonical offer when cancelling by patient, date and time', async () => {
@@ -863,17 +1045,22 @@ describe('cancelar_consulta', () => {
       professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
     }
     mockFindAppointmentStatusByDetails.mockResolvedValueOnce({ id: 'appt-details', status: 'active' })
-    mockCancelAppointmentByDetails.mockResolvedValueOnce({
-      id: 'appt-details', paciente: 'Maria', date: '2026-07-06', time: '09:00', offer, originalStatus: 'active',
-    })
-    mockGetNextEligibleInQueue.mockResolvedValueOnce(null)
+    const cancelled = {
+      id: 'appt-details',
+      slotId: 'slot-2026-07-06-0900-miguel-azevedo',
+      paciente: 'Maria',
+      date: '2026-07-06',
+      time: '09:00',
+      offer,
+      originalStatus: 'active' as const,
+    }
+    mockCancelAppointmentByDetails.mockResolvedValueOnce(cancelled)
 
     await agendaTool.handler(call('cancelar_consulta', {
       paciente: 'Maria', data: '2026-07-06', hora: '09:00',
     }))
 
-    expect(mockGetNextEligibleInQueue).toHaveBeenCalledWith(TENANT, offer, '2026-07-06')
-    expect(mockGetNextInQueue).not.toHaveBeenCalled()
+    expect(mockPromoteWaitlist).toHaveBeenCalledWith(TENANT, cancelled)
   })
 
   it('returns an error when the appointment is not found', async () => {

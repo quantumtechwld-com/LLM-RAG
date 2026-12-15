@@ -1,9 +1,9 @@
 import { logger } from '../logger'
 import {
   ensureReservableSlot,
-  generateSlotsForDate,
   resolveOfferForReservation,
 } from '../tools/agenda.tool'
+import { generateSlotsForDate } from '@utils/appointment-slots'
 import {
   AppointmentSlotConflictError,
   createAppointment,

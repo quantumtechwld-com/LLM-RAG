@@ -852,3 +852,29 @@ Run `npm run test:coverage` and open `server/coverage/lcov-report/index.html`.
 > (ver fix de sessão admin, 2026-07-21) — 8/29 testes falhavam. Suite reescrita para mockar
 > `ensureChatToken` directamente e cobrir também o `ADMIN_SESSION_EXPIRED_EVENT` (sem cobertura
 > anterior). Estado actual: `client/` — 2 ficheiros, 33 testes, 0 falhas.
+
+## Automatic waitlist promotion
+
+Run the focused tests from the repository root:
+
+```bash
+npm --prefix server test -- tests/waitlist-automatic.service.test.ts tests/waitlist.repository.test.ts tests/agenda.tool.test.ts tests/appointment.repository.test.ts tests/professional-absence.service.test.ts tests/waitlist.route.test.ts
+```
+
+The Vitest run should exit with code `0`. These files cover: the 15-minute non-reserving offer
+and rotation/recovery; source-attempt exclusion and atomic refusal/expiry updates; exact chat
+commands and slot revalidation on acceptance; durable promotion intent in the cancellation
+update; the professional-absence exception; and exposure of `humanFollowUpRequired` through the
+waitlist API. Google Calendar's retry/sync behavior has separate coverage in
+`server/tests/integration/professional-calendar.integration.test.ts`; it is intentionally
+best-effort and must not be used as a precondition for waitlist success.
+
+For the complete server suite:
+
+```bash
+npm --prefix server test
+```
+
+See [FEATURES.md](FEATURES.md#f32--promoção-automática-da-lista-de-espera-2026-12-15) for the
+confirmed product behavior and [ARCHITECTURE.md](ARCHITECTURE.md#automatic-waitlist-promotion)
+for the state flow and concurrency guarantees.

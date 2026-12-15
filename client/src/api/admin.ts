@@ -54,6 +54,7 @@ export interface WaitlistEntry {
   dataPref?: string
   specialtyName?: string
   status: 'waiting' | 'notified' | 'booked' | 'cancelled'
+  humanFollowUpRequired: boolean
   createdAt: string
 }
 

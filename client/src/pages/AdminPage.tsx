@@ -29,6 +29,7 @@ import { LanguageSwitcher } from '@components/LanguageSwitcher'
 import { DashboardTab } from '@pages/admin/dashboard/DashboardTab'
 import { CatalogOffersPanel } from '@pages/admin/CatalogOffersPanel'
 import { ProfessionalCalendarConnectionsPanel } from '@pages/admin/ProfessionalCalendarConnectionsPanel'
+import { WaitlistHumanFollowUpIndicator } from '@pages/admin/WaitlistHumanFollowUpIndicator'
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@components/ui/alert'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@components/ui/tooltip'
@@ -1751,7 +1752,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
-                    {[t('admin.waitlist.col_patient'), t('admin.waitlist.col_phone'), t('admin.waitlist.col_specialty'), t('admin.waitlist.col_pref_date'), t('admin.waitlist.col_status'), t('admin.waitlist.col_registered_at'), t('admin.waitlist.col_actions')].map((h) => (
+                    {[t('admin.waitlist.col_patient'), t('admin.waitlist.col_phone'), t('admin.waitlist.col_specialty'), t('admin.waitlist.col_pref_date'), t('admin.waitlist.col_status'), t('admin.waitlist.col_human_follow_up'), t('admin.waitlist.col_registered_at'), t('admin.waitlist.col_actions')].map((h) => (
                       <th key={h} className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wide">
                         {h}
                       </th>
@@ -1769,6 +1770,9 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
                       <td className="px-4 py-3 text-gray-500">{e.dataPref ?? '—'}</td>
                       <td className="px-4 py-3">
                         <WaitlistBadge status={e.status} />
+                      </td>
+                      <td className="px-4 py-3">
+                        <WaitlistHumanFollowUpIndicator required={e.humanFollowUpRequired} />
                       </td>
                       <td className="px-4 py-3 text-gray-400">
                         {new Date(e.createdAt).toLocaleString(locale)}

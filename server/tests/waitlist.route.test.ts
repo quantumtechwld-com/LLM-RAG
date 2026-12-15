@@ -177,6 +177,22 @@ describe('GET /waitlist/:tenant', () => {
     const res = await request(app).get(`/waitlist/${TENANT}`)
     expect(res.body.total).toBe(0)
   })
+
+  it('expõe humanFollowUpRequired sem criar um campo paralelo na resposta da API', async () => {
+    await WaitlistModel.create({
+      tenantSlug: TENANT,
+      paciente: 'Acompanhamento',
+      telefone: '+351912000003',
+      status: 'cancelled',
+      humanFollowUpRequired: true,
+    })
+
+    const res = await request(app).get(`/waitlist/${TENANT}`)
+
+    expect(res.status).toBe(200)
+    expect(res.body.entries[0]).toHaveProperty('humanFollowUpRequired', true)
+    expect(res.body.entries[0]).not.toHaveProperty('requires_human_followup')
+  })
 })
 
 // SEC-008: GET /waitlist/:tenant requires knowledge_manager role

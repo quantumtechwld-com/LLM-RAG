@@ -36,7 +36,6 @@ import {
 import { scorePatient } from '@services/noshow.service'
 import {
   sendReminder,
-  sendWaitlistNotification,
   sendPaymentLinkSms,
 } from '@services/notification.service'
 import {
@@ -48,9 +47,17 @@ import {
 } from '@services/otp.service'
 import { getPatientProfile, upsertPatientProfile } from '@repositories/patient-profile.repository'
 import { quoteActiveOfferBySelection, type OfferQuote } from '@services/operational-catalog.service'
-import { selectWaitlistReplacement } from '@services/waitlist-replacement.service'
+import {
+  claimWaitlistOffer,
+  closeWaitlistOfferAsUnavailable,
+  declineWaitlistOffer,
+  markWaitlistOfferBooked,
+  promoteWaitlistAfterCancellation,
+  releaseWaitlistOfferForRetry,
+} from '@services/waitlist-automatic.service'
 import { matchesCatalogFilter, isExactCatalogMatch } from '@utils/catalog-text-matcher'
 import { env } from '../env'
+import { generateSlotsForDate, type Slot } from '@utils/appointment-slots'
 import {
   confirmProposal,
   createProposal,
@@ -168,52 +175,8 @@ function persistResolvedCatalogSelection(
   })
 }
 
-export interface Slot {
-  id: string
-  time: string
-  duration: number
-}
-
-// F0 (2026-07-22): o slotId inclui o professionalId para que o índice único
-// {tenantSlug, slotId, status:'active'} deixe de colidir entre profissionais diferentes
-// no mesmo horário — antes desta correcção, dois profissionais nunca podiam ter uma
-// consulta activa em simultâneo à mesma hora, porque o slotId era global ao tenant.
-// Exportada (F3) para ser reaproveitada pelo CRUD manual de consultas no Admin —
-// ver server/src/services/appointment-admin.service.ts.
-export function generateSlotsForDate(date: string, professionalId: string): Slot[] {
-  const d = new Date(`${date}T12:00:00Z`)
-  const weekday = d.getUTCDay()
-  if (weekday === 0) return [] // Sunday — closed
-
-  const times =
-    weekday === 6
-      ? // Saturday: 09:00–13:30 (clinic open 09h00–14h00)
-        ['09:00', '09:30', '10:00', '10:30', '11:00', '11:30', '12:00', '12:30', '13:00', '13:30']
-      : // Monday–Friday: 08:00–17:30
-        [
-          '08:00',
-          '08:30',
-          '09:00',
-          '09:30',
-          '10:00',
-          '10:30',
-          '11:00',
-          '11:30',
-          '14:00',
-          '14:30',
-          '15:00',
-          '15:30',
-          '16:00',
-          '16:30',
-          '17:00',
-          '17:30',
-        ]
-  return times.map((time) => ({
-    id: `slot-${date}-${time.replace(':', '')}-${professionalId}`,
-    time,
-    duration: 30,
-  }))
-}
+export { generateSlotsForDate }
+export type { Slot }
 
 interface ReservarConsultaInput {
   tenantSlug: string
@@ -1381,6 +1344,248 @@ async function handleInvalidarPropostaConsulta(
   return { invalidada: result }
 }
 
+const AcceptWaitlistOfferArgsSchema = z.object({
+  codigo: z.string().regex(/^\d{8}$/),
+})
+
+function normalizeWaitlistCommand(turn: string | undefined): string {
+  return (turn ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase()
+}
+
+async function handleRecusarVagaListaEspera(
+  args: Record<string, unknown>,
+  call: ToolCall,
+): Promise<unknown> {
+  const parsed = AcceptWaitlistOfferArgsSchema.safeParse(args)
+  if (!parsed.success) {
+    return { recusada: false, error: 'CODIGO_INVALIDO' }
+  }
+  if (normalizeWaitlistCommand(call.userTurnText) !== `RECUSAR ${parsed.data.codigo}`) {
+    return {
+      recusada: false,
+      error: 'CODIGO_NAO_CONFIRMADO',
+      mensagem: 'Para recusar, escreva RECUSAR seguido do código exato de 8 dígitos recebido por SMS.',
+    }
+  }
+  const result = await declineWaitlistOffer(call.tenantSlug, parsed.data.codigo)
+  if (!result.declined) {
+    return {
+      recusada: false,
+      error: 'OFERTA_INVALIDA_OU_EXPIRADA',
+      mensagem: 'Este código é inválido, já foi utilizado ou expirou.',
+    }
+  }
+  return {
+    recusada: true,
+    proximaOfertaEnviada: result.next !== null,
+    mensagem: result.next
+      ? 'Obrigado. A oferta foi recusada e enviada ao próximo paciente elegível.'
+      : 'Obrigado. A oferta foi recusada; não há outro paciente elegível para esta vaga.',
+  }
+}
+
+async function handleAceitarVagaListaEspera(
+  args: Record<string, unknown>,
+  call: ToolCall,
+): Promise<unknown> {
+  const parsed = AcceptWaitlistOfferArgsSchema.safeParse(args)
+  if (!parsed.success) {
+    return {
+      sucesso: false,
+      error: 'CODIGO_INVALIDO',
+      mensagem: 'Indique o código de 8 dígitos recebido por SMS.',
+    }
+  }
+  if (normalizeWaitlistCommand(call.userTurnText) !== `ACEITAR ${parsed.data.codigo}`) {
+    return {
+      sucesso: false,
+      error: 'CODIGO_NAO_CONFIRMADO',
+      mensagem: 'Para aceitar, escreva ACEITAR seguido do código exato recebido por SMS.',
+    }
+  }
+
+  const claimResult = await claimWaitlistOffer(call.tenantSlug, parsed.data.codigo)
+  if (claimResult.kind === 'invalid') {
+    return {
+      sucesso: false,
+      error: 'OFERTA_INVALIDA_OU_EXPIRADA',
+      mensagem: 'Este código é inválido, já foi utilizado ou expirou. Peça uma nova vaga disponível.',
+    }
+  }
+  const offer = claimResult.offer
+  const claimId = offer.claimId
+  const selection = {
+    offerId: offer.offeredOfferId,
+    unitId: offer.unitId ?? '',
+    specialtyId: offer.specialtyId ?? '',
+    professionalId: offer.professionalId ?? '',
+    serviceId: offer.serviceId ?? '',
+  }
+  if (Object.values(selection).some((value) => !value)) {
+    await closeWaitlistOfferAsUnavailable(call.tenantSlug, offer.id, claimId, offer.promotionSourceId)
+    return {
+      sucesso: false,
+      error: 'OFERTA_INDISPONIVEL',
+      mensagem: 'Não foi possível validar esta vaga. Contacte a clínica.',
+    }
+  }
+
+  const slot = await ensureReservableSlot(
+    call.tenantSlug,
+    offer.offeredDate,
+    offer.offeredTime,
+    selection.professionalId,
+  )
+  if ('error' in slot) {
+    await closeWaitlistOfferAsUnavailable(call.tenantSlug, offer.id, claimId, offer.promotionSourceId)
+    return {
+      sucesso: false,
+      error: 'VAGA_JA_INDISPONIVEL',
+      mensagem: `Esta vaga de ${offer.offeredDate} às ${offer.offeredTime} já não está disponível. Não foi criada uma consulta. Posso ajudar a procurar outro horário.`,
+    }
+  }
+
+  const quoted = resolveOfferForReservation(
+    await quoteActiveOfferBySelection(call.tenantSlug, selection),
+  )
+  if ('error' in quoted || quoted.offer.id !== offer.offeredOfferId) {
+    await closeWaitlistOfferAsUnavailable(call.tenantSlug, offer.id, claimId, offer.promotionSourceId)
+    return {
+      sucesso: false,
+      error: 'OFERTA_INDISPONIVEL',
+      mensagem: 'A oferta já não está ativa. Contacte a clínica.',
+    }
+  }
+
+  const input: ReservarConsultaInput = {
+    tenantSlug: call.tenantSlug,
+    paciente: offer.paciente,
+    telefone: offer.telefone,
+    data: offer.offeredDate,
+    hora: offer.offeredTime,
+    unidade: quoted.offer.unitName,
+    especialidade: quoted.offer.specialtyName,
+    unitId: selection.unitId,
+    specialtyId: selection.specialtyId,
+    professionalId: selection.professionalId,
+    serviceId: selection.serviceId,
+  }
+  const assessment = await scorePatient(input.paciente, call.tenantSlug, {
+    date: input.data,
+    time: input.hora,
+  })
+  const reservation = await createReservationRecord(
+    call,
+    quoted,
+    input,
+    slot.slot.id,
+    assessment,
+  )
+  if ('error' in reservation) {
+    const occupied =
+      reservation.error.startsWith('Horário ') && reservation.error.includes('já está reservado')
+    if (occupied) {
+      await closeWaitlistOfferAsUnavailable(call.tenantSlug, offer.id, claimId, offer.promotionSourceId)
+      return {
+        sucesso: false,
+        error: 'VAGA_JA_INDISPONIVEL',
+        mensagem: `Esta vaga de ${offer.offeredDate} às ${offer.offeredTime} foi ocupada por outra pessoa durante a confirmação. Não foi criada uma consulta e esta vaga não será oferecida novamente.`,
+      }
+    }
+    await releaseWaitlistOfferForRetry(call.tenantSlug, offer.id, claimId)
+    return { sucesso: false, error: reservation.error, mensagem: reservation.mensagem }
+  }
+
+  await markWaitlistOfferBooked(call.tenantSlug, offer.id, claimId, offer.promotionSourceId)
+  if (reservation.status === 'pending_payment') {
+    const paymentConfig = call.tenantConfig?.payment
+    if (!paymentConfig?.enabled || !paymentConfig.mandatory) {
+      logger.error(
+        { event: 'waitlist.payment_configuration_inconsistent', tenantSlug: call.tenantSlug },
+        'Pré-marcação de waitlist sem configuração de pagamento obrigatório',
+      )
+      return {
+        sucesso: true,
+        status: 'pending_payment',
+        consultaId: reservation.shortCode,
+      }
+    }
+    try {
+      const payment = await createPaymentForAppointment({
+        tenantSlug: call.tenantSlug,
+        appointmentId: reservation.consultaId,
+        paymentConfig,
+        amountCents: reservation.paymentAmountCents,
+        customerPhone: offer.telefone,
+      })
+      const checkoutUrl = payment.checkoutUrl
+        ? `${env.APP_BASE_URL || ''}/payments/${call.tenantSlug}/checkout/${reservation.shortCode}`
+        : undefined
+      if (checkoutUrl) {
+        await sendPaymentLinkSms({
+          paciente: offer.paciente,
+          telefone: offer.telefone,
+          checkoutUrl,
+          expiresInMinutes: paymentConfig.expiryMinutes ?? 30,
+          date: offer.offeredDate,
+          time: offer.offeredTime,
+          tenantSlug: call.tenantSlug,
+        })
+      }
+      return {
+        sucesso: true,
+        confirmado: false,
+        status: 'pending_payment',
+        consultaId: reservation.shortCode,
+        ...(checkoutUrl ? { checkoutUrl } : {}),
+        mensagem: 'A vaga foi aceite e está reservada enquanto aguarda pagamento. Use o link enviado por SMS para concluir.',
+      }
+    } catch (error) {
+      logger.error(
+        {
+          event: 'waitlist.payment_setup_failed',
+          tenantSlug: call.tenantSlug,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        },
+        'Checkout da oferta aceite não pôde ser iniciado',
+      )
+      return {
+        sucesso: true,
+        status: 'pending_payment',
+        consultaId: reservation.shortCode,
+        mensagem: 'A vaga foi aceite, mas o checkout não ficou disponível. O horário será libertado automaticamente se o pagamento não for concluído.',
+      }
+    }
+  }
+
+  try {
+    await notifyReservationSideEffects(
+      call,
+      input,
+      reservation.consultaId,
+      reservation.shortCode,
+      reservation.unitName,
+      assessment,
+    )
+  } catch (error) {
+    logger.warn(
+      {
+        event: 'waitlist.booking_notification_failed',
+        tenantSlug: call.tenantSlug,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      },
+      'Consulta criada; notificação de confirmação falhou',
+    )
+  }
+  return {
+    sucesso: true,
+    confirmado: true,
+    status: 'active',
+    consultaId: reservation.shortCode,
+    mensagem: `Vaga aceite. Consulta confirmada para ${offer.offeredDate} às ${offer.offeredTime}. Código da consulta: ${reservation.shortCode}.`,
+  }
+}
+
 async function handleCancelarConsulta(
   args: Record<string, unknown>,
   call: ToolCall,
@@ -1433,6 +1638,7 @@ async function handleCancelarConsulta(
 
   // STEP 3: atomic cancel
   let cancelled: {
+    id: string
     paciente: string
     date: string
     time: string
@@ -1459,21 +1665,8 @@ async function handleCancelarConsulta(
   const wasPendingPayment = cancelled.originalStatus === 'pending_payment'
 
   // Notify next patient in waitlist for this date
-  const next = await selectWaitlistReplacement(tenantSlug, cancelled)
-  if (next) {
-    sendWaitlistNotification(
-      {
-        paciente: next.paciente,
-        telefone: next.telefone,
-        date: cancelled.date,
-        time: cancelled.time,
-        tenantSlug,
-      },
-      call.tenantConfig?.notifications,
-    ).catch((err: unknown) => logger.error({ err }, 'Failed to send waitlist notification'))
-  }
-
-  const waitlistNote = next ? ` ${next.paciente} da lista de espera foi notificado.` : ''
+  const next = await promoteWaitlistAfterCancellation(tenantSlug, cancelled)
+  const waitlistNote = next ? ' Uma pessoa da lista de espera recebeu uma oferta por SMS.' : ''
 
   if (wasPendingPayment) {
     // GAP-07: use preStatus.id (MongoDB _id) since Payment stores appointmentId as ObjectId
@@ -1820,6 +2013,7 @@ async function handleConsultarMinhaFila(
       ...(e.specialtyId ? { especialidade: e.specialtyId } : {}),
       ...(e.unitId ? { unidade: e.unitId } : {}),
       ...(e.dataPref ? { preferencia: e.dataPref } : {}),
+      ...(e.humanFollowUpRequired ? { humanFollowUpRequired: true } : {}),
     })),
     mensagem: `${paciente} tem ${entries.length} entrada(s) ativa(s) na lista de espera. Mostra as entradas ao utente e usa o filaId correspondente para cancelar com cancelar_fila.`,
   }
@@ -2644,6 +2838,34 @@ export const agendaTool: ToolContract = {
       },
     },
     {
+      name: 'aceitar_vaga_lista_espera',
+      description:
+        'Aceita deterministically uma oferta temporária da lista de espera. Chame somente quando o utente escrever no turno atual o código exato de 8 dígitos recebido por SMS; nunca infira, complete ou invente o código. A ferramenta confirma que o código aparece literalmente no texto do turno e valida disponibilidade atomicamente.',
+      parameters: {
+        type: 'object',
+        properties: {
+          codigo: {
+            type: 'string',
+            pattern: '^\\d{8}$',
+            description: 'Código de 8 dígitos exatamente como recebido por SMS e escrito no turno atual.',
+          },
+        },
+        required: ['codigo'],
+      },
+    },
+    {
+      name: 'recusar_vaga_lista_espera',
+      description:
+        'Recusa deterministicamente uma oferta da lista de espera. Chame somente quando o utente escrever no turno atual o código exato de 8 dígitos recebido por SMS; nunca infira ou invente o código. Ao recusar, a ferramenta revalida a vaga e só então oferece ao próximo paciente.',
+      parameters: {
+        type: 'object',
+        properties: {
+          codigo: { type: 'string', pattern: '^\\d{8}$' },
+        },
+        required: ['codigo'],
+      },
+    },
+    {
       name: 'consultar_minhas_consultas',
       description:
         'Devolve as marcações recentes do paciente e o seu perfil de preferências. OBRIGATÓRIO chamar apenas APÓS verificar_otp devolver valido:true. Se devolver OTP_REQUIRED, chama enviar_otp primeiro.',
@@ -2680,6 +2902,10 @@ export const agendaTool: ToolContract = {
       return handleConsultarMinhaFila(call.arguments, call)
     if (call.function === 'cancelar_fila') return handleCancelarFila(call.arguments, call)
     if (call.function === 'entrar_na_fila') return handleEntrarNaFila(call.arguments, call)
+    if (call.function === 'aceitar_vaga_lista_espera')
+      return handleAceitarVagaListaEspera(call.arguments, call)
+    if (call.function === 'recusar_vaga_lista_espera')
+      return handleRecusarVagaListaEspera(call.arguments, call)
     if (call.function === 'consultar_minhas_consultas')
       return handleConsultarMinhasConsultas(call.arguments, call)
     return { error: `Função desconhecida: ${call.function}` }

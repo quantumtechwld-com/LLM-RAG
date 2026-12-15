@@ -47,6 +47,26 @@ export interface IAppointmentCalendarSync {
   previousProfessionalId?: string
 }
 
+export interface IAppointmentWaitlistPromotion {
+  state: 'pending' | 'processing' | 'active' | 'completed' | 'skipped'
+  sourceId: string
+  slotId: string
+  date: string
+  time: string
+  offer?: {
+    offerId?: string
+    unitId?: string
+    specialtyId?: string
+    professionalId?: string
+    serviceId?: string
+  }
+  activeEntryId?: string
+  activeOfferExpiresAt?: Date
+  leaseId?: string
+  leaseExpiresAt?: Date
+  attempts: number
+}
+
 export interface IAppointment extends Document {
   tenantSlug: string
   slotId: string
@@ -71,6 +91,7 @@ export interface IAppointment extends Document {
   offerSnapshot?: IAppointmentOfferSnapshot
   commercialSnapshot?: IAppointmentCommercialSnapshot
   calendarSync?: IAppointmentCalendarSync
+  waitlistPromotion?: IAppointmentWaitlistPromotion
   status: 'pending_payment' | 'active' | 'attended' | 'no_show' | 'cancelled'
   attendedAt?: Date
   statusChangedBy?: string
@@ -126,6 +147,33 @@ const AppointmentCalendarSyncSchema = new Schema<IAppointmentCalendarSync>(
   { _id: false },
 )
 
+const AppointmentWaitlistPromotionSchema = new Schema<IAppointmentWaitlistPromotion>(
+  {
+    state: {
+      type: String,
+      enum: ['pending', 'processing', 'active', 'completed', 'skipped'],
+      required: true,
+    },
+    sourceId: { type: String, required: true },
+    slotId: { type: String, required: true },
+    date: { type: String, required: true },
+    time: { type: String, required: true },
+    offer: {
+      offerId: { type: String },
+      unitId: { type: String },
+      specialtyId: { type: String },
+      professionalId: { type: String },
+      serviceId: { type: String },
+    },
+    activeEntryId: { type: String },
+    activeOfferExpiresAt: { type: Date },
+    leaseId: { type: String, select: false },
+    leaseExpiresAt: { type: Date },
+    attempts: { type: Number, required: true, min: 0, default: 0 },
+  },
+  { _id: false },
+)
+
 const AppointmentSchema = new Schema<IAppointment>(
   {
     tenantSlug: { type: String, required: true, index: true },
@@ -148,6 +196,7 @@ const AppointmentSchema = new Schema<IAppointment>(
     offerSnapshot: { type: AppointmentOfferSnapshotSchema },
     commercialSnapshot: { type: AppointmentCommercialSnapshotSchema },
     calendarSync: { type: AppointmentCalendarSyncSchema },
+    waitlistPromotion: { type: AppointmentWaitlistPromotionSchema },
     status: {
       type: String,
       enum: ['pending_payment', 'active', 'attended', 'no_show', 'cancelled'],
@@ -164,6 +213,10 @@ const AppointmentSchema = new Schema<IAppointment>(
 
 AppointmentSchema.index({ tenantSlug: 1, slotId: 1, status: 1 })
 AppointmentSchema.index({ tenantSlug: 1, date: 1, status: 1 })
+AppointmentSchema.index(
+  { tenantSlug: 1, status: 1, 'waitlistPromotion.state': 1, 'waitlistPromotion.leaseExpiresAt': 1 },
+  { name: 'appointment_waitlist_promotion_recovery' },
+)
 AppointmentSchema.index(
   {
     tenantSlug: 1,

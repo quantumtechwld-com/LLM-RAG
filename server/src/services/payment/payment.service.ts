@@ -12,10 +12,16 @@ import {
   findPaymentById,
   settleBalanceInDb,
 } from '@repositories/payment.repository'
-import { getAppointmentById, updateAppointmentStatus } from '@repositories/appointment.repository'
-import { selectWaitlistReplacement } from '@services/waitlist-replacement.service'
 import {
-  sendWaitlistNotification,
+  activatePendingPaymentAppointment,
+  cancelAppointment,
+  getAppointmentById,
+} from '@repositories/appointment.repository'
+import {
+  promoteWaitlistAfterCancellation,
+  rotateExpiredWaitlistOffers,
+} from '@services/waitlist-automatic.service'
+import {
   sendManualAppointmentConfirmation,
 } from '@services/notification.service'
 import { AuditLogModel } from '@models/audit-log.model'
@@ -198,7 +204,18 @@ export async function handleWebhook(
         { $set: { method: event.paymentMethodType } },
       )
     }
-    await updateAppointmentStatus(existing.appointmentId, tenantSlug, 'active')
+    const activated = await activatePendingPaymentAppointment(existing.appointmentId, tenantSlug)
+    if (!activated) {
+      logger.error(
+        {
+          event: 'payment.confirmed.appointment_not_pending',
+          tenantSlug,
+          appointmentId: existing.appointmentId,
+        },
+        'Pagamento confirmado, mas a consulta já não está pendente; não foi reativada',
+      )
+      return
+    }
     logger.info(
       { event: 'payment.confirmed', tenantSlug, appointmentId: existing.appointmentId },
       'Payment confirmed — appointment activated',
@@ -230,7 +247,10 @@ export async function handleWebhook(
   } else if (event.status === 'failed' || event.status === 'expired') {
     const paymentStatus = event.status === 'expired' ? 'expired' : 'failed'
     await updatePaymentStatus(tenantSlug, event.providerRef, paymentStatus)
-    await updateAppointmentStatus(existing.appointmentId, tenantSlug, 'cancelled')
+    const cancelled = await cancelAppointment(existing.appointmentId, tenantSlug)
+    if (cancelled) {
+      await promoteWaitlistAfterCancellation(tenantSlug, cancelled)
+    }
     logger.info(
       {
         event: 'payment.cancelled',
@@ -318,10 +338,9 @@ export async function cancelPendingPaymentBooking(
 ): Promise<void> {
   const payment = await findPaymentByAppointment(tenantSlug, appointmentId)
   if (!payment || payment.status !== 'pending') return
-  await Promise.all([
-    updatePaymentStatus(tenantSlug, payment.providerRef, 'cancelled'),
-    updateAppointmentStatus(appointmentId, tenantSlug, 'cancelled'),
-  ])
+  await updatePaymentStatus(tenantSlug, payment.providerRef, 'cancelled')
+  const cancelled = await cancelAppointment(appointmentId, tenantSlug)
+  if (cancelled) await promoteWaitlistAfterCancellation(tenantSlug, cancelled)
   logger.info(
     { event: 'payment.cancelled_by_patient', tenantSlug, appointmentId },
     'Payment and appointment cancelled via cancel URL — slot freed immediately',
@@ -333,7 +352,7 @@ export async function expireStalePayments(): Promise<void> {
   const stale = await findExpiredPendingPayments(new Date())
   for (const payment of stale) {
     await updatePaymentStatus(payment.tenantSlug, payment.providerRef, 'expired')
-    await updateAppointmentStatus(payment.appointmentId, payment.tenantSlug, 'cancelled')
+    const cancelled = await cancelAppointment(payment.appointmentId, payment.tenantSlug)
     logger.info(
       {
         event: 'payment.expired',
@@ -342,33 +361,9 @@ export async function expireStalePayments(): Promise<void> {
       },
       'Payment expired — appointment cancelled',
     )
-    // GAP-09: notify the next patient in waitlist after the slot is freed
-    try {
-      const appt = await getAppointmentById(payment.appointmentId, payment.tenantSlug)
-      if (appt) {
-        const next = await selectWaitlistReplacement(payment.tenantSlug, { date: appt.date })
-        if (next) {
-          sendWaitlistNotification({
-            paciente: next.paciente,
-            telefone: next.telefone,
-            date: appt.date,
-            time: appt.time,
-            tenantSlug: payment.tenantSlug,
-          }).catch((err: unknown) =>
-            logger.error(
-              { err, event: 'payment.expired.waitlist_notify_failed' },
-              'Waitlist notification failed after payment expiry',
-            ),
-          )
-        }
-      }
-    } catch (err) {
-      logger.error(
-        { err, event: 'payment.expired.waitlist_error', tenantSlug: payment.tenantSlug },
-        'Waitlist replacement failed after payment expiry',
-      )
-    }
+    if (cancelled) await promoteWaitlistAfterCancellation(payment.tenantSlug, cancelled)
   }
+  await rotateExpiredWaitlistOffers()
 }
 
 export type SettleResult = 'ok' | 'already_settled' | 'not_a_deposit' | 'not_found'

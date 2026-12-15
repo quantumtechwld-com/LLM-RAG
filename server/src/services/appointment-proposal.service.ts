@@ -17,9 +17,11 @@ import {
   type ProposalScope,
 } from '@repositories/appointment-proposal.repository'
 import {
+  cancelAppointment,
   getAppointmentByProposalId,
   updateAppointmentStatus,
 } from '@repositories/appointment.repository'
+import { promoteWaitlistAfterCancellation } from '@services/waitlist-automatic.service'
 import { findPaymentByProposalId } from '@repositories/payment.repository'
 import type { ProposalPaymentResult } from '@repositories/appointment-proposal.repository'
 
@@ -477,7 +479,8 @@ export async function confirmProposal(input: {
   } catch (error) {
     const failureCode = getErrorCode(error)
     if (appointment && failureCode === 'PAYMENT_UNAVAILABLE') {
-      await updateAppointmentStatus(appointment.id, scope.tenantSlug, 'cancelled')
+      const cancelled = await cancelAppointment(appointment.id, scope.tenantSlug)
+      if (cancelled) await promoteWaitlistAfterCancellation(scope.tenantSlug, cancelled)
       const failed = await markAppointmentProposalPaymentFailed(
         scope,
         proposalId,

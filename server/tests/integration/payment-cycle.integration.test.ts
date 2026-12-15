@@ -14,6 +14,7 @@ import { AppointmentProposalModel } from '@models/appointment-proposal.model'
 import { OtpSessionVerificationModel } from '@models/otp-session-verification.model'
 import { SessionModel } from '@models/session.model'
 import { ReturnGrantModel } from '@models/return-grant.model'
+import { cancelAppointment } from '@repositories/appointment.repository'
 import { agendaTool } from '../../src/tools/agenda.tool'
 import { Types } from 'mongoose'
 import {
@@ -432,6 +433,21 @@ describe('handleWebhook — confirmação de pagamento', () => {
 
     const appt = await AppointmentModel.findById(appointmentId).lean()
     expect(appt?.status).toBe('active')
+  })
+
+  it('não reativa uma consulta cancelada antes de chegar o webhook pago', async () => {
+    mockSendSmsConfirmation.mockClear()
+    await cancelAppointment(appointmentId, TENANT)
+    mockParseWebhookEvent.mockReturnValue({
+      providerRef: PROVIDER_REF,
+      status: 'paid',
+      rawPayload: {},
+    } satisfies PaymentWebhookEvent)
+
+    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+
+    expect((await AppointmentModel.findById(appointmentId).lean())?.status).toBe('cancelled')
+    expect(mockSendSmsConfirmation).not.toHaveBeenCalled()
   })
 
   it('failed → appointment cancelled, payment failed', async () => {

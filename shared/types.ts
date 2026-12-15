@@ -1,5 +1,17 @@
 export type TenantRole = 'tenant_editor' | 'knowledge_manager' | 'super_admin'
 
+export interface WaitlistEntryResponse {
+  id: string
+  paciente: string
+  telefone: string
+  dataPref?: string
+  specialtyId?: string
+  unitId?: string
+  status: 'waiting' | 'notified' | 'booked' | 'cancelled'
+  createdAt: string
+  humanFollowUpRequired?: boolean
+}
+
 // ─── Tenant Configuration ─────────────────────────────────────────────────────
 
 export interface TenantPersona {

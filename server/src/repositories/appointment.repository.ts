@@ -1,12 +1,14 @@
-import mongoose, { Types } from 'mongoose'
+import mongoose, { Types, type PipelineStage } from 'mongoose'
 import {
   AppointmentModel,
   type IAppointment,
   type IAppointmentCommercialSnapshot,
   type IAppointmentOfferSnapshot,
+  type IAppointmentWaitlistPromotion,
   type NoShowRisk,
 } from '@models/appointment.model'
 import { paginationSkip, type PaginationParams } from '@core/pagination'
+import { logger } from '../logger'
 
 export class AppointmentSlotConflictError extends Error {
   constructor(
@@ -88,25 +90,194 @@ async function queueCalendarOperationForExistingAppointment(
   appointmentId: unknown,
   operation: 'upsert' | 'delete',
 ): Promise<void> {
-  await AppointmentModel.updateOne(
+  try {
+    await AppointmentModel.updateOne(
+      {
+        _id: appointmentId,
+        tenantSlug,
+        calendarSync: { $exists: true },
+        'calendarSync.status': { $ne: 'disconnected' },
+      },
+      {
+        $set: {
+          'calendarSync.status': 'pending',
+          'calendarSync.operation': operation,
+          'calendarSync.attempts': 0,
+        },
+        $unset: {
+          'calendarSync.nextAttemptAt': 1,
+          'calendarSync.lastAttemptAt': 1,
+        },
+      },
+    ).exec()
+  } catch (error) {
+    logger.error(
+      {
+        event: 'appointment.calendar_queue.failed',
+        tenantSlug,
+        appointmentId: String(appointmentId),
+        operation,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      },
+      'Falha ao enfileirar sincronização do Google Calendar; a operação principal continuará',
+    )
+  }
+}
+
+function atomicCancellationUpdate(): PipelineStage[] {
+  return [
     {
-      _id: appointmentId,
+      $set: {
+        status: 'cancelled',
+        waitlistPromotion: {
+          state: 'pending',
+          sourceId: { $toString: '$_id' },
+          slotId: '$slotId',
+          date: '$date',
+          time: '$time',
+          offer: {
+            offerId: { $ifNull: ['$offerId', null] },
+            unitId: { $ifNull: ['$unitId', null] },
+            specialtyId: { $ifNull: ['$specialtyId', null] },
+            professionalId: { $ifNull: ['$professionalId', null] },
+            serviceId: { $ifNull: ['$serviceId', null] },
+          },
+          attempts: 0,
+        },
+      },
+    },
+  ]
+}
+
+export async function claimWaitlistPromotion(
+  tenantSlug: string,
+  sourceId: string,
+  leaseId: string,
+  now: Date,
+  leaseExpiresAt: Date,
+): Promise<IAppointmentWaitlistPromotion | null> {
+  if (!Types.ObjectId.isValid(sourceId)) return null
+  const doc = await AppointmentModel.findOneAndUpdate(
+    {
+      _id: new Types.ObjectId(sourceId),
       tenantSlug,
-      calendarSync: { $exists: true },
-      'calendarSync.status': { $ne: 'disconnected' },
+      status: 'cancelled',
+      $or: [
+        { 'waitlistPromotion.state': 'pending' },
+        {
+          'waitlistPromotion.state': 'processing',
+          'waitlistPromotion.leaseExpiresAt': { $lte: now },
+        },
+        {
+          'waitlistPromotion.state': 'active',
+          $or: [
+            { 'waitlistPromotion.leaseId': { $exists: false } },
+            { 'waitlistPromotion.leaseExpiresAt': { $lte: now } },
+          ],
+        },
+      ],
     },
     {
       $set: {
-        'calendarSync.status': 'pending',
-        'calendarSync.operation': operation,
-        'calendarSync.attempts': 0,
+        'waitlistPromotion.state': 'processing',
+        'waitlistPromotion.leaseId': leaseId,
+        'waitlistPromotion.leaseExpiresAt': leaseExpiresAt,
       },
+      $inc: { 'waitlistPromotion.attempts': 1 },
+    },
+    { new: true },
+  )
+    .select('+waitlistPromotion.leaseId')
+    .lean()
+    .exec()
+  return doc?.waitlistPromotion ?? null
+}
+
+export async function listRecoverableWaitlistPromotions(
+  now: Date,
+  limit = 200,
+): Promise<Array<{ tenantSlug: string; promotion: IAppointmentWaitlistPromotion }>> {
+  const docs = await AppointmentModel.find({
+    status: 'cancelled',
+    $or: [
+      { 'waitlistPromotion.state': 'pending' },
+      {
+        'waitlistPromotion.state': 'processing',
+        'waitlistPromotion.leaseExpiresAt': { $lte: now },
+      },
+      {
+        'waitlistPromotion.state': 'active',
+        $or: [
+          { 'waitlistPromotion.leaseId': { $exists: false } },
+          { 'waitlistPromotion.leaseExpiresAt': { $lte: now } },
+        ],
+      },
+    ],
+  })
+    .select('tenantSlug waitlistPromotion')
+    .sort({ updatedAt: 1 })
+    .limit(limit)
+    .lean()
+    .exec()
+  return docs.flatMap((doc) =>
+    doc.waitlistPromotion
+      ? [{ tenantSlug: doc.tenantSlug, promotion: doc.waitlistPromotion }]
+      : [],
+  )
+}
+
+export async function completeWaitlistPromotionSource(
+  tenantSlug: string,
+  sourceId: string,
+  state: 'completed' | 'skipped',
+): Promise<boolean> {
+  if (!Types.ObjectId.isValid(sourceId)) return false
+  const result = await AppointmentModel.updateOne(
+    {
+      _id: new Types.ObjectId(sourceId),
+      tenantSlug,
+      status: 'cancelled',
+      'waitlistPromotion.state': { $in: ['pending', 'processing', 'active'] },
+    },
+    {
+      $set: { 'waitlistPromotion.state': state },
       $unset: {
-        'calendarSync.nextAttemptAt': 1,
-        'calendarSync.lastAttemptAt': 1,
+        'waitlistPromotion.leaseId': 1,
+        'waitlistPromotion.leaseExpiresAt': 1,
+        'waitlistPromotion.activeEntryId': 1,
+        'waitlistPromotion.activeOfferExpiresAt': 1,
       },
     },
   ).exec()
+  return result.modifiedCount > 0
+}
+
+export async function updateWaitlistPromotion(
+  tenantSlug: string,
+  sourceId: string,
+  leaseId: string,
+  state: IAppointmentWaitlistPromotion['state'],
+  activeEntryId?: string,
+  activeOfferExpiresAt?: Date,
+): Promise<boolean> {
+  if (!Types.ObjectId.isValid(sourceId)) return false
+  const set: Record<string, unknown> = { 'waitlistPromotion.state': state }
+  const unset: Record<string, 1> = {
+    'waitlistPromotion.leaseId': 1,
+    'waitlistPromotion.leaseExpiresAt': 1,
+  }
+  if (state === 'active' && activeEntryId && activeOfferExpiresAt) {
+    set['waitlistPromotion.activeEntryId'] = activeEntryId
+    set['waitlistPromotion.activeOfferExpiresAt'] = activeOfferExpiresAt
+  } else {
+    unset['waitlistPromotion.activeEntryId'] = 1
+    unset['waitlistPromotion.activeOfferExpiresAt'] = 1
+  }
+  const result = await AppointmentModel.updateOne(
+    { _id: new Types.ObjectId(sourceId), tenantSlug, status: 'cancelled', 'waitlistPromotion.leaseId': leaseId },
+    { $set: set, $unset: unset },
+  ).exec()
+  return result.modifiedCount > 0
 }
 
 async function queueCalendarMoveForExistingAppointment(
@@ -114,26 +285,39 @@ async function queueCalendarMoveForExistingAppointment(
   appointmentId: unknown,
   previousProfessionalId: string,
 ): Promise<void> {
-  await AppointmentModel.updateOne(
-    {
-      _id: appointmentId,
-      tenantSlug,
-      calendarSync: { $exists: true },
-      'calendarSync.status': { $ne: 'disconnected' },
-    },
-    {
-      $set: {
-        'calendarSync.status': 'pending',
-        'calendarSync.operation': 'move',
-        'calendarSync.previousProfessionalId': previousProfessionalId,
-        'calendarSync.attempts': 0,
+  try {
+    await AppointmentModel.updateOne(
+      {
+        _id: appointmentId,
+        tenantSlug,
+        calendarSync: { $exists: true },
+        'calendarSync.status': { $ne: 'disconnected' },
       },
-      $unset: {
-        'calendarSync.nextAttemptAt': 1,
-        'calendarSync.lastAttemptAt': 1,
+      {
+        $set: {
+          'calendarSync.status': 'pending',
+          'calendarSync.operation': 'move',
+          'calendarSync.previousProfessionalId': previousProfessionalId,
+          'calendarSync.attempts': 0,
+        },
+        $unset: {
+          'calendarSync.nextAttemptAt': 1,
+          'calendarSync.lastAttemptAt': 1,
+        },
       },
-    },
-  ).exec()
+    ).exec()
+  } catch (error) {
+    logger.error(
+      {
+        event: 'appointment.calendar_queue.failed',
+        tenantSlug,
+        appointmentId: String(appointmentId),
+        operation: 'move',
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      },
+      'Falha ao enfileirar mudança do Google Calendar; a operação principal continuará',
+    )
+  }
 }
 
 const MAX_SHORT_CODE_CREATE_ATTEMPTS = 3
@@ -394,6 +578,32 @@ export async function updateAppointmentStatus(
   return result.modifiedCount > 0
 }
 
+/** Payment callbacks may only confirm a still-pending booking; never resurrect a cancelled slot. */
+export async function activatePendingPaymentAppointment(
+  appointmentId: string,
+  tenantSlug: string,
+): Promise<boolean> {
+  let id: Types.ObjectId
+  try {
+    id = new Types.ObjectId(appointmentId)
+  } catch {
+    return false
+  }
+  const updated = await AppointmentModel.findOneAndUpdate(
+    { _id: id, tenantSlug, status: 'pending_payment' },
+    { $set: { status: 'active' } },
+    { new: false },
+  )
+    .select('_id calendarSync')
+    .lean()
+    .exec()
+  if (!updated) return false
+  if (updated.calendarSync) {
+    await queueCalendarOperationForExistingAppointment(tenantSlug, id, 'upsert')
+  }
+  return true
+}
+
 export async function getAppointmentStats(tenantSlug: string): Promise<Record<string, number>> {
   const results = await AppointmentModel.aggregate([
     { $match: { tenantSlug } },
@@ -449,6 +659,8 @@ export async function cancelAppointment(
   // fechando o IDOR sem afectar o CRUD do Admin (que nunca passa este parâmetro).
   telefone?: string,
 ): Promise<{
+  id: string
+  slotId: string
   shortCode: string
   paciente: string
   date: string
@@ -481,7 +693,7 @@ export async function cancelAppointment(
 
   const doc = await AppointmentModel.findOneAndUpdate(
     filter,
-    { status: 'cancelled' },
+    atomicCancellationUpdate(),
     { new: false },
   )
     .lean()
@@ -502,6 +714,8 @@ export async function cancelAppointment(
         }
       : undefined
   return {
+    id: (doc._id as { toString(): string }).toString(),
+    slotId: doc.slotId,
     shortCode: doc.shortCode,
     paciente: doc.paciente,
     date: doc.date,
@@ -521,6 +735,7 @@ export async function cancelAppointmentByDetails(
   telefone?: string,
 ): Promise<{
   id: string
+  slotId: string
   paciente: string
   date: string
   time: string
@@ -544,7 +759,7 @@ export async function cancelAppointmentByDetails(
 
   const doc = await AppointmentModel.findOneAndUpdate(
     filter,
-    { status: 'cancelled' },
+    atomicCancellationUpdate(),
     { new: false },
   )
     .lean()
@@ -566,6 +781,7 @@ export async function cancelAppointmentByDetails(
       : undefined
   return {
     id: (doc._id as { toString(): string }).toString(),
+    slotId: doc.slotId,
     paciente: doc.paciente,
     date: doc.date,
     time: doc.time,

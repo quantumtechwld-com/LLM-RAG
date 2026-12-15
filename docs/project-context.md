@@ -405,7 +405,7 @@ Antes de qualquer chamada ao LLM, o guardrail classifica a mensagem e determina 
 | Item | Descrição |
 |---|---|
 | **TASK-07/08** | Admin UI — tab "Pagamentos" no `AdminPage.tsx` + rotas admin de listagem |
-| **GAP-09** | `expireStalePayments` notificar waitlist após expirar slot (cron já existe, falta chamar `selectWaitlistReplacement`) |
+| **GAP-09** | ✅ Resolvido: cancelamentos de pagamentos persistem intenção de promoção e o cron retoma promoções/expirações da lista de espera (`waitlist-automatic.service.ts`; ver [FEATURES.md](FEATURES.md#f32--promoção-automática-da-lista-de-espera-2026-12-15)) |
 | **GAP-10** | `consultar_minhas_consultas` mostrar `pending_payment` com data de expiração |
 | **TASK-10** | Activar tenant `cmp` — adicionar bloco `"payment"` ao `config.json` no VPS + configurar `STRIPE_WEBHOOK_SECRET` |
 

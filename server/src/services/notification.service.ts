@@ -34,6 +34,16 @@ export interface WaitlistNotification {
   tenantSlug: string
 }
 
+export interface WaitlistOfferSms {
+  paciente: string
+  telefone: string
+  date: string
+  time: string
+  tenantSlug: string
+  code: string
+  expiresInMinutes: number
+}
+
 const DEFAULT_APPOINTMENT_TEMPLATE =
   'Olá, {name}! A sua consulta foi confirmada para {date} às {time}. ID: {id}. Para cancelar, informe este ID ao assistente.'
 
@@ -372,6 +382,7 @@ export async function sendWaitlistNotification(
     } catch (err) {
       logger.error({ event: 'notification.waitlist.failed', err }, 'Falha ao notificar waitlist')
     }
+
     return
   }
 
@@ -387,6 +398,53 @@ export async function sendWaitlistNotification(
     },
     `[DEV] Notificação de vaga não enviada — NOTIFICATIONS_ENABLED=false`,
   )
+}
+
+/**
+ * Sends a time-limited acceptance code. Delivery status is returned so an undelivered
+ * offer can be rotated safely. The code itself is never written to logs.
+ */
+export async function sendWaitlistOfferSms(details: WaitlistOfferSms): Promise<boolean> {
+  const body =
+    `Olá, ${details.paciente}! Abriu uma vaga para ${details.date} às ${details.time}. ` +
+    `Para aceitar, escreva no chat: ACEITAR ${details.code}. Para recusar, escreva: RECUSAR ${details.code}. ` +
+    `O código expira em ${details.expiresInMinutes} minutos.`
+
+  if (!env.NOTIFICATIONS_ENABLED || !env.TWILIO_ACCOUNT_SID || !details.telefone) {
+    logger.warn(
+      {
+        event: 'notification.waitlist_offer.unavailable',
+        tenantSlug: details.tenantSlug,
+        telefone: maskPhone(details.telefone),
+      },
+      'SMS de oferta de lista de espera não enviado',
+    )
+    return false
+  }
+
+  try {
+    await sendSms(details.telefone, body)
+    logger.info(
+      {
+        event: 'notification.waitlist_offer.sent',
+        tenantSlug: details.tenantSlug,
+        paciente: redactPersonName(details.paciente),
+        telefone: maskPhone(details.telefone),
+      },
+      'SMS de oferta da lista de espera enviado',
+    )
+    return true
+  } catch (err) {
+    logger.error(
+      {
+        event: 'notification.waitlist_offer.failed',
+        tenantSlug: details.tenantSlug,
+        errorName: err instanceof Error ? err.name : 'UnknownError',
+      },
+      'Falha ao enviar SMS de oferta da lista de espera',
+    )
+    return false
+  }
 }
 
 /**

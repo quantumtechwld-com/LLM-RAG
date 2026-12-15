@@ -22,9 +22,10 @@ import { logger } from '../logger'
 import { expireStalePayments } from '../services/payment/payment.service'
 import {
   findOrphanPendingPaymentAppointments,
-  updateAppointmentStatus,
+  cancelAppointment,
 } from '../repositories/appointment.repository'
 import { findPaymentByAppointment } from '../repositories/payment.repository'
+import { promoteWaitlistAfterCancellation } from '../services/waitlist-automatic.service'
 
 const ORPHAN_GRACE_MINUTES = 35 // slightly above max expiryMinutes (30) to avoid false positives
 
@@ -37,7 +38,8 @@ async function cancelOrphanAppointments(): Promise<number> {
     const payment = await findPaymentByAppointment(appt.tenantSlug, appt.id)
 
     if (!payment) {
-      await updateAppointmentStatus(appt.id, appt.tenantSlug, 'cancelled')
+      const cancellation = await cancelAppointment(appt.id, appt.tenantSlug)
+      if (cancellation) await promoteWaitlistAfterCancellation(appt.tenantSlug, cancellation)
       logger.warn(
         { event: 'payment.orphan_cancelled', tenantSlug: appt.tenantSlug, appointmentId: appt.id },
         'Orphan pending_payment appointment cancelled — no Payment record found',

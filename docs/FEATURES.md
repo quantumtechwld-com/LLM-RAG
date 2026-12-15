@@ -438,7 +438,31 @@ Ver [ARCHITECTURE.md](ARCHITECTURE.md) para o modelo e as rotas, e
 
 ---
 
-### F32 — Google Calendar por profissional (2026-12-15)
+### F32 — Promoção automática da lista de espera (2026-12-15)
+
+Uma vaga libertada por um cancelamento elegível é oferecida por SMS ao próximo paciente
+compatível. A oferta dura **15 minutos**, mas não reserva a vaga: outra marcação pode ocupá-la
+antes de o paciente aceitar.
+
+| Etapa / condição | Comportamento confirmado |
+|---|---|
+| Oferta | A atribuição é FIFO entre pacientes elegíveis; o SMS contém um código de 8 dígitos e validade de 15 minutos. A vaga continua disponível para outras marcações até haver uma reserva efectiva. |
+| Aceite ou recusa no chat | O turno inteiro tem de ser `ACEITAR <código>` ou `RECUSAR <código>` (o código recebido por SMS, sem texto adicional). O modelo não aceita uma paráfrase, uma negação ou uma frase que apenas contenha o comando. |
+| Aceite | O servidor reivindica o código uma única vez, revalida o slot, a ausência profissional e a oferta activa, e só então cria a consulta. O índice único de slots reserváveis é a última guarda atómica contra duas reservas concorrentes. |
+| Pagamento | A consulta aceite só começa em `pending_payment` quando `payment.enabled && payment.mandatory`; uma consulta elegível como retorno gratuito continua sem cobrança. |
+| Rotação | Após recusa, expiração ou falha confirmada de envio SMS, a promoção tenta o próximo paciente e revalida a vaga. O mesmo paciente não volta a receber a mesma combinação origem/vaga: as tentativas ficam persistidas. Se o SMS tiver resultado ambíguo por interrupção, a oferta activa é recuperada sem reenviar um SMS potencialmente duplicado. |
+| Recuperação | A intenção de promoção é persistida atomicamente com o cancelamento. O caminho imediato tenta processá-la; o cron de expiração de pagamentos retoma promoções pendentes/recuperáveis e ofertas expiradas após reinício ou falha. |
+| Ausência profissional | Uma ausência torna o profissional indisponível e não liberta uma vaga utilizável para promover a fila existente. As consultas afectadas são canceladas e os próprios pacientes são adicionados à fila, quando existe telefone e dados da oferta. |
+| Google Calendar | A sincronização é enfileirada separadamente e é best-effort; falha ou atraso no calendário não bloqueia o cancelamento, a libertação da vaga ou a promoção. |
+| Acompanhamento humano | Quando a oferta deixa de poder ser concluída automaticamente, `humanFollowUpRequired` é exposto na API e assinalado na lista de espera do Admin. |
+
+Ver [ARCHITECTURE.md](ARCHITECTURE.md#automatic-waitlist-promotion) para o estado durável
+e o diagrama do fluxo, e [TESTING.md](TESTING.md#automatic-waitlist-promotion) para os testes
+focados e respectivos comandos.
+
+---
+
+### F33 — Google Calendar por profissional (2026-12-15)
 
 **Estado:** implementado no código; testes focados verdes; **não configurado nem validado em produção**.
 

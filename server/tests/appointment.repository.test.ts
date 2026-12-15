@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { AppointmentModel } from '../src/models/appointment.model'
 import {
   AppointmentSlotConflictError,
@@ -7,6 +7,10 @@ import {
   getBookedSlotIds,
   cancelAppointment,
   cancelAppointmentByDetails,
+  claimWaitlistPromotion,
+  listRecoverableWaitlistPromotions,
+  updateWaitlistPromotion,
+  completeWaitlistPromotionSource,
   getPatientHistory,
   getAppointmentsByPhone,
   listAppointments,
@@ -208,6 +212,111 @@ describe('cancelAppointment', () => {
     expect(typeof result?.shortCode).toBe('string')
     expect(result?.shortCode.length).toBeGreaterThan(0)
     expect(await isSlotBooked(TENANT, 'slot-2026-07-06-0900')).toBe(false)
+  })
+
+  it('persists promotion intent atomically with cancellation', async () => {
+    const { id } = await createAppointment({
+      tenantSlug: TENANT,
+      slotId: 'slot-durable-outbox',
+      paciente: 'Maria',
+      date: '2026-07-06',
+      time: '09:00',
+      offerId: 'offer-a',
+      unitId: 'unit-a',
+      specialtyId: 'specialty-a',
+      professionalId: 'professional-a',
+      serviceId: 'service-a',
+    })
+
+    await cancelAppointment(id, TENANT)
+    const doc = await AppointmentModel.findOne({ _id: id, tenantSlug: TENANT }).lean().exec()
+
+    expect(doc?.status).toBe('cancelled')
+    expect(doc?.waitlistPromotion).toMatchObject({
+      state: 'pending',
+      sourceId: id,
+      slotId: 'slot-durable-outbox',
+      date: '2026-07-06',
+      time: '09:00',
+      offer: {
+        offerId: 'offer-a',
+        unitId: 'unit-a',
+        specialtyId: 'specialty-a',
+        professionalId: 'professional-a',
+        serviceId: 'service-a',
+      },
+    })
+  })
+
+  it('claims promotion intents with tenant isolation and recovers expired worker leases', async () => {
+    const { id } = await createAppointment({
+      tenantSlug: TENANT,
+      slotId: 'slot-promotion-recovery',
+      paciente: 'Maria',
+      date: '2026-07-06',
+      time: '09:00',
+      offerId: 'offer-a',
+      unitId: 'unit-a',
+      specialtyId: 'specialty-a',
+      professionalId: 'professional-a',
+      serviceId: 'service-a',
+    })
+    await cancelAppointment(id, TENANT)
+    const now = new Date()
+    const leaseId = 'worker-one'
+
+    expect(await claimWaitlistPromotion(OTHER_TENANT, id, 'wrong-tenant-worker', now, new Date(now.getTime() + 60_000))).toBeNull()
+    const claimed = await claimWaitlistPromotion(
+      TENANT,
+      id,
+      leaseId,
+      now,
+      new Date(now.getTime() + 60_000),
+    )
+    expect(claimed?.state).toBe('processing')
+    const recoverable = await listRecoverableWaitlistPromotions(now)
+    expect(recoverable.some((item) => item.promotion.sourceId === id)).toBe(false)
+
+    const reclaimed = await claimWaitlistPromotion(
+      TENANT,
+      id,
+      'worker-two',
+      new Date(now.getTime() + 61_000),
+      new Date(now.getTime() + 121_000),
+    )
+    expect(reclaimed?.state).toBe('processing')
+    expect(await updateWaitlistPromotion(TENANT, id, 'worker-one', 'active', 'entry', new Date())).toBe(false)
+    expect(await updateWaitlistPromotion(TENANT, id, 'worker-two', 'active', 'entry', new Date())).toBe(true)
+    const activeRecoverable = await listRecoverableWaitlistPromotions(new Date())
+    expect(activeRecoverable.some((item) => item.promotion.sourceId === id)).toBe(true)
+    expect(await completeWaitlistPromotionSource(TENANT, id, 'completed')).toBe(true)
+  })
+
+  it('continues cancellation when Calendar enqueue throws', async () => {
+    const { id } = await createAppointment({
+      tenantSlug: TENANT,
+      slotId: 'slot-calendar-failure',
+      paciente: 'Maria',
+      date: '2026-07-06',
+      time: '09:00',
+      calendarSync: { status: 'synced', attempts: 0 },
+    })
+    const updateSpy = vi.spyOn(AppointmentModel, 'updateOne').mockImplementationOnce(
+      (() => ({
+        exec: () => Promise.reject(new Error('simulated Calendar queue failure')),
+      })) as typeof AppointmentModel.updateOne,
+    )
+
+    try {
+      const cancelled = await cancelAppointment(id, TENANT)
+
+      expect(cancelled?.id).toBe(id)
+      expect(await AppointmentModel.findOne({ _id: id, tenantSlug: TENANT }).select('status').lean()).toMatchObject({
+        status: 'cancelled',
+      })
+    } finally {
+      updateSpy.mockRestore()
+    }
   })
 
   it('returns null for an ID that does not exist', async () => {

@@ -23,14 +23,13 @@ import {
   getWaitlistCount,
   getWaitlistEntryById,
   cancelWaitlistEntry,
-  markNotified,
 } from '@repositories/waitlist.repository'
 import { getOperationalCatalog } from '@repositories/operational-catalog.repository'
-import { selectWaitlistReplacement } from '@services/waitlist-replacement.service'
 import {
-  sendManualCancellationNotification,
-  sendWaitlistNotification,
-} from '@services/notification.service'
+  offerSpecificWaitlistEntry,
+  promoteWaitlistAfterCancellation,
+} from '@services/waitlist-automatic.service'
+import { sendManualCancellationNotification } from '@services/notification.service'
 import { getSessionStats } from '@repositories/session.repository'
 import { listPatientProfiles, deletePatientProfile } from '@repositories/patient-profile.repository'
 import {
@@ -257,7 +256,7 @@ router.patch(
           logger.error({ err }, 'Failed to send manual cancellation notification'),
         )
       }
-      await selectWaitlistReplacement(tenant, cancelled)
+      await promoteWaitlistAfterCancellation(tenant, cancelled)
       res.json({ id, status })
       return
     }
@@ -504,7 +503,7 @@ router.post(
     }
 
     const entry = await getWaitlistEntryById(tenant, id)
-    if (!entry || entry.status === 'booked' || entry.status === 'cancelled') {
+    if (!entry || entry.status !== 'waiting' || !entry.offer) {
       res.status(404).json({
         error: {
           code: 'NOT_FOUND',
@@ -514,20 +513,22 @@ router.post(
       return
     }
 
-    const tenantResult = await getTenant(tenant)
-    const notificationTemplates = tenantResult.ok ? tenantResult.value.notifications : undefined
-
-    await sendWaitlistNotification(
-      {
-        paciente: entry.paciente,
-        telefone: entry.telefone,
-        date: body.data.data,
-        time: body.data.hora,
-        tenantSlug: tenant,
-      },
-      notificationTemplates,
-    )
-    await markNotified(id)
+    const sent = await offerSpecificWaitlistEntry({
+      tenantSlug: tenant,
+      entryId: id,
+      offer: entry.offer,
+      date: body.data.data,
+      time: body.data.hora,
+    })
+    if (!sent) {
+      res.status(409).json({
+        error: {
+          code: 'WAITLIST_OFFER_UNAVAILABLE',
+          message: 'A vaga não está disponível, a oferta já foi enviada ou o SMS não pôde ser entregue.',
+        },
+      })
+      return
+    }
 
     const actor = resolveActor(res)
 
