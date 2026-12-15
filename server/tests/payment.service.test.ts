@@ -101,7 +101,7 @@ describe('TenantPaymentConfig', () => {
       provider: 'stripe',
       currency: 'BRL',
       methods: ['pix', 'card'],
-      expiryMinutes: 20,
+      expiryMinutes: 30,
       refund: { autoSupported: true },
       stripe: { amountIncludesIof: 'never' },
     }

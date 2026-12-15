@@ -3,7 +3,12 @@ import { env } from './env'
 
 const pinoOptions: pino.LoggerOptions = {
   level: env.NODE_ENV === 'production' ? 'info' : 'debug',
-  redact: ['req.headers.authorization', 'req.headers.cookie', 'openaiApiKey'],
+  redact: [
+    'req.headers.authorization',
+    'req.headers.cookie',
+    'req.headers["stripe-signature"]',
+    'openaiApiKey',
+  ],
 }
 
 export const logger =

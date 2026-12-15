@@ -95,4 +95,56 @@ describe('getTenant', () => {
       }).success,
     ).toBe(false)
   })
+
+  it('aceita apenas referências canónicas de variáveis Stripe e não devolve credenciais', async () => {
+    const result = await getTenant('demo', REAL_CONFIGS)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const parsed = TenantConfigSchema.safeParse({
+      ...result.value,
+      slug: 'clinica-demo',
+      payment: {
+        enabled: true,
+        provider: 'stripe',
+        currency: 'BRL',
+        methods: ['pix'],
+        stripe: {
+          secretKeyEnv: 'STRIPE_CLINICA_DEMO_SECRET_KEY',
+          webhookSecretEnv: 'STRIPE_CLINICA_DEMO_WEBHOOK_SECRET',
+          // A configuração nunca deve carregar o segredo; só a referência do env var.
+          secretKey: 'sk_test_fixture_not_a_credential',
+        },
+      },
+    })
+
+    expect(parsed.success).toBe(true)
+    if (!parsed.success) return
+    const stripeConfig = parsed.data.payment?.stripe as unknown as Record<string, unknown>
+    expect(stripeConfig['secretKeyEnv']).toBe('STRIPE_CLINICA_DEMO_SECRET_KEY')
+    expect(stripeConfig['webhookSecretEnv']).toBe('STRIPE_CLINICA_DEMO_WEBHOOK_SECRET')
+    expect(stripeConfig).not.toHaveProperty('secretKey')
+  })
+
+  it('rejeita referências Stripe que não correspondem ao slug canónico do tenant', async () => {
+    const result = await getTenant('demo', REAL_CONFIGS)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const parsed = TenantConfigSchema.safeParse({
+      ...result.value,
+      slug: 'clinica-demo',
+      payment: {
+        enabled: true,
+        provider: 'stripe',
+        currency: 'EUR',
+        stripe: {
+          secretKeyEnv: 'STRIPE_OTHER_TENANT_SECRET_KEY',
+          webhookSecretEnv: 'STRIPE_CLINICA_DEMO_WEBHOOK_SECRET',
+        },
+      },
+    })
+
+    expect(parsed.success).toBe(false)
+  })
 })

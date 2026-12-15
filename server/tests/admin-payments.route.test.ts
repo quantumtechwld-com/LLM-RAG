@@ -6,6 +6,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import request from 'supertest'
 import { PaymentModel } from '../src/models/payment.model'
+import { AppointmentModel } from '../src/models/appointment.model'
 import { AuditLogModel } from '../src/models/audit-log.model'
 
 const mockGetTenant = vi.hoisted(() => vi.fn())
@@ -58,6 +59,7 @@ async function seedPayment(overrides: Partial<Record<string, unknown>> = {}) {
 
 beforeEach(async () => {
   await PaymentModel.deleteMany({ tenantSlug: TENANT })
+  await AppointmentModel.deleteMany({ tenantSlug: { $in: [TENANT, 'other-payment-tenant'] } })
   await AuditLogModel.deleteMany({ tenant: TENANT })
   mockGetTenant.mockReset()
   mockGetTenant.mockResolvedValue(ok(makePublicTenant()))
@@ -84,6 +86,26 @@ describe('GET /admin/:tenant/payments', () => {
     expect(res.status).toBe(200)
     expect(res.body.total).toBe(2)
     expect(res.body.data).toHaveLength(2)
+  })
+
+  it('does not populate a linked appointment from another tenant', async () => {
+    const foreignAppointment = await AppointmentModel.create({
+      tenantSlug: 'other-payment-tenant',
+      slotId: `foreign-slot-${Date.now()}`,
+      paciente: 'Foreign Tenant Patient',
+      date: '2026-07-01',
+      time: '09:00',
+      status: 'active',
+    })
+    await seedPayment({ appointmentId: foreignAppointment._id.toString() })
+
+    const res = await request(app)
+      .get(`/admin/${TENANT}/payments`)
+      .set('Authorization', await adminToken())
+
+    expect(res.status).toBe(200)
+    expect(res.body.data[0].appointment).toBeUndefined()
+    expect(JSON.stringify(res.body)).not.toContain('Foreign Tenant Patient')
   })
 
   it('filters by status', async () => {

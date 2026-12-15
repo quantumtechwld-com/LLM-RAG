@@ -18,33 +18,27 @@ const mockSessionRetrieve = vi.hoisted(() => vi.fn())
 const mockPaymentIntentRetrieve = vi.hoisted(() => vi.fn())
 const mockRefundCreate = vi.hoisted(() => vi.fn())
 const mockWebhooksConstruct = vi.hoisted(() => vi.fn())
+const mockStripeConstructor = vi.hoisted(() => vi.fn())
 
 vi.mock('stripe', () => {
   return {
-    default: vi.fn().mockImplementation(() => ({
-      checkout: {
-        sessions: {
-          create: mockSessionCreate,
-          expire: mockSessionExpire,
-          retrieve: mockSessionRetrieve,
+    default: vi.fn().mockImplementation((secretKey: string) => {
+      mockStripeConstructor(secretKey)
+      return {
+        checkout: {
+          sessions: {
+            create: mockSessionCreate,
+            expire: mockSessionExpire,
+            retrieve: mockSessionRetrieve,
+          },
         },
-      },
-      paymentIntents: { retrieve: mockPaymentIntentRetrieve },
-      refunds: { create: mockRefundCreate },
-      webhooks: { constructEvent: mockWebhooksConstruct },
-    })),
+        paymentIntents: { retrieve: mockPaymentIntentRetrieve },
+        refunds: { create: mockRefundCreate },
+        webhooks: { constructEvent: mockWebhooksConstruct },
+      }
+    }),
   }
 })
-
-vi.mock('../src/env', () => ({
-  env: {
-    STRIPE_SECRET_KEY: 'sk_test_mock_key_for_unit_tests',
-    STRIPE_WEBHOOK_SECRET: 'whsec_mock',
-    APP_BASE_URL: 'https://demo.quantumtechwld.com',
-    NODE_ENV: 'test' as const,
-    PORT: 3001,
-  },
-}))
 
 vi.mock('../src/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -60,6 +54,7 @@ const BASE_REQUEST: PaymentCheckoutRequest = {
   amountCents: 5000,
   currency: 'EUR',
   preferredMethods: ['card'],
+  stripeSecretKey: 'sk_test_cmp_fixture',
   successUrl: 'https://demo.quantumtechwld.com/cmp?payment=success',
   cancelUrl: 'https://demo.quantumtechwld.com/cmp?payment=cancelled',
   metadata: { appointmentId: 'appt_test_001' },
@@ -84,6 +79,21 @@ beforeEach(() => {
 // ── createCheckout ────────────────────────────────────────────────────────────
 
 describe('StripeAdapter.createCheckout', () => {
+  it('cria o cliente com a chave tenant-specific e não a inclui nos parâmetros do checkout', async () => {
+    await makeAdapter().createCheckout(BASE_REQUEST)
+
+    expect(mockStripeConstructor).toHaveBeenCalledWith('sk_test_cmp_fixture')
+    expect(mockSessionCreate.mock.calls[0]?.[0]).not.toHaveProperty('stripeSecretKey')
+  })
+
+  it('falha fechado sem a chave Stripe da operação', async () => {
+    const { stripeSecretKey: _unused, ...requestWithoutKey } = BASE_REQUEST
+    await expect(
+      makeAdapter().createCheckout(requestWithoutKey),
+    ).rejects.toThrow(/secret|credential/i)
+    expect(mockSessionCreate).not.toHaveBeenCalled()
+  })
+
   it('devolve providerRef, checkoutUrl e expiresAt', async () => {
     const adapter = makeAdapter()
     const result = await adapter.createCheckout(BASE_REQUEST)
@@ -94,12 +104,12 @@ describe('StripeAdapter.createCheckout', () => {
     expect(result.expiresAt.getTime()).toBeGreaterThan(Date.now())
   })
 
-  it('NÃO envia payment_method_types (Managed Payments incompatível)', async () => {
+  it('envia apenas os métodos allowlisted para a conta Stripe', async () => {
     const adapter = makeAdapter()
     await adapter.createCheckout(BASE_REQUEST)
 
     const callArgs = mockSessionCreate.mock.calls[0]?.[0] as Record<string, unknown>
-    expect(callArgs).not.toHaveProperty('payment_method_types')
+    expect(callArgs['payment_method_types']).toEqual(['card'])
   })
 
   it('envia managed_payments: { enabled: false }', async () => {
@@ -181,6 +191,7 @@ describe('StripeAdapter.verifyWebhookSignature', () => {
       Buffer.from('body'),
       { 'stripe-signature': 't=1,v1=abc' },
       'whsec_mock',
+      'sk_test_cmp_fixture',
     )
     expect(valid).toBe(true)
   })
@@ -192,6 +203,7 @@ describe('StripeAdapter.verifyWebhookSignature', () => {
       Buffer.from('body'),
       { 'stripe-signature': 'invalid' },
       'whsec_mock',
+      'sk_test_cmp_fixture',
     )
     expect(valid).toBe(false)
   })
@@ -199,7 +211,12 @@ describe('StripeAdapter.verifyWebhookSignature', () => {
   it('usa stripe-signature header (não x-signature)', () => {
     mockWebhooksConstruct.mockReturnValue({ type: 'checkout.session.completed' })
     const adapter = makeAdapter()
-    adapter.verifyWebhookSignature(Buffer.from('body'), { 'stripe-signature': 'sig_abc' }, 'whsec')
+    adapter.verifyWebhookSignature(
+      Buffer.from('body'),
+      { 'stripe-signature': 'sig_abc' },
+      'whsec',
+      'sk_test_cmp_fixture',
+    )
     const [, sig] = mockWebhooksConstruct.mock.calls[0] ?? []
     expect(sig).toBe('sig_abc')
   })
@@ -214,19 +231,76 @@ describe('StripeAdapter.parseWebhookEvent', () => {
       data: { object: { id: 'cs_test_001', payment_status: 'paid', payment_intent: null } },
     })
     const adapter = makeAdapter()
-    const event = await adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w')
+    const event = await adapter.parseWebhookEvent(
+      Buffer.from('body'),
+      { 'stripe-signature': 's' },
+      'w',
+      'sk_test_cmp_fixture',
+    )
     expect(event.providerRef).toBe('cs_test_001')
     expect(event.status).toBe('paid')
   })
 
-  it('checkout.session.completed com payment_status unpaid → status failed', async () => {
+  it('checkout.session.completed com payment_status unpaid mantém o pagamento pending', async () => {
     mockWebhooksConstruct.mockReturnValue({
       type: 'checkout.session.completed',
       data: { object: { id: 'cs_test_002', payment_status: 'unpaid', payment_intent: null } },
     })
     const adapter = makeAdapter()
-    const event = await adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w')
-    expect(event.status).toBe('failed')
+    const event = await adapter.parseWebhookEvent(
+      Buffer.from('body'),
+      { 'stripe-signature': 's' },
+      'w',
+      'sk_test_cmp_fixture',
+    )
+    expect(event.status).toBe('pending')
+    expect(mockPaymentIntentRetrieve).not.toHaveBeenCalled()
+  })
+
+  it('checkout.session.async_payment_failed mantém o pagamento pending', async () => {
+    mockWebhooksConstruct.mockReturnValue({
+      type: 'checkout.session.async_payment_failed',
+      data: { object: { id: 'cs_async_failed_001', payment_intent: 'pi_async_001' } },
+    })
+    const adapter = makeAdapter()
+    const event = await adapter.parseWebhookEvent(
+      Buffer.from('body'),
+      { 'stripe-signature': 's' },
+      'w',
+      'sk_test_cmp_fixture',
+    )
+
+    expect(event.providerRef).toBe('cs_async_failed_001')
+    expect(event.status).toBe('pending')
+    expect(mockPaymentIntentRetrieve).not.toHaveBeenCalled()
+  })
+
+  it('checkout.session.async_payment_succeeded confirma e resolve o método real no PaymentIntent', async () => {
+    mockWebhooksConstruct.mockReturnValue({
+      type: 'checkout.session.async_payment_succeeded',
+      data: {
+        object: {
+          id: 'cs_async_success_001',
+          payment_status: 'paid',
+          payment_intent: 'pi_async_002',
+        },
+      },
+    })
+    mockPaymentIntentRetrieve.mockResolvedValueOnce({ payment_method: { type: 'pix' } })
+    const adapter = makeAdapter()
+    const event = await adapter.parseWebhookEvent(
+      Buffer.from('body'),
+      { 'stripe-signature': 's' },
+      'w',
+      'sk_test_cmp_fixture',
+    )
+
+    expect(event.providerRef).toBe('cs_async_success_001')
+    expect(event.status).toBe('paid')
+    expect(event.paymentMethodType).toBe('pix')
+    expect(mockPaymentIntentRetrieve).toHaveBeenCalledWith('pi_async_002', {
+      expand: ['payment_method'],
+    })
   })
 
   it('checkout.session.expired → status expired', async () => {
@@ -235,7 +309,12 @@ describe('StripeAdapter.parseWebhookEvent', () => {
       data: { object: { id: 'cs_test_003' } },
     })
     const adapter = makeAdapter()
-    const event = await adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w')
+    const event = await adapter.parseWebhookEvent(
+      Buffer.from('body'),
+      { 'stripe-signature': 's' },
+      'w',
+      'sk_test_cmp_fixture',
+    )
     expect(event.providerRef).toBe('cs_test_003')
     expect(event.status).toBe('expired')
   })
@@ -247,37 +326,129 @@ describe('StripeAdapter.parseWebhookEvent', () => {
     })
     mockPaymentIntentRetrieve.mockResolvedValueOnce({ payment_method: { type: 'mb_way' } })
     const adapter = makeAdapter()
-    const event = await adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w')
+    const event = await adapter.parseWebhookEvent(
+      Buffer.from('body'),
+      { 'stripe-signature': 's' },
+      'w',
+      'sk_test_cmp_fixture',
+    )
     expect(event.paymentMethodType).toBe('mb_way')
   })
 
-  it('payment_intent.payment_failed → lança erro (ignorado pelo caller)', async () => {
-    mockWebhooksConstruct.mockReturnValue({ type: 'payment_intent.payment_failed', data: { object: {} } })
+  it('não permite iniciar checkout PIX em moeda diferente de BRL', async () => {
     const adapter = makeAdapter()
+
     await expect(
-      adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w'),
-    ).rejects.toThrow('Unhandled Stripe event type')
+      adapter.createCheckout({
+        ...BASE_REQUEST,
+        currency: 'EUR',
+        preferredMethods: ['pix'],
+      }),
+    ).rejects.toThrow(/pix|BRL/i)
+    expect(mockSessionCreate).not.toHaveBeenCalled()
   })
 
-  it('evento desconhecido → lança erro', async () => {
+  it('só inclui PIX no checkout BRL quando pix está explicitamente allowlisted', async () => {
+    const adapter = makeAdapter()
+    await adapter.createCheckout({
+      ...BASE_REQUEST,
+      currency: 'BRL',
+      preferredMethods: ['pix'],
+      stripeAmountIncludesIof: 'always',
+    })
+
+    const callArgs = mockSessionCreate.mock.calls[0]?.[0] as Record<string, unknown>
+    expect(callArgs['payment_method_types']).toEqual(['pix'])
+    expect(callArgs['payment_method_options']).toEqual({
+      pix: {
+        expires_after_seconds: 30 * 60 + 60,
+        amount_includes_iof: 'always',
+      },
+    })
+  })
+
+  it('payment_intent.payment_failed mantém pending e identifica a sessão associada', async () => {
+    mockWebhooksConstruct.mockReturnValue({
+      id: 'evt_pi_failed_001',
+      type: 'payment_intent.payment_failed',
+      data: {
+        object: {
+          id: 'pi_failed_001',
+          metadata: {
+            checkoutSessionId: 'cs_failed_001',
+            tenantSlug: 'cmp',
+            appointmentId: 'appt_test_001',
+          },
+          amount: 5000,
+          currency: 'eur',
+        },
+      },
+    })
+    const adapter = makeAdapter()
+    const event = await adapter.parseWebhookEvent(
+      Buffer.from('body'),
+      { 'stripe-signature': 's' },
+      'w',
+      'sk_test_cmp_fixture',
+    )
+    expect(event.status).toBe('pending')
+    expect(event.providerRef).toBe('cs_failed_001')
+  })
+
+  it('evento desconhecido é ignorado', async () => {
     mockWebhooksConstruct.mockReturnValue({ type: 'customer.created', data: { object: {} } })
     const adapter = makeAdapter()
-    await expect(
-      adapter.parseWebhookEvent(Buffer.from('body'), { 'stripe-signature': 's' }, 'w'),
-    ).rejects.toThrow('Unhandled Stripe event type')
+    const event = await adapter.parseWebhookEvent(
+      Buffer.from('body'),
+      { 'stripe-signature': 's' },
+      'w',
+      'sk_test_cmp_fixture',
+    )
+    expect(event.status).toBe('ignored')
   })
 })
 
 // ── refund ────────────────────────────────────────────────────────────────────
 
 describe('StripeAdapter.refund', () => {
+  it('usa a conta Stripe do tenant também para executar refunds', async () => {
+    mockRefundCreate.mockResolvedValue({ id: 're_tenant_001', status: 'succeeded' })
+    const adapter = makeAdapter()
+
+    await adapter.refund({
+      providerRef: 'pi_tenant_001',
+      amountCents: 500,
+      stripeSecretKey: 'sk_test_cmp_fixture',
+    } as RefundRequest)
+
+    expect(mockStripeConstructor).toHaveBeenCalledWith('sk_test_cmp_fixture')
+    expect(mockRefundCreate).toHaveBeenCalledOnce()
+  })
+
+  it('não executa refund quando falta a chave Stripe da operação', async () => {
+    await expect(
+      makeAdapter().refund({
+        providerRef: 'pi_tenant_002',
+        amountCents: 500,
+      } as RefundRequest),
+    ).rejects.toThrow(/secret|credential/i)
+    expect(mockRefundCreate).not.toHaveBeenCalled()
+  })
+
   it('cs_ session ID → resolve PaymentIntent antes de reembolsar', async () => {
     mockSessionRetrieve.mockResolvedValue({ payment_intent: 'pi_mock_001' })
     mockRefundCreate.mockResolvedValue({ id: 're_mock_001', status: 'succeeded' })
     const adapter = makeAdapter()
-    const result = await adapter.refund({ providerRef: 'cs_test_001', amountCents: 1000 })
+    const result = await adapter.refund({
+      providerRef: 'cs_test_001',
+      amountCents: 1000,
+      stripeSecretKey: 'sk_test_cmp_fixture',
+    })
     expect(mockSessionRetrieve).toHaveBeenCalledWith('cs_test_001')
-    expect(mockRefundCreate).toHaveBeenCalledWith(expect.objectContaining({ payment_intent: 'pi_mock_001' }))
+    expect(mockRefundCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ payment_intent: 'pi_mock_001' }),
+      { idempotencyKey: 'payment-refund:cs_test_001:1000' },
+    )
     expect(result.status).toBe('refunded')
     expect(result.providerRefundRef).toBe('re_mock_001')
   })
@@ -285,23 +456,30 @@ describe('StripeAdapter.refund', () => {
   it('pi_ intent ID → reembolsa directamente sem retrieve', async () => {
     mockRefundCreate.mockResolvedValue({ id: 're_mock_002', status: 'succeeded' })
     const adapter = makeAdapter()
-    await adapter.refund({ providerRef: 'pi_mock_002', amountCents: 500 })
+    await adapter.refund({ providerRef: 'pi_mock_002', amountCents: 500, stripeSecretKey: 'sk_test_cmp_fixture' })
     expect(mockSessionRetrieve).not.toHaveBeenCalled()
-    expect(mockRefundCreate).toHaveBeenCalledWith(expect.objectContaining({ payment_intent: 'pi_mock_002' }))
+    expect(mockRefundCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ payment_intent: 'pi_mock_002' }),
+      { idempotencyKey: 'payment-refund:pi_mock_002:500' },
+    )
   })
 
   it('refund pending → status pending', async () => {
     mockSessionRetrieve.mockResolvedValue({ payment_intent: 'pi_mock_003' })
     mockRefundCreate.mockResolvedValue({ id: 're_mock_003', status: 'pending' })
     const adapter = makeAdapter()
-    const result = await adapter.refund({ providerRef: 'cs_test_003', amountCents: 2000 })
+    const result = await adapter.refund({
+      providerRef: 'cs_test_003',
+      amountCents: 2000,
+      stripeSecretKey: 'sk_test_cmp_fixture',
+    })
     expect(result.status).toBe('pending')
   })
 
   it('session sem payment_intent → lança erro', async () => {
     mockSessionRetrieve.mockResolvedValue({ payment_intent: null })
     const adapter = makeAdapter()
-    await expect(adapter.refund({ providerRef: 'cs_no_pi', amountCents: 100 })).rejects.toThrow(
+    await expect(adapter.refund({ providerRef: 'cs_no_pi', amountCents: 100, stripeSecretKey: 'sk_test_cmp_fixture' })).rejects.toThrow(
       'No PaymentIntent found for session',
     )
   })

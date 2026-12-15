@@ -15,6 +15,7 @@ const mockGetTenant = vi.hoisted(() => vi.fn())
 const mockHandleWebhook = vi.hoisted(() => vi.fn())
 const mockGetPaymentProvider = vi.hoisted(() => vi.fn())
 const mockCancelBooking = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockVerifyCancelToken = vi.hoisted(() => vi.fn())
 
 vi.mock('openai', () => ({
   default: vi.fn().mockImplementation(() => ({
@@ -31,6 +32,7 @@ vi.mock('../src/services/payment/payment.service', () => ({
   refundPayment: vi.fn(),
   cancelPaymentForAppointment: vi.fn(),
   cancelPendingPaymentBooking: mockCancelBooking,
+  verifyPaymentCancelToken: mockVerifyCancelToken,
   expireStalePayments: vi.fn(),
   settlePaymentBalance: vi.fn(),
 }))
@@ -41,10 +43,14 @@ vi.mock('../src/services/payment/registry', () => ({
 import { createApp } from '../src/app'
 import { ok, err } from '../src/core/result'
 import type { TenantConfig } from '../../shared/types'
+import { StripeConfigurationError } from '../src/services/payment/stripe-credentials'
+import { StripeSignatureError } from '../src/services/payment/stripe.adapter'
+import { PaymentWebhookPaymentNotFoundError } from '../src/services/payment/payment.errors'
 
 const app = createApp()
 const TENANT = 'payment-webhook-route-test'
 const WEBHOOK_URL = `/payments/${TENANT}/webhook/stripe`
+const CANONICAL_WEBHOOK_URL = `/webhook/stripe/${TENANT}`
 
 function makeTenant(overrides: Partial<TenantConfig> = {}): TenantConfig {
   return {
@@ -74,111 +80,121 @@ const STUB_ADAPTER = {
 
 beforeEach(async () => {
   await PaymentModel.deleteMany({ tenantSlug: TENANT })
-  vi.clearAllMocks()
+  vi.resetAllMocks()
+  mockCancelBooking.mockResolvedValue(undefined)
+  mockVerifyCancelToken.mockReturnValue(true)
   mockGetTenant.mockResolvedValue(ok(makeTenant()))
   mockGetPaymentProvider.mockReturnValue(STUB_ADAPTER)
   mockHandleWebhook.mockResolvedValue(undefined)
 })
 
-// ── Cenários de sucesso ───────────────────────────────────────────────────────
+describe('POST /webhook/stripe/:tenant — endpoint canónico', () => {
+  const tenantWithStripeRefs = () =>
+    makeTenant({
+      payment: {
+        enabled: true,
+        provider: 'stripe',
+        currency: 'EUR',
+        mandatory: true,
+        expiryMinutes: 30,
+        stripe: {
+          secretKeyEnv: 'STRIPE_PAYMENT_WEBHOOK_ROUTE_TEST_SECRET_KEY',
+          webhookSecretEnv: 'STRIPE_PAYMENT_WEBHOOK_ROUTE_TEST_WEBHOOK_SECRET',
+        },
+      } as TenantConfig['payment'],
+    })
 
-describe('POST /payments/:tenant/webhook/:provider', () => {
-  it('200 — evento processado com sucesso', async () => {
+  it('encaminha raw body e configuração do tenant sem expor credenciais', async () => {
+    const rawPayload = '{ "type" : "checkout.session.completed", "data" : { "object" : {} } }\n'
+    mockGetTenant.mockResolvedValueOnce(ok(tenantWithStripeRefs()))
+
     const res = await request(app)
-      .post(WEBHOOK_URL)
-      .set('stripe-signature', 't=1,v1=valid_sig')
-      .send('{"type":"checkout.session.completed"}')
+      .post(CANONICAL_WEBHOOK_URL)
+      .set('Content-Type', 'application/json')
+      .set('stripe-signature', 't=1730000000,v1=tenant_signature')
+      .send(rawPayload)
 
     expect(res.status).toBe(200)
-    expect(mockHandleWebhook).toHaveBeenCalledWith(
-      TENANT,
-      'stripe',
-      expect.any(Buffer),
-      expect.objectContaining({ 'stripe-signature': 't=1,v1=valid_sig' }),
+    const [tenant, paymentConfig, rawBody, headers] = mockHandleWebhook.mock.calls[0] as [
+      string,
+      TenantConfig['payment'],
+      Buffer,
+      Record<string, string>,
+    ]
+    expect(tenant).toBe(TENANT)
+    expect(paymentConfig?.stripe?.webhookSecretEnv).toBe(
+      'STRIPE_PAYMENT_WEBHOOK_ROUTE_TEST_WEBHOOK_SECRET',
+    )
+    expect(rawBody.toString('utf8')).toBe(rawPayload)
+    expect(headers['stripe-signature']).toBe('t=1730000000,v1=tenant_signature')
+    expect(JSON.stringify(mockHandleWebhook.mock.calls[0])).not.toContain('whsec_')
+  })
+
+  it('rejeita assinatura inválida sem aceitar o evento', async () => {
+    mockGetTenant.mockResolvedValueOnce(ok(tenantWithStripeRefs()))
+    mockHandleWebhook.mockRejectedValueOnce(new StripeSignatureError())
+
+    const res = await request(app)
+      .post(CANONICAL_WEBHOOK_URL)
+      .set('Content-Type', 'application/json')
+      .send('{"type":"checkout.session.completed"}')
+
+    expect(res.status).toBe(400)
+    expect(mockHandleWebhook).toHaveBeenCalled()
+    expect((mockHandleWebhook.mock.calls[0]?.[2] as Buffer).toString()).toBe(
+      '{"type":"checkout.session.completed"}',
     )
   })
 
-  // ── Cenários de rejeição ─────────────────────────────────────────────────────
-
-  it('400 — assinatura inválida (handleWebhook lança erro com "signature")', async () => {
-    mockHandleWebhook.mockRejectedValueOnce(new Error('Invalid webhook signature'))
+  it('não aceita uma configuração sem referências de credenciais tenant-specific', async () => {
+    mockGetTenant.mockResolvedValueOnce(ok(makeTenant()))
+    mockHandleWebhook.mockRejectedValueOnce(new StripeConfigurationError())
 
     const res = await request(app)
-      .post(WEBHOOK_URL)
-      .set('stripe-signature', 'invalid')
-      .send('{}')
+      .post(CANONICAL_WEBHOOK_URL)
+      .set('Content-Type', 'application/json')
+      .set('stripe-signature', 't=1,v1=signature')
+      .send('{"type":"checkout.session.completed"}')
 
-    expect(res.status).toBe(400)
+    expect(res.status).not.toBe(200)
+    expect(mockHandleWebhook).toHaveBeenCalled()
   })
 
-  it('200 — erro não relacionado com assinatura → aceitar silenciosamente (idempotência)', async () => {
-    mockHandleWebhook.mockRejectedValueOnce(new Error('DB timeout'))
+  it('responde 503 quando a assinatura é válida mas o pagamento ainda não foi persistido', async () => {
+    mockGetTenant.mockResolvedValueOnce(ok(tenantWithStripeRefs()))
+    mockHandleWebhook.mockRejectedValueOnce(new PaymentWebhookPaymentNotFoundError())
 
     const res = await request(app)
-      .post(WEBHOOK_URL)
+      .post(CANONICAL_WEBHOOK_URL)
+      .set('Content-Type', 'application/json')
       .set('stripe-signature', 't=1,v1=valid')
-      .send('{}')
+      .send('{"type":"checkout.session.completed"}')
 
-    // Stripe exige 200 para parar de reenviar — erros internos não devem ser 4xx/5xx
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(503)
+    expect(mockHandleWebhook).toHaveBeenCalledOnce()
   })
 
-  it('200 — tenant não encontrado (não revelar ao Stripe que o tenant não existe)', async () => {
+  it('falha fechado quando a configuração do tenant não está disponível', async () => {
     mockGetTenant.mockResolvedValueOnce(err({ code: 'TENANT_NOT_FOUND' }))
 
     const res = await request(app)
-      .post(WEBHOOK_URL)
-      .set('stripe-signature', 't=1,v1=sig')
+      .post(CANONICAL_WEBHOOK_URL)
+      .set('Content-Type', 'application/json')
       .send('{}')
 
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(503)
     expect(mockHandleWebhook).not.toHaveBeenCalled()
   })
+})
 
-  it('200 — payment.enabled: false → ignorar silenciosamente', async () => {
-    mockGetTenant.mockResolvedValueOnce(
-      ok(makeTenant({ payment: { enabled: false, provider: 'stripe', currency: 'EUR' } })),
-    )
-
+describe('POST /payments/:tenant/webhook/:provider — rota antiga retirada', () => {
+  it('responde 410 e não encaminha payload sem validação para o serviço', async () => {
     const res = await request(app)
       .post(WEBHOOK_URL)
-      .set('stripe-signature', 't=1,v1=sig')
-      .send('{}')
+      .set('Content-Type', 'application/json')
+      .send('{"type":"checkout.session.completed"}')
 
-    expect(res.status).toBe(200)
-    expect(mockHandleWebhook).not.toHaveBeenCalled()
-  })
-
-  it('400 — provider no URL não corresponde ao tenant config', async () => {
-    const res = await request(app)
-      .post(`/payments/${TENANT}/webhook/mercado_pago`)
-      .set('stripe-signature', 't=1,v1=sig')
-      .send('{}')
-
-    expect(res.status).toBe(400)
-    expect(mockHandleWebhook).not.toHaveBeenCalled()
-  })
-
-  it('400 — provider não registado no registry', async () => {
-    mockGetPaymentProvider.mockReturnValueOnce(undefined)
-
-    const res = await request(app)
-      .post(WEBHOOK_URL)
-      .set('stripe-signature', 't=1,v1=sig')
-      .send('{}')
-
-    expect(res.status).toBe(400)
-  })
-
-  // ── Parâmetros em falta ──────────────────────────────────────────────────────
-
-  it('400 — tenant vazio na URL', async () => {
-    // rota /payments//webhook/stripe não existe → 404
-    const res = await request(app)
-      .post('/payments//webhook/stripe')
-      .send('{}')
-
-    expect([400, 404]).toContain(res.status)
+    expect(res.status).toBe(410)
     expect(mockHandleWebhook).not.toHaveBeenCalled()
   })
 })
@@ -198,35 +214,40 @@ describe('separação webhook vs admin routes', () => {
     expect(mockHandleWebhook).not.toHaveBeenCalled()
   })
 
-  it('POST /payments/:tenant/webhook/:provider NÃO requer autenticação', async () => {
-    // sem Authorization header → deve funcionar (webhook é público)
+  it('POST /payments/:tenant/webhook/:provider está retirado e nunca processa eventos', async () => {
     const res = await request(app)
       .post(WEBHOOK_URL)
       .set('stripe-signature', 't=1,v1=valid')
       .send('{}')
 
-    // 200 (processado) ou 400 (assinatura) — nunca 401
-    expect(res.status).not.toBe(401)
-    expect(res.status).not.toBe(403)
+    expect(res.status).toBe(410)
+    expect(mockHandleWebhook).not.toHaveBeenCalled()
   })
 })
 
 // ── cancel-booking endpoint ───────────────────────────────────────────────────
 
 describe('POST /payments/:tenant/:appointmentId/cancel-booking', () => {
-
-  it('200 — sempre aceita (fire-and-forget, idempotente)', async () => {
+  it('400 — rejeita cancelamento sem token de cancelamento assinado', async () => {
     const res = await request(app)
       .post(`/payments/${TENANT}/webhook/appt_001/cancel`)
+      .send({})
 
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(400)
+    expect(mockCancelBooking).not.toHaveBeenCalled()
   })
 
-  it('200 — sem autenticação (endpoint público)', async () => {
+  it('200 — aceita token válido e cancela a reserva pendente', async () => {
     const res = await request(app)
       .post(`/payments/${TENANT}/webhook/appt_001/cancel`)
+      .send({ token: 'signed-cancel-token-fixture' })
 
     expect(res.status).toBe(200)
-    expect(res.status).not.toBe(401)
+    expect(mockVerifyCancelToken).toHaveBeenCalledWith(
+      'signed-cancel-token-fixture',
+      TENANT,
+      'appt_001',
+    )
+    expect(mockCancelBooking).toHaveBeenCalledWith(TENANT, 'appt_001')
   })
 })

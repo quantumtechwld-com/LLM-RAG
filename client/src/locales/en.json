@@ -57,8 +57,9 @@
     "booking_proposal_action_error": "The proposal could not be updated. Please try again.",
     "booking_proposal_session_error": "The proposal session could not be validated. Refresh the page before confirming.",
     "booking_proposal_alter_first": "Change the pending proposal before starting a new conversation.",
-    "payment_success": "Your payment was received successfully! Your appointment is confirmed. You will receive an SMS confirmation shortly.",
-    "payment_cancelled": "The payment was cancelled. The slot has been released. You can start a new booking if you wish."
+    "payment_success": "Checkout has ended. Your booking remains pending until payment is confirmed or it expires.",
+    "payment_cancelled": "Checkout has ended. Your booking remains pending until payment is confirmed or it expires.",
+    "payment_cancel_error": "We could not process the checkout closure. Your booking remains pending until payment is confirmed or it expires."
   },
   "admin": {
     "page_title": "Admin Panel",
@@ -128,7 +129,8 @@
       "settle_error": "Error settling balance.",
       "settle_confirm_title": "Confirm settlement",
       "settle_confirm_desc": "Confirm that the outstanding balance was paid in person at the clinic? This action cannot be undone.",
-      "settle_confirm_action": "Confirm settlement"
+      "settle_confirm_action": "Confirm settlement",
+      "human_follow_up": "Human follow-up"
     },
     "pagination": {
       "info": "Page {{page}} of {{total}}",

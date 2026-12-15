@@ -1,5 +1,6 @@
 import { logger } from '../../logger'
 import { env } from '../../env'
+import jwt from 'jsonwebtoken'
 import type { TenantPaymentConfig } from '@shared/types'
 import { getPaymentProvider } from './registry'
 import {
@@ -11,6 +12,11 @@ import {
   findExpiredPendingPayments,
   findPaymentById,
   settleBalanceInDb,
+  transitionPaymentWithEvent,
+  recordPaymentWebhookEvent,
+  transitionLatePaymentToRefund,
+  transitionPendingPayment,
+  claimPaymentRefund,
 } from '@repositories/payment.repository'
 import {
   activatePendingPaymentAppointment,
@@ -25,10 +31,21 @@ import {
   sendManualAppointmentConfirmation,
 } from '@services/notification.service'
 import { AuditLogModel } from '@models/audit-log.model'
-import { PaymentModel, type IPayment, type PaymentStatus } from '@models/payment.model'
+import { PaymentModel, type IPayment } from '@models/payment.model'
 import type { Document } from 'mongoose'
-import type { RefundRequest } from './provider.interface'
+import type { PaymentWebhookEvent, RefundRequest, RefundResult } from './provider.interface'
 import { RefundNotSupportedError } from './provider.interface'
+import { resolveStripeCredentials } from './stripe-credentials'
+import {
+  PaymentWebhookConfigurationError,
+  PaymentWebhookMetadataError,
+  PaymentWebhookPaymentNotFoundError,
+} from './payment.errors'
+export {
+  PaymentWebhookConfigurationError,
+  PaymentWebhookMetadataError,
+  PaymentWebhookPaymentNotFoundError,
+} from './payment.errors'
 
 // PAY-002: || instead of ?? — ?? does not fall back on empty string (env default)
 const BASE_URL =
@@ -48,6 +65,23 @@ export interface CreatePaymentResult {
   reused?: boolean
   checkoutUrl?: string
   instructions?: string
+}
+
+export function verifyPaymentCancelToken(
+  token: string,
+  tenantSlug: string,
+  appointmentId: string,
+): boolean {
+  try {
+    const payload = jwt.verify(token, env.JWT_ACCESS_SECRET, {
+      algorithms: ['HS256'],
+      audience: 'payment-cancel',
+    })
+    if (!payload || typeof payload === 'string') return false
+    return payload['tenantSlug'] === tenantSlug && payload['appointmentId'] === appointmentId
+  } catch {
+    return false
+  }
 }
 
 export async function createPaymentForAppointment(
@@ -79,8 +113,39 @@ export async function createPaymentForAppointment(
   }
 
   const expiryMinutes = paymentConfig.expiryMinutes ?? 30
+  if (
+    paymentConfig.provider === 'stripe' &&
+    (!Number.isInteger(expiryMinutes) || expiryMinutes < 30 || expiryMinutes > 1440)
+  ) {
+    throw new Error('Payment expiry must be between 30 and 1440 minutes')
+  }
+  const methods = paymentConfig.methods?.length ? paymentConfig.methods : ['card']
+  const includesPix = methods.includes('pix')
+  if (includesPix && paymentConfig.currency.toUpperCase() !== 'BRL') {
+    throw new Error('PIX payments require BRL currency')
+  }
+  const stripeCredentials = paymentConfig.provider === 'stripe'
+    ? resolveStripeCredentials(tenantSlug, paymentConfig)
+    : undefined
 
   const returnBase = (paymentConfig.returnUrl ?? `${BASE_URL}/${tenantSlug}`).replace(/\/$/, '')
+  const cancelParams = new URLSearchParams({
+    payment: 'cancelled',
+    appointmentId,
+  })
+  if (paymentConfig.provider === 'stripe' && !includesPix) {
+    const cancelToken = jwt.sign(
+      { tenantSlug, appointmentId },
+      env.JWT_ACCESS_SECRET,
+      {
+        algorithm: 'HS256',
+        expiresIn: expiryMinutes * 60,
+        audience: 'payment-cancel',
+      },
+    )
+    cancelParams.set('cancelToken', cancelToken)
+  }
+  const querySeparator = returnBase.includes('?') ? '&' : '?'
   const result = await adapter.createCheckout({
     tenantSlug,
     appointmentId,
@@ -90,10 +155,14 @@ export async function createPaymentForAppointment(
     expiryMinutes,
     amountCents,
     currency: paymentConfig.currency,
-    preferredMethods: paymentConfig.methods ?? ['card'],
+    preferredMethods: methods,
+    ...(paymentConfig.provider === 'stripe' && paymentConfig.stripe?.amountIncludesIof
+      ? { stripeAmountIncludesIof: paymentConfig.stripe.amountIncludesIof }
+      : {}),
+    ...(stripeCredentials ? { stripeSecretKey: stripeCredentials.secretKey } : {}),
     ...(customerPhone ? { customerPhone } : {}),
-    successUrl: `${returnBase}?payment=success&appointmentId=${appointmentId}`,
-    cancelUrl: `${returnBase}?payment=cancelled&appointmentId=${appointmentId}`,
+    successUrl: `${returnBase}${querySeparator}payment=success&appointmentId=${encodeURIComponent(appointmentId)}`,
+    cancelUrl: `${returnBase}${querySeparator}${cancelParams.toString()}`,
     metadata: { appointmentId },
   })
 
@@ -104,7 +173,6 @@ export async function createPaymentForAppointment(
       appointmentId,
       ...(proposalId ? { proposalId } : {}),
       provider: paymentConfig.provider,
-      method: paymentConfig.methods?.[0],
       providerRef: result.providerRef,
       checkoutUrl: result.checkoutUrl,
       instructions: result.instructions,
@@ -141,126 +209,313 @@ export async function createPaymentForAppointment(
 
 export async function handleWebhook(
   tenantSlug: string,
-  provider: string,
+  paymentConfig: TenantPaymentConfig | undefined,
   rawBody: Buffer,
   headers: Record<string, string>,
 ): Promise<void> {
-  const adapter = getPaymentProvider(provider)
-  if (!adapter) {
-    logger.warn(
-      { event: 'payment.webhook.unknown_provider', tenantSlug, provider },
-      'Unknown provider',
-    )
+  if (!paymentConfig?.enabled || paymentConfig.provider !== 'stripe') {
+    throw new PaymentWebhookConfigurationError()
+  }
+  const credentials = resolveStripeCredentials(tenantSlug, paymentConfig)
+  const adapter = getPaymentProvider('stripe')
+  if (!adapter) throw new PaymentWebhookConfigurationError()
+  const event = await adapter.parseWebhookEvent(
+    rawBody,
+    headers,
+    credentials.webhookSecret,
+    credentials.secretKey,
+  )
+
+  if (event.status === 'ignored') {
+    await recordWebhookAudit(tenantSlug, event, 'ignored')
     return
   }
-
-  const valid = adapter.verifyWebhookSignature(rawBody, headers, env.STRIPE_WEBHOOK_SECRET)
-  if (!valid) {
-    logger.warn(
-      { event: 'payment.webhook.invalid_signature', tenantSlug, provider },
-      'Invalid webhook signature',
-    )
-    throw new Error('Invalid webhook signature')
+  if (
+    event.tenantSlug !== tenantSlug ||
+    !event.appointmentId ||
+    event.amountCents === undefined ||
+    event.currency === undefined
+  ) {
+    throw new PaymentWebhookMetadataError()
   }
-
-  let event
-  try {
-    event = await adapter.parseWebhookEvent(rawBody, headers, env.STRIPE_WEBHOOK_SECRET)
-  } catch (err) {
-    // unhandled event types are not errors — just ignore
-    logger.info(
-      { event: 'payment.webhook.ignored', tenantSlug, provider, err },
-      'Webhook event ignored',
+  let payment = await findPaymentByProviderRef(tenantSlug, event.providerRef)
+  if (!payment && event.eventType === 'payment_intent.payment_failed') {
+    payment = await findPaymentByAppointment(tenantSlug, event.appointmentId)
+  }
+  if (!payment) {
+    logger.warn(
+      { event: 'payment.webhook.payment_not_found', tenantSlug, eventId: event.eventId },
+      'No tenant payment matched the Stripe event',
     )
+    await recordWebhookAudit(tenantSlug, event, 'payment_not_found_retryable')
+    throw new PaymentWebhookPaymentNotFoundError()
+  }
+  if (
+    payment.appointmentId !== event.appointmentId ||
+    (event.amountCents !== undefined && event.amountCents !== payment.amountCents) ||
+    (event.currency !== undefined && event.currency.toUpperCase() !== payment.currency.toUpperCase())
+  ) {
+    throw new PaymentWebhookMetadataError()
+  }
+  if (event.status === 'pending') {
+    await recordPaymentWebhookEvent(tenantSlug, payment.providerRef, event.eventId)
+    await recordWebhookAudit(tenantSlug, event, 'pending')
     return
   }
-
-  const existing = await findPaymentByProviderRef(tenantSlug, event.providerRef)
-  if (!existing) {
-    logger.warn(
-      { event: 'payment.webhook.not_found', tenantSlug, providerRef: event.providerRef },
-      'Payment not found for webhook',
+  if (event.status === 'expired') {
+    const transitioned = await transitionPaymentWithEvent(
+      tenantSlug, payment.providerRef, 'expired', event.eventId,
     )
-    return
-  }
-
-  // PAY-006: satisfies ensures all terminal statuses are valid PaymentStatus values at compile time
-  const TERMINAL_STATUSES = [
-    'paid',
-    'failed',
-    'expired',
-    'cancelled',
-    'refunded',
-    'refund_pending',
-    'refund_failed',
-  ] as const satisfies readonly PaymentStatus[]
-  if ((TERMINAL_STATUSES as readonly string[]).includes(existing.status)) return
-
-  if (event.status === 'paid') {
-    await updatePaymentStatus(tenantSlug, event.providerRef, 'paid', { paidAt: new Date() })
-    if (event.paymentMethodType) {
-      await PaymentModel.updateOne(
-        { tenantSlug, providerRef: event.providerRef },
-        { $set: { method: event.paymentMethodType } },
-      )
+    if (transitioned) {
+      const cancelled = await cancelAppointment(payment.appointmentId, tenantSlug)
+      if (cancelled) await promoteWaitlistAfterCancellation(tenantSlug, cancelled)
+      await recordWebhookAudit(tenantSlug, event, 'expired')
+    } else {
+      await recordPaymentWebhookEvent(tenantSlug, payment.providerRef, event.eventId)
+      await recordWebhookAudit(tenantSlug, event, 'no_transition')
     }
-    const activated = await activatePendingPaymentAppointment(existing.appointmentId, tenantSlug)
-    if (!activated) {
+    return
+  }
+
+  if (event.status !== 'paid') return
+  const paid = await transitionPaymentWithEvent(
+    tenantSlug,
+    payment.providerRef,
+    'paid',
+    event.eventId,
+    { paidAt: new Date() },
+  )
+  if (!paid) {
+    payment = await findPaymentByProviderRef(tenantSlug, payment.providerRef)
+    if (payment && (payment.status === 'expired' || payment.status === 'cancelled')) {
+      await reconcileLatePayment(tenantSlug, payment, event, paymentConfig)
+    } else {
+      await recordPaymentWebhookEvent(tenantSlug, event.providerRef, event.eventId)
+      await recordWebhookAudit(tenantSlug, event, 'no_transition')
+    }
+    return
+  }
+  if (event.paymentMethodType) {
+    await PaymentModel.updateOne(
+      { tenantSlug, providerRef: paid.providerRef, status: 'paid' },
+      { $set: { method: event.paymentMethodType } },
+    ).exec()
+  }
+  const activated = await activatePendingPaymentAppointment(paid.appointmentId, tenantSlug)
+  if (!activated) {
+    await reconcilePaidWithoutActiveAppointment(tenantSlug, paid, event, paymentConfig, credentials.secretKey)
+    return
+  }
+  await recordWebhookAudit(tenantSlug, event, 'paid')
+  logger.info(
+    { event: 'payment.confirmed', tenantSlug, appointmentId: paid.appointmentId },
+    'Payment confirmed — appointment activated',
+  )
+  getAppointmentById(paid.appointmentId, tenantSlug)
+    .then((appt) => {
+      if (!appt?.telefone) return
+      return sendManualAppointmentConfirmation({
+        consultaId: appt.shortCode ?? paid.appointmentId,
+        paciente: appt.paciente,
+        date: appt.date,
+        time: appt.time,
+        tenantSlug,
+        telefone: appt.telefone,
+      })
+    })
+    .catch((err: unknown) =>
       logger.error(
-        {
-          event: 'payment.confirmed.appointment_not_pending',
-          tenantSlug,
-          appointmentId: existing.appointmentId,
+        { err, event: 'payment.confirmed.sms_failed', tenantSlug, appointmentId: paid.appointmentId },
+        'SMS de confirmacao falhou apos pagamento',
+      ),
+    )
+}
+
+async function recordWebhookAudit(
+  tenantSlug: string,
+  event: PaymentWebhookEvent,
+  outcome: string,
+  additionalDetails: Record<string, string | number> = {},
+): Promise<void> {
+  await AuditLogModel.updateOne(
+    { tenant: tenantSlug, action: 'payment_webhook_processed', source: event.eventId },
+    {
+      $setOnInsert: {
+        tenant: tenantSlug,
+        action: 'payment_webhook_processed',
+        source: event.eventId,
+      },
+      $set: {
+        actor: 'stripe_webhook',
+        details: {
+          eventType: event.eventType,
+          outcome,
+          providerRef: event.providerRef,
+          ...(event.appointmentId ? { appointmentId: event.appointmentId } : {}),
+          ...(event.amountCents !== undefined ? { amountCents: event.amountCents } : {}),
+          ...(event.currency ? { currency: event.currency } : {}),
+          ...additionalDetails,
         },
-        'Pagamento confirmado, mas a consulta já não está pendente; não foi reativada',
+      },
+    },
+    { upsert: true },
+  ).exec()
+}
+
+async function reconcilePaidWithoutActiveAppointment(
+  tenantSlug: string,
+  payment: IPayment,
+  event: PaymentWebhookEvent,
+  paymentConfig: TenantPaymentConfig,
+  stripeSecretKey: string,
+): Promise<void> {
+  const reason = 'Pagamento confirmado mas a consulta já não está pendente; requer reconciliação humana'
+  if (paymentConfig.refund?.autoSupported === true) {
+    const claimed = await claimPaymentRefund(
+      tenantSlug,
+      payment.providerRef,
+      payment.amountCents,
+      reason,
+      'stripe_reconciliation',
+    )
+    if (!claimed) return
+    let result: RefundResult | undefined
+    try {
+      result = await getPaymentProvider('stripe')?.refund({
+        providerRef: payment.providerRef,
+        amountCents: payment.amountCents,
+        reason,
+        stripeSecretKey,
+      })
+    } catch (error) {
+      await updatePaymentStatus(tenantSlug, payment.providerRef, 'refund_pending', {
+        humanFollowUpRequired: true,
+        humanFollowUpReason: 'O pedido de reembolso falhou sem confirmação; reconciliar com Stripe',
+      })
+      await recordWebhookAudit(tenantSlug, event, 'refund_error_human_follow_up')
+      throw error
+    }
+    if (result?.status === 'refunded') {
+      await updatePaymentStatus(tenantSlug, payment.providerRef, 'refunded', {
+        refundedAmountCents: payment.amountCents,
+        refundReason: reason,
+        refundedAt: new Date(),
+        providerRefundRef: result.providerRefundRef,
+        humanFollowUpRequired: false,
+      })
+      await recordWebhookAudit(
+        tenantSlug,
+        event,
+        'refunded_after_booking_cancelled',
+        { providerRefundRef: result.providerRefundRef },
       )
       return
     }
-    logger.info(
-      { event: 'payment.confirmed', tenantSlug, appointmentId: existing.appointmentId },
-      'Payment confirmed — appointment activated',
-    )
-    // fire-and-forget: SMS de confirmacao ao paciente (equivalente ao fluxo de marcacao directa)
-    getAppointmentById(existing.appointmentId, tenantSlug)
-      .then((appt) => {
-        if (!appt?.telefone) return
-        return sendManualAppointmentConfirmation({
-          consultaId: appt.shortCode ?? existing.appointmentId,
-          paciente: appt.paciente,
-          date: appt.date,
-          time: appt.time,
-          tenantSlug,
-          telefone: appt.telefone,
-        })
-      })
-      .catch((err: unknown) =>
-        logger.error(
-          {
-            err,
-            event: 'payment.confirmed.sms_failed',
-            tenantSlug,
-            appointmentId: existing.appointmentId,
-          },
-          'SMS de confirmacao falhou apos pagamento',
-        ),
-      )
-  } else if (event.status === 'failed' || event.status === 'expired') {
-    const paymentStatus = event.status === 'expired' ? 'expired' : 'failed'
-    await updatePaymentStatus(tenantSlug, event.providerRef, paymentStatus)
-    const cancelled = await cancelAppointment(existing.appointmentId, tenantSlug)
-    if (cancelled) {
-      await promoteWaitlistAfterCancellation(tenantSlug, cancelled)
-    }
-    logger.info(
-      {
-        event: 'payment.cancelled',
-        tenantSlug,
-        appointmentId: existing.appointmentId,
-        reason: event.status,
-      },
-      'Payment failed/expired — appointment cancelled',
-    )
+    const pending = result?.status === 'pending'
+    await updatePaymentStatus(tenantSlug, payment.providerRef, pending ? 'refund_pending' : 'refund_failed', {
+      refundedAmountCents: payment.amountCents,
+      refundReason: reason,
+      ...(result?.providerRefundRef ? { providerRefundRef: result.providerRefundRef } : {}),
+      humanFollowUpRequired: true,
+      humanFollowUpReason: pending
+        ? 'O reembolso Stripe está pendente; confirmar manualmente o resultado'
+        : 'O reembolso automático falhou; contactar o paciente e reconciliar manualmente',
+    })
+    await recordWebhookAudit(tenantSlug, event, pending ? 'refund_pending' : 'refund_failed')
+    return
   }
+  await updatePaymentStatus(tenantSlug, payment.providerRef, 'refund_pending', {
+    humanFollowUpRequired: true,
+    humanFollowUpReason: reason,
+  })
+  await recordWebhookAudit(tenantSlug, event, 'human_reconciliation_required')
+}
+
+async function reconcileLatePayment(
+  tenantSlug: string,
+  payment: IPayment,
+  event: PaymentWebhookEvent,
+  paymentConfig: TenantPaymentConfig,
+): Promise<void> {
+  const reason = 'Pagamento recebido após expiração/cancelamento da reserva'
+  if (paymentConfig.refund?.autoSupported !== true) {
+    const updated = await transitionLatePaymentToRefund(
+      tenantSlug,
+      payment.providerRef,
+      event.eventId,
+      'refund_pending',
+      { humanFollowUpRequired: true, humanFollowUpReason: reason },
+    )
+    if (updated) await recordWebhookAudit(tenantSlug, event, 'human_reconciliation_required')
+    return
+  }
+  const credentials = resolveStripeCredentials(tenantSlug, paymentConfig)
+  let result: RefundResult | undefined
+  try {
+    result = await getPaymentProvider('stripe')?.refund({
+      providerRef: payment.providerRef,
+      amountCents: payment.amountCents,
+      reason,
+      stripeSecretKey: credentials.secretKey,
+    })
+  } catch (error) {
+    const marked = await transitionLatePaymentToRefund(
+      tenantSlug,
+      payment.providerRef,
+      event.eventId,
+      'refund_pending',
+      {
+        refundedAmountCents: payment.amountCents,
+        humanFollowUpRequired: true,
+        humanFollowUpReason: 'O pedido de reembolso falhou sem confirmação; reconciliar com Stripe',
+      },
+    )
+    if (marked) await recordWebhookAudit(tenantSlug, event, 'refund_error_human_follow_up')
+    throw error
+  }
+  const nextStatus: 'refund_pending' | 'refund_failed' =
+    result?.status === 'pending' ? 'refund_pending' : 'refund_failed'
+  const updated = await transitionLatePaymentToRefund(
+    tenantSlug,
+    payment.providerRef,
+    event.eventId,
+    result?.status === 'refunded' ? 'refund_pending' : nextStatus,
+    {
+      ...(result?.status === 'refunded'
+        ? {
+            // Set the terminal status after the CAS below; the appointment remains cancelled.
+            refundedAmountCents: payment.amountCents,
+            refundedAt: new Date(),
+            providerRefundRef: result.providerRefundRef,
+            refundReason: reason,
+            humanFollowUpRequired: false,
+          }
+        : {
+            refundedAmountCents: payment.amountCents,
+            ...(result?.providerRefundRef ? { providerRefundRef: result.providerRefundRef } : {}),
+            humanFollowUpRequired: true,
+            humanFollowUpReason: result?.status === 'pending'
+              ? 'O reembolso Stripe está pendente; confirmar manualmente o resultado'
+              : 'O reembolso automático falhou; reconciliar manualmente',
+          }),
+    },
+  )
+  if (!updated) return
+  if (result?.status === 'refunded') {
+    await updatePaymentStatus(tenantSlug, payment.providerRef, 'refunded', {
+      refundedAmountCents: payment.amountCents,
+      refundedAt: new Date(),
+      providerRefundRef: result.providerRefundRef,
+      refundReason: reason,
+      humanFollowUpRequired: false,
+    })
+  }
+  await recordWebhookAudit(
+    tenantSlug,
+    event,
+    result?.status === 'refunded' ? 'late_payment_refunded' : nextStatus,
+    result?.providerRefundRef ? { providerRefundRef: result.providerRefundRef } : {},
+  )
 }
 
 export async function refundPayment(
@@ -269,7 +524,8 @@ export async function refundPayment(
   amountCents: number,
   reason: string,
   refundedBy: string,
-): Promise<{ status: 'refunded' | 'refund_pending' }> {
+  paymentConfig?: TenantPaymentConfig,
+): Promise<{ status: 'refunded' | 'refund_pending' | 'refund_failed' }> {
   const payment = await findPaymentByProviderRef(tenantSlug, providerRef)
   if (!payment) throw new Error('Payment not found')
   if (payment.status !== 'paid') throw new Error('Payment is not in a paid state')
@@ -279,17 +535,70 @@ export async function refundPayment(
   const adapter = getPaymentProvider(payment.provider)
   if (!adapter) throw new Error(`Payment provider not registered: ${payment.provider}`)
 
-  const req: RefundRequest = { providerRef, amountCents, reason }
+  if (payment.provider === 'stripe' && paymentConfig?.refund?.autoSupported !== true) {
+    const claimed = await claimPaymentRefund(
+      tenantSlug,
+      providerRef,
+      amountCents,
+      reason,
+      refundedBy,
+    )
+    if (!claimed) {
+      throw new Error('Payment refund is already being processed or is no longer refundable')
+    }
+    await updatePaymentStatus(tenantSlug, providerRef, 'refund_pending', {
+      refundedAmountCents: amountCents,
+      refundReason: reason,
+      refundedBy,
+      refundedAt: new Date(),
+      humanFollowUpRequired: true,
+      humanFollowUpReason: 'Reembolso automático desativado; processar e confirmar manualmente',
+    })
+    await recordAdminRefundAudit(tenantSlug, providerRef, refundedBy, 'refund_pending')
+    return { status: 'refund_pending' }
+  }
+  const stripeSecretKey = payment.provider === 'stripe'
+    ? resolveStripeCredentials(tenantSlug, paymentConfig).secretKey
+    : undefined
+  const claimed = await claimPaymentRefund(
+    tenantSlug,
+    providerRef,
+    amountCents,
+    reason,
+    refundedBy,
+  )
+  if (!claimed) {
+    throw new Error('Payment refund is already being processed or is no longer refundable')
+  }
+  const req: RefundRequest = {
+    providerRef,
+    amountCents,
+    reason,
+    ...(stripeSecretKey ? { stripeSecretKey } : {}),
+  }
 
+  let refundResultReceived = false
   try {
     const result = await adapter.refund(req)
-    await updatePaymentStatus(tenantSlug, providerRef, 'refunded', {
+    refundResultReceived = true
+    const status = result.status === 'refunded'
+      ? 'refunded'
+      : result.status === 'pending' ? 'refund_pending' : 'refund_failed'
+    await updatePaymentStatus(tenantSlug, providerRef, status, {
       refundedAmountCents: amountCents,
       refundReason: reason,
       refundedBy,
       refundedAt: new Date(),
       providerRefundRef: result.providerRefundRef,
+      humanFollowUpRequired: result.status !== 'refunded',
+      ...(result.status === 'pending'
+        ? { humanFollowUpReason: 'O reembolso está pendente; confirmar manualmente o resultado' }
+        : result.status === 'failed'
+          ? { humanFollowUpReason: 'O reembolso falhou; contactar o paciente e reconciliar manualmente' }
+          : {}),
     })
+    await recordAdminRefundAudit(tenantSlug, providerRef, refundedBy, status)
+    if (status !== 'refunded') return { status }
     logger.info(
       { event: 'payment.refunded', tenantSlug, providerRef, refundedBy },
       'Payment refunded',
@@ -302,15 +611,54 @@ export async function refundPayment(
         refundReason: reason,
         refundedBy,
         refundedAt: new Date(),
+        humanFollowUpRequired: true,
+        humanFollowUpReason: 'Reembolso não suportado automaticamente; processar manualmente',
       })
+      await recordAdminRefundAudit(tenantSlug, providerRef, refundedBy, 'refund_pending')
       logger.info(
         { event: 'payment.refund_pending', tenantSlug, providerRef },
         'Refund queued for manual processing',
       )
       return { status: 'refund_pending' }
     }
+    if (!refundResultReceived) {
+      await updatePaymentStatus(tenantSlug, providerRef, 'refund_pending', {
+        refundedAmountCents: amountCents,
+        refundReason: reason,
+        refundedBy,
+        refundedAt: new Date(),
+        humanFollowUpRequired: true,
+        humanFollowUpReason: 'O resultado do reembolso não foi confirmado; reconciliar com o processador',
+      })
+      await recordAdminRefundAudit(tenantSlug, providerRef, refundedBy, 'refund_pending')
+    }
     throw err
   }
+}
+
+async function recordAdminRefundAudit(
+  tenantSlug: string,
+  providerRef: string,
+  actor: string,
+  status: string,
+): Promise<void> {
+  await AuditLogModel.updateOne(
+    {
+      tenant: tenantSlug,
+      action: status === 'refunded' ? 'payment_refunded' : 'payment_reconciliation_required',
+      source: `payment:${providerRef}`,
+    },
+    {
+      $setOnInsert: {
+        tenant: tenantSlug,
+        action: status === 'refunded' ? 'payment_refunded' : 'payment_reconciliation_required',
+        source: `payment:${providerRef}`,
+        actor,
+        details: { providerRef, status },
+      },
+    },
+    { upsert: true },
+  ).exec()
 }
 
 /** Called when a patient cancels a pending_payment appointment before paying. */
@@ -320,7 +668,8 @@ export async function cancelPaymentForAppointment(
 ): Promise<void> {
   const payment = await findPaymentByAppointment(tenantSlug, appointmentId)
   if (payment?.status !== 'pending') return
-  await updatePaymentStatus(tenantSlug, payment.providerRef, 'cancelled')
+  const cancelled = await transitionPendingPayment(tenantSlug, payment.providerRef, 'cancelled')
+  if (!cancelled) return
   logger.info(
     { event: 'payment.cancelled_by_patient', tenantSlug, appointmentId },
     'Payment cancelled — patient cancelled before paying',
@@ -338,7 +687,8 @@ export async function cancelPendingPaymentBooking(
 ): Promise<void> {
   const payment = await findPaymentByAppointment(tenantSlug, appointmentId)
   if (!payment || payment.status !== 'pending') return
-  await updatePaymentStatus(tenantSlug, payment.providerRef, 'cancelled')
+  const cancelledPayment = await transitionPendingPayment(tenantSlug, payment.providerRef, 'cancelled')
+  if (!cancelledPayment) return
   const cancelled = await cancelAppointment(appointmentId, tenantSlug)
   if (cancelled) await promoteWaitlistAfterCancellation(tenantSlug, cancelled)
   logger.info(
@@ -351,7 +701,8 @@ export async function cancelPendingPaymentBooking(
 export async function expireStalePayments(): Promise<void> {
   const stale = await findExpiredPendingPayments(new Date())
   for (const payment of stale) {
-    await updatePaymentStatus(payment.tenantSlug, payment.providerRef, 'expired')
+    const expired = await transitionPendingPayment(payment.tenantSlug, payment.providerRef, 'expired')
+    if (!expired) continue
     const cancelled = await cancelAppointment(payment.appointmentId, payment.tenantSlug)
     logger.info(
       {

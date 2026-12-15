@@ -162,16 +162,34 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
     const params = new URLSearchParams(window.location.search)
     const paymentStatus = params.get('payment')
     const appointmentId = params.get('appointmentId')
+    const cancelToken = params.get('cancelToken')
+    const clean = new URL(window.location.href)
+    let shouldCleanUrl = false
+
     if (paymentStatus === 'success' || paymentStatus === 'cancelled') {
       const key = paymentStatus === 'success' ? 'chat.payment_success' : 'chat.payment_cancelled'
       setMessages([{ id: 'payment-status', role: 'assistant', content: t(key), createdAt: new Date() }])
-      if (paymentStatus === 'cancelled' && appointmentId) {
-        // free the slot immediately rather than waiting for the expiry cron
-        void cancelPendingPayment(tenant, appointmentId).catch(() => undefined)
+      if (paymentStatus === 'cancelled' && appointmentId && cancelToken) {
+        void cancelPendingPayment(tenant, appointmentId, cancelToken).catch(() => {
+          setMessages([{
+            id: 'payment-status-error',
+            role: 'assistant',
+            content: t('chat.payment_cancel_error'),
+            createdAt: new Date(),
+          }])
+        })
       }
-      const clean = new URL(window.location.href)
       clean.searchParams.delete('payment')
       clean.searchParams.delete('appointmentId')
+      shouldCleanUrl = true
+    }
+
+    if (params.has('cancelToken')) {
+      clean.searchParams.delete('cancelToken')
+      shouldCleanUrl = true
+    }
+
+    if (shouldCleanUrl) {
       window.history.replaceState({}, '', clean.toString())
     }
   }, [t, tenant])

@@ -833,6 +833,8 @@ export interface PaymentItem {
   balanceDueCents?: number
   balancePaidAt?: string
   balancePaidBy?: string
+  humanFollowUpRequired?: boolean
+  humanFollowUpReason?: string
   paidAt?: string
   createdAt: string
   appointment?: { paciente?: string; date?: string; time?: string; shortCode?: string }

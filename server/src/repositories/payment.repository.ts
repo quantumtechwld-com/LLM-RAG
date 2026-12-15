@@ -62,12 +62,95 @@ export async function updatePaymentStatus(
       | 'refundedBy'
       | 'refundedAt'
       | 'providerRefundRef'
+      | 'humanFollowUpRequired'
+      | 'humanFollowUpReason'
     >
   >,
 ): Promise<IPayment | null> {
   return PaymentModel.findOneAndUpdate(
     { tenantSlug, providerRef },
     { $set: { status, ...extra } },
+    { new: true },
+  )
+}
+
+export async function transitionPaymentWithEvent(
+  tenantSlug: string,
+  providerRef: string,
+  status: PaymentStatus,
+  eventId: string,
+  extra?: Parameters<typeof updatePaymentStatus>[3],
+): Promise<IPayment | null> {
+  return PaymentModel.findOneAndUpdate(
+    { tenantSlug, providerRef, status: 'pending', webhookEventIds: { $ne: eventId } },
+    { $set: { status, ...extra }, $addToSet: { webhookEventIds: eventId } },
+    { new: true },
+  )
+}
+
+export async function transitionPendingPayment(
+  tenantSlug: string,
+  providerRef: string,
+  status: PaymentStatus,
+): Promise<IPayment | null> {
+  return PaymentModel.findOneAndUpdate(
+    { tenantSlug, providerRef, status: 'pending' },
+    { $set: { status } },
+    { new: true },
+  )
+}
+
+export async function claimPaymentRefund(
+  tenantSlug: string,
+  providerRef: string,
+  amountCents: number,
+  reason: string,
+  actor: string,
+): Promise<IPayment | null> {
+  return PaymentModel.findOneAndUpdate(
+    { tenantSlug, providerRef, status: 'paid' },
+    {
+      $set: {
+        status: 'refund_pending',
+        refundedAmountCents: amountCents,
+        refundReason: reason,
+        refundedBy: actor,
+        refundedAt: new Date(),
+        humanFollowUpRequired: false,
+      },
+    },
+    { new: true },
+  )
+}
+
+export async function recordPaymentWebhookEvent(
+  tenantSlug: string,
+  providerRef: string,
+  eventId: string,
+): Promise<boolean> {
+  const updated = await PaymentModel.findOneAndUpdate(
+    { tenantSlug, providerRef, webhookEventIds: { $ne: eventId } },
+    { $addToSet: { webhookEventIds: eventId } },
+    { new: true, projection: { _id: 1 } },
+  )
+  return updated !== null
+}
+
+export async function transitionLatePaymentToRefund(
+  tenantSlug: string,
+  providerRef: string,
+  eventId: string,
+  status: 'refund_pending' | 'refund_failed',
+  extra: Parameters<typeof updatePaymentStatus>[3],
+): Promise<IPayment | null> {
+  return PaymentModel.findOneAndUpdate(
+    {
+      tenantSlug,
+      providerRef,
+      status: { $in: ['expired', 'cancelled'] },
+      webhookEventIds: { $ne: eventId },
+    },
+    { $set: { status, ...extra }, $addToSet: { webhookEventIds: eventId } },
     { new: true },
   )
 }
@@ -100,10 +183,19 @@ export async function listPayments(
       {
         $lookup: {
           from: 'appointments',
-          let: { apptId: '$appointmentId' },
+          let: { apptId: '$appointmentId', tenantSlug: '$tenantSlug' },
           pipeline: [
-            // compare appointmentId (string) to _id converted to string — avoids $toObjectId errors on invalid IDs
-            { $match: { $expr: { $eq: [{ $toString: '$_id' }, '$$apptId'] } } },
+            // Match both identifier and tenant to prevent cross-tenant appointment data disclosure.
+            {
+              $match: {
+                $expr: {
+                  $and: [
+                    { $eq: [{ $toString: '$_id' }, '$$apptId'] },
+                    { $eq: ['$tenantSlug', '$$tenantSlug'] },
+                  ],
+                },
+              },
+            },
             { $project: { paciente: 1, date: 1, time: 1, shortCode: 1 } },
           ],
           as: 'appt',

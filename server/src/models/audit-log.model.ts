@@ -22,6 +22,8 @@ export const AUDIT_ACTIONS = [
   'payment_balance_settled',
   'payment_refunded',
   'payment_created',
+  'payment_webhook_processed',
+  'payment_reconciliation_required',
 ] as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
@@ -51,5 +53,9 @@ const AuditLogSchema = new Schema<IAuditLog>(
 )
 
 AuditLogSchema.index({ tenant: 1, createdAt: -1 })
+AuditLogSchema.index(
+  { tenant: 1, action: 1, source: 1 },
+  { unique: true, partialFilterExpression: { action: 'payment_webhook_processed' } },
+)
 
 export const AuditLogModel = model<IAuditLog>('AuditLog', AuditLogSchema)

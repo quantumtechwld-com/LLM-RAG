@@ -100,15 +100,6 @@ export const env = cleanEnv(process.env, {
     default: '',
     docs: 'Shared secret used only by scripts/chat-booking-local-smoke.ts to prove API/MongoDB identity — never set in production',
   }),
-  // Stripe — payment processing (Portugal: MB WAY + Multibanco; Brazil: Pix; Global: Card)
-  STRIPE_SECRET_KEY: str({
-    default: '',
-    docs: 'Stripe secret key (sk_test_... or sk_live_...) — required when any tenant has payment.enabled=true',
-  }),
-  STRIPE_WEBHOOK_SECRET: str({
-    default: '',
-    docs: 'Stripe webhook signing secret (whsec_...) — required to verify incoming Stripe webhooks',
-  }),
   // Public-facing base URL for payment success/cancel redirects — defaults to production domain
   APP_BASE_URL: str({
     default: '',
@@ -127,14 +118,6 @@ export const env = cleanEnv(process.env, {
     docs: 'Key ID used for new Google Calendar ciphertexts',
   }),
 })
-
-// PAY-003/PAY-010: logger unavailable during env.ts bootstrap (circular dep) — console.warn is intentional here
-if (env.NODE_ENV === 'production' && (!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET)) {
-  // eslint-disable-next-line no-console
-  console.warn(
-    '[env] WARNING: STRIPE_SECRET_KEY or STRIPE_WEBHOOK_SECRET is not set — payment features will fail at runtime if any tenant has payment.enabled=true',
-  )
-}
 
 // SEC-003: fail fast in production when JWT secrets are the insecure defaults
 if (

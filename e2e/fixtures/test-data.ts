@@ -246,8 +246,11 @@ export const mockPayments = [
     providerRef: 'cs_test_001',
     amountCents: 5000,
     currency: 'EUR',
-    status: 'paid',
+    status: 'refund_pending',
     paidAt: '2026-07-12T10:00:00Z',
+    refundedAmountCents: 5000,
+    humanFollowUpRequired: true,
+    humanFollowUpReason: 'Reconciliar manualmente com Stripe',
     createdAt: '2026-07-12T09:45:00Z',
   },
   {

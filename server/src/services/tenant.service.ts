@@ -83,7 +83,11 @@ export const TenantConfigSchema = z.object({
       expiryMinutes: z.number().int().positive().optional(),
       returnUrl: z.string().url().optional(),
       refund: z.object({ autoSupported: z.boolean().optional() }).optional(),
-      stripe: z.object({ amountIncludesIof: z.string().optional() }).optional(),
+      stripe: z.object({
+        amountIncludesIof: z.enum(['never', 'always']).optional(),
+        secretKeyEnv: z.string().optional(),
+        webhookSecretEnv: z.string().optional(),
+      }).optional(),
     })
     .optional(),
   secretHash: z.string().optional(),
@@ -106,6 +110,31 @@ export const TenantConfigSchema = z.object({
     })
     .optional(),
   allowedOrigins: z.array(z.string().url()).optional(),
+}).superRefine((tenant, context) => {
+  const payment = tenant.payment
+  const stripe = payment?.stripe
+  const referencesPresent = Boolean(stripe?.secretKeyEnv || stripe?.webhookSecretEnv)
+  if (!referencesPresent) return
+
+  const suffix = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tenant.slug)
+    ? tenant.slug.toUpperCase().replace(/-/g, '_')
+    : ''
+  const expectedSecretEnv = suffix ? `STRIPE_${suffix}_SECRET_KEY` : ''
+  const expectedWebhookEnv = suffix ? `STRIPE_${suffix}_WEBHOOK_SECRET` : ''
+  if (stripe?.secretKeyEnv !== expectedSecretEnv) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['payment', 'stripe', 'secretKeyEnv'],
+      message: 'Must reference the tenant-specific Stripe secret key variable',
+    })
+  }
+  if (stripe?.webhookSecretEnv !== expectedWebhookEnv) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['payment', 'stripe', 'webhookSecretEnv'],
+      message: 'Must reference the tenant-specific Stripe webhook variable',
+    })
+  }
 })
 
 export function evictTenantCache(slug: string): void {

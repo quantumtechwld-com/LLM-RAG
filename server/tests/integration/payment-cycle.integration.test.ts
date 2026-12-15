@@ -7,8 +7,10 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash } from 'node:crypto'
+import jwt from 'jsonwebtoken'
 import { AppointmentModel } from '@models/appointment.model'
 import { PaymentModel } from '@models/payment.model'
+import { AuditLogModel } from '@models/audit-log.model'
 import { OperationalCatalogModel } from '@models/operational-catalog.model'
 import { AppointmentProposalModel } from '@models/appointment-proposal.model'
 import { OtpSessionVerificationModel } from '@models/otp-session-verification.model'
@@ -26,10 +28,11 @@ import {
 import type { TenantConfig, TenantPaymentConfig } from '@shared/types'
 import type { ToolCall } from '@shared/types'
 import type { PaymentCheckoutResult, PaymentWebhookEvent } from '../../src/services/payment/provider.interface'
+import { StripeSignatureError } from '../../src/services/payment/stripe.adapter'
+import { PaymentWebhookPaymentNotFoundError } from '../../src/services/payment/payment.errors'
 
 // Stub adapter — hoisted so vi.mock can reference them
 const mockCreateCheckout = vi.hoisted(() => vi.fn())
-const mockVerifySignature = vi.hoisted(() => vi.fn())
 const mockParseWebhookEvent = vi.hoisted(() => vi.fn())
 const mockRefund = vi.hoisted(() => vi.fn())
 const mockSendSmsConfirmation = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
@@ -39,7 +42,6 @@ vi.mock('../../src/services/payment/registry', () => ({
   getPaymentProvider: vi.fn().mockReturnValue({
     name: 'stub',
     createCheckout: mockCreateCheckout,
-    verifyWebhookSignature: mockVerifySignature,
     parseWebhookEvent: mockParseWebhookEvent,
     refund: mockRefund,
   }),
@@ -58,7 +60,7 @@ vi.mock('../../src/services/notification.service', async (importOriginal) => {
 const mockEnv = vi.hoisted(() => ({
   OTP_ENABLED: false,
   NOTIFICATIONS_ENABLED: false,
-  STRIPE_SECRET_KEY: '',
+  STRIPE_SECRET_KEY: 'sk_test_global_fallback_fixture',
   STRIPE_WEBHOOK_SECRET: 'test-whsec',
   NODE_ENV: 'test' as const,
   PORT: 3001,
@@ -98,15 +100,21 @@ const PROVIDER_REF = 'cs_test_stub_001'
 const CHECKOUT_URL = 'https://checkout.stripe.com/pay/cs_test_stub_001'
 const SESSION_ID = 'payment-cycle-session'
 const ACTOR_KEY = 'patient:payment-cycle-test'
+let webhookAppointmentId = ''
 
 const paymentConfig: TenantPaymentConfig = {
   enabled: true,
   mandatory: true,
-  provider: 'stub',
+  provider: 'stripe',
   currency: 'EUR',
   methods: ['card'],
   expiryMinutes: 30,
   refund: { autoSupported: true },
+  stripe: {
+    amountIncludesIof: 'never',
+    secretKeyEnv: 'STRIPE_PAYMENT_CYCLE_TEST_SECRET_KEY',
+    webhookSecretEnv: 'STRIPE_PAYMENT_CYCLE_TEST_WEBHOOK_SECRET',
+  } as TenantPaymentConfig['stripe'],
 }
 
 const tenantConfigWithPayment: TenantConfig = {
@@ -151,7 +159,25 @@ async function reserveAndConfirm(
   if (!pending || typeof pending !== 'object') return pending
   const proposalId = (pending as { propostaId?: unknown }).propostaId
   if (typeof proposalId !== 'string') return pending
-  return confirmProposal(proposalId, cfg)
+  const confirmed = await confirmProposal(proposalId, cfg)
+  const appointment = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
+  webhookAppointmentId = appointment?._id.toString() ?? ''
+  return confirmed
+}
+
+function makeWebhookEvent(overrides: Partial<PaymentWebhookEvent> = {}): PaymentWebhookEvent {
+  return {
+    providerRef: PROVIDER_REF,
+    status: 'paid',
+    eventId: 'evt_payment_cycle_fixture',
+    eventType: 'checkout.session.completed',
+    tenantSlug: TENANT,
+    appointmentId: webhookAppointmentId,
+    amountCents: 5000,
+    currency: 'EUR',
+    rawPayload: {},
+    ...overrides,
+  }
 }
 
 const OFFER_ARGS = {
@@ -197,9 +223,14 @@ async function seedVerifiedSessionPhone(): Promise<void> {
 }
 
 beforeEach(async () => {
+  webhookAppointmentId = ''
+  vi.stubEnv('STRIPE_PAYMENT_CYCLE_TEST_SECRET_KEY', 'sk_test_payment_cycle_fixture')
+  vi.stubEnv('STRIPE_PAYMENT_CYCLE_TEST_WEBHOOK_SECRET', 'whsec_payment_cycle_fixture')
   await Promise.all([
     AppointmentModel.deleteMany({ tenantSlug: TENANT }),
     PaymentModel.deleteMany({ tenantSlug: TENANT }),
+    PaymentModel.deleteMany({ tenantSlug: 'other-payment-tenant' }),
+    AuditLogModel.deleteMany({ tenant: TENANT }),
     AppointmentProposalModel.deleteMany({ tenantSlug: TENANT }),
     OtpSessionVerificationModel.deleteMany({ tenantSlug: TENANT }),
     SessionModel.deleteMany({ tenantSlug: TENANT }),
@@ -223,18 +254,40 @@ beforeEach(async () => {
     checkoutUrl: CHECKOUT_URL,
     expiresAt: new Date(Date.now() + 30 * 60 * 1000),
   } satisfies PaymentCheckoutResult)
-  mockVerifySignature.mockReturnValue(true)
   mockRefund.mockResolvedValue({ providerRefundRef: 're_stub_001', status: 'refunded' })
   mockSendPaymentLinkSms.mockReset().mockResolvedValue(undefined)
 })
 
 afterEach(() => {
   vi.clearAllMocks()
+  vi.unstubAllEnvs()
 })
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('reservar_consulta com pagamento obrigatório', () => {
+  it('assina cancelToken por toda a janela de checkout e restringe tenant/appointment/audience', async () => {
+    const longWindowConfig: TenantConfig = {
+      ...tenantConfigWithPayment,
+      payment: { ...paymentConfig, expiryMinutes: 90 },
+    }
+    await reserveAndConfirm(OFFER_ARGS, longWindowConfig)
+
+    const checkoutRequest = mockCreateCheckout.mock.calls[0]?.[0] as PaymentCheckoutRequest
+    const cancelUrl = new URL(checkoutRequest.cancelUrl)
+    const cancelToken = cancelUrl.searchParams.get('cancelToken')
+    expect(cancelToken).toBeTruthy()
+    if (!cancelToken) throw new Error('Expected signed cancel token')
+
+    const claims = jwt.verify(cancelToken, mockEnv.JWT_ACCESS_SECRET, {
+      algorithms: ['HS256'],
+      audience: 'payment-cancel',
+    }) as jwt.JwtPayload & { tenantSlug: string; appointmentId: string }
+    expect(claims.tenantSlug).toBe(TENANT)
+    expect(claims.appointmentId).toBe(webhookAppointmentId)
+    expect(claims.exp! - claims.iat!).toBe(90 * 60)
+  })
+
   it('cria apenas proposta antes da confirmação e depois devolve dados do checkout', async () => {
     const pending = await agendaTool.handler(call('reservar_consulta', OFFER_ARGS)) as Record<string, unknown>
     expect(pending['propostaId']).toEqual(expect.any(String))
@@ -257,6 +310,11 @@ describe('reservar_consulta com pagamento obrigatório', () => {
     expect(payment?.status).toBe('pending')
     expect(payment?.providerRef).toBe(PROVIDER_REF)
     expect(payment?.amountCents).toBe(5000)
+    expect(mockCreateCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ stripeSecretKey: 'sk_test_payment_cycle_fixture' }),
+    )
+    expect(JSON.stringify(result)).not.toContain('sk_test_payment_cycle_fixture')
+    expect(JSON.stringify(result)).not.toContain('whsec_payment_cycle_fixture')
     const proposalId = pending['propostaId'] as string
     // Simulate process death after the provider/payment DB write but before proposal finalization.
     await AppointmentProposalModel.updateOne(
@@ -298,12 +356,9 @@ describe('reservar_consulta com pagamento obrigatório', () => {
       'confirmed',
     )
 
-    mockParseWebhookEvent.mockReturnValue({
-      providerRef: PROVIDER_REF,
-      status: 'paid',
-      rawPayload: {},
-    } satisfies PaymentWebhookEvent)
-    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    webhookAppointmentId = (await AppointmentModel.findOne({ tenantSlug: TENANT }).lean())!._id.toString()
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
     expect((await AppointmentModel.findOne({ tenantSlug: TENANT }).lean())?.status).toBe('active')
     expect((await PaymentModel.findOne({ tenantSlug: TENANT }).lean())?.status).toBe('paid')
 
@@ -395,13 +450,9 @@ describe('handleWebhook — confirmação de pagamento', () => {
   })
 
   it('paid → appointment active, payment paid', async () => {
-    mockParseWebhookEvent.mockReturnValue({
-      providerRef: PROVIDER_REF,
-      status: 'paid',
-      rawPayload: {},
-    } satisfies PaymentWebhookEvent)
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
 
-    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
 
     const appt = await AppointmentModel.findById(appointmentId).lean()
     expect(appt?.status).toBe('active')
@@ -411,11 +462,49 @@ describe('handleWebhook — confirmação de pagamento', () => {
     expect(payment?.paidAt).toBeDefined()
   })
 
+  it('grava o método realmente usado no evento, não o primeiro método preferido', async () => {
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent({ paymentMethodType: 'pix' }))
+
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
+
+    const payment = await PaymentModel.findOne({ tenantSlug: TENANT }).lean()
+    expect(payment?.method).toBe('pix')
+  })
+
+  it('não altera um pagamento de outro tenant com o mesmo providerRef', async () => {
+    await PaymentModel.create({
+      tenantSlug: 'other-payment-tenant',
+      appointmentId: 'other-tenant-appt',
+      provider: 'stub',
+      method: 'card',
+      providerRef: PROVIDER_REF,
+      amountCents: 5000,
+      currency: 'EUR',
+      status: 'pending',
+    })
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
+
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('tenant-a-event'), {})
+
+    expect(
+      (
+        await PaymentModel.findOne({
+          tenantSlug: 'other-payment-tenant',
+          providerRef: PROVIDER_REF,
+        }).lean()
+      )?.status,
+    ).toBe('pending')
+    expect(
+      (await PaymentModel.findOne({ tenantSlug: TENANT, providerRef: PROVIDER_REF }).lean())
+        ?.status,
+    ).toBe('paid')
+  })
+
   it('paid → SMS de confirmação enviado ao paciente (fire-and-forget)', async () => {
-    mockParseWebhookEvent.mockReturnValue({ providerRef: PROVIDER_REF, status: 'paid', rawPayload: {} })
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
     mockSendSmsConfirmation.mockClear()
 
-    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
     // fire-and-forget: aguardar micro-tick para a promise resolver
     await new Promise((r) => setTimeout(r, 50))
 
@@ -426,46 +515,87 @@ describe('handleWebhook — confirmação de pagamento', () => {
   })
 
   it('paid → idempotente (segunda chamada não muda estado)', async () => {
-    mockParseWebhookEvent.mockReturnValue({ providerRef: PROVIDER_REF, status: 'paid', rawPayload: {} })
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
 
-    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
-    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
 
     const appt = await AppointmentModel.findById(appointmentId).lean()
     expect(appt?.status).toBe('active')
   })
 
+  it('lança erro retryable se o webhook chega antes de o pagamento ser persistido', async () => {
+    await PaymentModel.deleteOne({ tenantSlug: TENANT, providerRef: PROVIDER_REF })
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent({
+      eventId: 'evt_checkout_persist_race_fixture',
+    }))
+
+    await expect(
+      handleWebhook(TENANT, paymentConfig, Buffer.from('checkout-persist-race'), {}),
+    ).rejects.toBeInstanceOf(PaymentWebhookPaymentNotFoundError)
+    const retryableAudit = await AuditLogModel.findOne({
+      tenant: TENANT,
+      action: 'payment_webhook_processed',
+      source: 'evt_checkout_persist_race_fixture',
+    }).lean()
+    expect(retryableAudit?.details['outcome']).toBe('payment_not_found_retryable')
+    expect((await AppointmentModel.findById(appointmentId).lean())?.status).toBe('pending_payment')
+  })
+
+  it('evento que ainda não confirma pagamento mantém consulta e pagamento pending', async () => {
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent({
+      status: 'pending',
+      eventId: 'evt_async_failed_cycle_fixture',
+      eventType: 'checkout.session.async_payment_failed',
+    }))
+
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('pending-event'), {})
+
+    expect((await AppointmentModel.findById(appointmentId).lean())?.status).toBe('pending_payment')
+    expect((await PaymentModel.findOne({ tenantSlug: TENANT }).lean())?.status).toBe('pending')
+  })
+
   it('não reativa uma consulta cancelada antes de chegar o webhook pago', async () => {
     mockSendSmsConfirmation.mockClear()
     await cancelAppointment(appointmentId, TENANT)
-    mockParseWebhookEvent.mockReturnValue({
-      providerRef: PROVIDER_REF,
-      status: 'paid',
-      rawPayload: {},
-    } satisfies PaymentWebhookEvent)
+    const auditCountBeforeLateEvent = await AuditLogModel.countDocuments({ tenant: TENANT })
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
 
-    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
 
     expect((await AppointmentModel.findById(appointmentId).lean())?.status).toBe('cancelled')
+    expect((await PaymentModel.findOne({ tenantSlug: TENANT }).lean())?.status).toBe('refunded')
+    expect(mockRefund).toHaveBeenCalledWith(expect.objectContaining({ providerRef: PROVIDER_REF }))
+    expect(await AuditLogModel.countDocuments({ tenant: TENANT })).toBeGreaterThan(
+      auditCountBeforeLateEvent,
+    )
     expect(mockSendSmsConfirmation).not.toHaveBeenCalled()
   })
 
-  it('failed → appointment cancelled, payment failed', async () => {
-    mockParseWebhookEvent.mockReturnValue({ providerRef: PROVIDER_REF, status: 'failed', rawPayload: {} })
+  it('async_payment_failed mantém appointment e payment pending', async () => {
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent({
+      status: 'pending',
+      eventId: 'evt_async_failed_cycle_fixture',
+      eventType: 'checkout.session.async_payment_failed',
+    }))
 
-    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
 
     const appt = await AppointmentModel.findById(appointmentId).lean()
-    expect(appt?.status).toBe('cancelled')
+    expect(appt?.status).toBe('pending_payment')
 
     const payment = await PaymentModel.findOne({ tenantSlug: TENANT }).lean()
-    expect(payment?.status).toBe('failed')
+    expect(payment?.status).toBe('pending')
   })
 
   it('expired → appointment cancelled, payment expired', async () => {
-    mockParseWebhookEvent.mockReturnValue({ providerRef: PROVIDER_REF, status: 'expired', rawPayload: {} })
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent({
+      status: 'expired',
+      eventId: 'evt_expired_cycle_fixture',
+      eventType: 'checkout.session.expired',
+    }))
 
-    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
 
     const appt = await AppointmentModel.findById(appointmentId).lean()
     expect(appt?.status).toBe('cancelled')
@@ -475,22 +605,104 @@ describe('handleWebhook — confirmação de pagamento', () => {
   })
 
   it('assinatura inválida → lança erro, appointment permanece pending_payment', async () => {
-    mockVerifySignature.mockReturnValue(false)
+    mockParseWebhookEvent.mockRejectedValueOnce(new StripeSignatureError())
 
-    await expect(handleWebhook(TENANT, 'stub', Buffer.from('body'), {})).rejects.toThrow('Invalid webhook signature')
+    await expect(
+      handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {}),
+    ).rejects.toThrow(StripeSignatureError)
 
     const appt = await AppointmentModel.findById(appointmentId).lean()
     expect(appt?.status).toBe('pending_payment')
+  })
+
+  it('usa o webhook secret referenciado pelo tenant, sem fallback para o segredo global', async () => {
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
+    const body = Buffer.from('raw-tenant-webhook-body')
+
+    await handleWebhook(TENANT, paymentConfig, body, { 'stripe-signature': 'sig_tenant' })
+
+    expect(mockParseWebhookEvent).toHaveBeenCalledWith(
+      body,
+      { 'stripe-signature': 'sig_tenant' },
+      'whsec_payment_cycle_fixture',
+      'sk_test_payment_cycle_fixture',
+    )
+  })
+
+  it('falha fechado quando falta o segredo referenciado, mesmo existindo segredo global', async () => {
+    vi.stubEnv('STRIPE_PAYMENT_CYCLE_TEST_WEBHOOK_SECRET', '')
+
+    await expect(
+      handleWebhook(TENANT, paymentConfig, Buffer.from('raw-body'), { 'stripe-signature': 'sig' }),
+    ).rejects.toThrow(/secret|config/i)
+    expect(mockParseWebhookEvent).not.toHaveBeenCalled()
+  })
+
+  it('pagamento confirmado depois da expiração fica cancelado, é auditado e só tenta auto-refund se suportado', async () => {
+    await PaymentModel.updateOne(
+      { tenantSlug: TENANT, providerRef: PROVIDER_REF },
+      { $set: { expiresAt: new Date(0) } },
+    )
+    await expireStalePayments()
+    const auditCountBeforeLateEvent = await AuditLogModel.countDocuments({ tenant: TENANT })
+
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent({
+      eventId: 'evt_late_payment_cycle_fixture',
+      eventType: 'checkout.session.async_payment_succeeded',
+    }))
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('late-success'), {})
+
+    expect((await AppointmentModel.findById(appointmentId).lean())?.status).toBe('cancelled')
+    expect((await PaymentModel.findOne({ tenantSlug: TENANT }).lean())?.status).toBe('refunded')
+    expect(mockRefund).toHaveBeenCalledWith(expect.objectContaining({ providerRef: PROVIDER_REF }))
+    expect(await AuditLogModel.countDocuments({ tenant: TENANT })).toBeGreaterThan(
+      auditCountBeforeLateEvent,
+    )
+  })
+
+  it('pagamento tardio sem autoSupported não chama refund e deixa follow-up auditável', async () => {
+    await PaymentModel.updateOne(
+      { tenantSlug: TENANT, providerRef: PROVIDER_REF },
+      { $set: { expiresAt: new Date(0) } },
+    )
+    await expireStalePayments()
+    const auditCountBeforeLateEvent = await AuditLogModel.countDocuments({ tenant: TENANT })
+    const configWithoutAutoRefund: TenantPaymentConfig = {
+      ...paymentConfig,
+      refund: { autoSupported: false },
+    }
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent({
+      eventId: 'evt_late_payment_no_auto_refund_fixture',
+      eventType: 'checkout.session.async_payment_succeeded',
+    }))
+
+    await handleWebhook(TENANT, configWithoutAutoRefund, Buffer.from('late-success-no-refund'), {})
+
+    expect((await AppointmentModel.findById(appointmentId).lean())?.status).toBe('cancelled')
+    const payment = await PaymentModel.findOne({ tenantSlug: TENANT }).lean()
+    expect(payment?.status).toBe('refund_pending')
+    expect(payment?.humanFollowUpRequired).toBe(true)
+    expect(mockRefund).not.toHaveBeenCalled()
+    expect(await AuditLogModel.countDocuments({ tenant: TENANT })).toBeGreaterThan(
+      auditCountBeforeLateEvent,
+    )
   })
 })
 
 describe('refundPayment', () => {
   it('reembolsa um pagamento paid com sucesso', async () => {
     await reserveAndConfirm()
-    mockParseWebhookEvent.mockReturnValue({ providerRef: PROVIDER_REF, status: 'paid', rawPayload: {} })
-    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
 
-    const result = await refundPayment(TENANT, PROVIDER_REF, 5000, 'Teste reembolso', 'admin-test')
+    const result = await refundPayment(
+      TENANT,
+      PROVIDER_REF,
+      5000,
+      'Teste reembolso',
+      'admin-test',
+      paymentConfig,
+    )
 
     expect(result.status).toBe('refunded')
 
@@ -547,8 +759,8 @@ describe('cancelar_consulta com pagamento', () => {
 
   it('bloqueia cancelamento de consulta active quando tenant tem pagamento', async () => {
     await reserveAndConfirm()
-    mockParseWebhookEvent.mockReturnValue({ providerRef: PROVIDER_REF, status: 'paid', rawPayload: {} })
-    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
 
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
     const result = await agendaTool.handler(call('cancelar_consulta', { consultaId: appt!.shortCode })) as Record<string, unknown>
@@ -603,9 +815,8 @@ describe('cancelPendingPaymentBooking — libertação imediata ao cancelar no S
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
 
     // Simular pagamento via webhook
-    mockParseWebhookEvent.mockReturnValue({ providerRef: PROVIDER_REF, status: 'paid', rawPayload: {} })
-    mockVerifySignature.mockReturnValue(true)
-    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
 
     await cancelPendingPaymentBooking(TENANT, appt!._id.toString())
 

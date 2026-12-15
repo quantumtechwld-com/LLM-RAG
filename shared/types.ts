@@ -163,6 +163,8 @@ export interface TenantPaymentConfig {
 
   stripe?: {
     amountIncludesIof?: 'never' | 'always'  // Pix IOF handling for non-BR accounts
+    secretKeyEnv?: string
+    webhookSecretEnv?: string
   }
 
 }

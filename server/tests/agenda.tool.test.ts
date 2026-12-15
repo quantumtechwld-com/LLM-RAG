@@ -973,7 +973,7 @@ describe('cancelar_consulta', () => {
           mandatory: true,
           provider: 'stripe',
           currency: 'EUR',
-          expiryMinutes: 20,
+          expiryMinutes: 30,
         },
       } as unknown as ToolCall['tenantConfig']
 

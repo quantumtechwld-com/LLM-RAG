@@ -195,13 +195,25 @@ export async function invalidateBookingProposal(
   await postBookingProposalAction(tenant, proposalId, 'invalidate', { sessionId, motivo: 'alterar' })
 }
 
-export async function cancelPendingPayment(tenant: string, appointmentId: string): Promise<void> {
-  await apiFetch(
+export async function cancelPendingPayment(
+  tenant: string,
+  appointmentId: string,
+  token: string,
+): Promise<void> {
+  const res = await apiFetch(
     tenant,
     `/api/payments/${tenant}/webhook/${encodeURIComponent(appointmentId)}/cancel`,
     'chat',
-    { method: 'POST' },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    },
   )
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null
+    throw new Error(data?.error?.message ?? `Erro ao encerrar pagamento pendente: ${res.status}`)
+  }
 }
 
 export interface FeedbackPayload {

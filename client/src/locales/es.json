@@ -57,8 +57,9 @@
     "booking_proposal_action_error": "No se pudo actualizar la propuesta. Inténtelo de nuevo.",
     "booking_proposal_session_error": "No se pudo validar la sesión de la propuesta. Actualice la página antes de confirmar.",
     "booking_proposal_alter_first": "Cambie la propuesta pendiente antes de iniciar una nueva conversación.",
-    "payment_success": "¡Su pago se recibió correctamente! Su consulta está confirmada. Recibirá un SMS de confirmación en breve.",
-    "payment_cancelled": "El pago fue cancelado. El horario ha sido liberado. Puede iniciar una nueva reserva si lo desea."
+    "payment_success": "El checkout ha finalizado. Su reserva sigue pendiente hasta que se confirme el pago o caduque.",
+    "payment_cancelled": "El checkout ha finalizado. Su reserva sigue pendiente hasta que se confirme el pago o caduque.",
+    "payment_cancel_error": "No se pudo procesar el cierre del checkout. Su reserva sigue pendiente hasta que se confirme el pago o caduque."
   },
   "admin": {
     "page_title": "Panel de Administración",
@@ -128,7 +129,8 @@
       "settle_error": "Error al liquidar el saldo.",
       "settle_confirm_title": "Confirmar liquidación",
       "settle_confirm_desc": "¿Confirma que el saldo pendiente fue pagado presencialmente en la clínica? Esta acción no se puede deshacer.",
-      "settle_confirm_action": "Confirmar liquidación"
+      "settle_confirm_action": "Confirmar liquidación",
+      "human_follow_up": "Seguimiento humano"
     },
     "pagination": {
       "info": "Página {{page}} de {{total}}",

@@ -167,9 +167,21 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
                   <TableCell className="text-xs capitalize">{p.method?.replace('_', ' ') ?? p.provider ?? '—'}</TableCell>
                   <TableCell className="text-xs font-medium">{formatCents(p.amountCents, p.currency)}</TableCell>
                   <TableCell>
-                    <Badge className={`text-xs ${PAYMENT_STATUS_COLOR[p.status] ?? 'bg-gray-100 text-gray-500'}`}>
-                      {p.status}
-                    </Badge>
+                    <div className="flex flex-col items-start gap-1">
+                      <Badge className={`text-xs ${PAYMENT_STATUS_COLOR[p.status] ?? 'bg-gray-100 text-gray-500'}`}>
+                        {p.status}
+                      </Badge>
+                      {p.humanFollowUpRequired && (
+                        <>
+                          <Badge variant="outline">
+                            {t('admin.payments.human_follow_up', 'Acompanhamento humano')}
+                          </Badge>
+                          {p.humanFollowUpReason && (
+                            <span className="text-xs text-muted-foreground">{p.humanFollowUpReason}</span>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </TableCell>
                   {hasDeposit && (
                     <>

@@ -33,6 +33,8 @@ test.describe('Admin — Tab Pagamentos', () => {
     await expect(page.locator('[data-slot="badge"]').filter({ hasText: 'paid' }).first()).toBeVisible()
     await expect(page.locator('[data-slot="badge"]').filter({ hasText: 'pending' }).first()).toBeVisible()
     await expect(page.locator('[data-slot="badge"]').filter({ hasText: 'failed' }).first()).toBeVisible()
+    await expect(page.getByText('Acompanhamento humano')).toBeVisible()
+    await expect(page.getByText('Reconciliar manualmente com Stripe')).toBeVisible()
 
     await expect(page).toHaveScreenshot('tab-pagamentos.png')
   })

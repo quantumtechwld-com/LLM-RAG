@@ -21,6 +21,7 @@ import {
   paymentWebhookRouter,
   paymentPublicRouter,
   paymentAdminRouter,
+  stripeWebhookRouter,
 } from './routes/payment.route'
 import adminPaymentsRouter from './routes/admin-payments.route'
 import { whatsappRouter } from './routes/whatsapp.route'
@@ -149,7 +150,10 @@ export function createApp(): express.Application {
       logger,
       autoLogging: {
         // Google OAuth query parameters contain one-time codes and CSRF state.
-        ignore: (req) => req.url?.startsWith('/integrations/google-calendar/callback') ?? false,
+        // Payment cancel tokens are short-lived bearer credentials and must never be logged.
+        ignore: (req) =>
+          req.url?.startsWith('/integrations/google-calendar/callback') === true ||
+          req.url?.includes('cancelToken=') === true,
       },
     }),
   )
@@ -207,6 +211,7 @@ export function createApp(): express.Application {
   // Payment webhooks (no auth — called by Stripe) and payment admin endpoints (auth required)
   // PAY-001: separate webhook router (no auth) and admin router (with auth)
   app.use('/payments/:tenant/webhook', paymentWebhookLimiter, paymentWebhookRouter)
+  app.use('/webhook/stripe/:tenant', paymentWebhookLimiter, stripeWebhookRouter)
   app.use('/payments/:tenant', generalLimiter, paymentPublicRouter)
   app.use('/payments/:tenant', generalLimiter, asyncRoute(authenticate), paymentAdminRouter)
   // TASK-07: admin payment management routes (list, detail, settle-balance)

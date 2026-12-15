@@ -35,6 +35,9 @@ export interface IPayment extends Document {
   refundedBy?: string // admin actor for audit
   refundedAt?: Date
   providerRefundRef?: string
+  humanFollowUpRequired?: boolean
+  humanFollowUpReason?: string
+  webhookEventIds: string[]
   createdAt: Date
   updatedAt: Date
 }
@@ -72,6 +75,9 @@ const PaymentSchema = new Schema<IPayment>(
     refundedBy: { type: String },
     refundedAt: { type: Date },
     providerRefundRef: { type: String },
+    humanFollowUpRequired: { type: Boolean, default: false },
+    humanFollowUpReason: { type: String },
+    webhookEventIds: { type: [String], default: [] },
     // deposit fields
     isDeposit: { type: Boolean },
     totalAmountCents: {

@@ -8,6 +8,8 @@ export interface PaymentCheckoutRequest {
   amountCents: number
   currency: string // ISO 4217 — from config.payment.currency, never hardcoded
   preferredMethods?: string[] // hints: 'mb_way' | 'multibanco' | 'card' | 'pix'
+  stripeAmountIncludesIof?: 'never' | 'always'
+  stripeSecretKey?: string
   customerPhone?: string
   successUrl: string
   cancelUrl: string
@@ -23,7 +25,14 @@ export interface PaymentCheckoutResult {
 
 export interface PaymentWebhookEvent {
   providerRef: string
-  status: 'paid' | 'failed' | 'expired'
+  status: 'paid' | 'pending' | 'expired' | 'ignored'
+  eventId: string
+  eventType: string
+  tenantSlug?: string
+  appointmentId?: string
+  amountCents?: number
+  currency?: string
+  paymentIntentId?: string
   paymentMethodType?: string // real method used: 'card' | 'mb_way' | 'multibanco' | 'pix' etc.
   rawPayload: unknown
 }
@@ -32,6 +41,7 @@ export interface RefundRequest {
   providerRef: string
   amountCents: number
   reason?: string
+  stripeSecretKey?: string
 }
 
 export interface RefundResult {
@@ -49,11 +59,12 @@ export class RefundNotSupportedError extends Error {
 export interface PaymentProviderAdapter {
   readonly name: string
   createCheckout(req: PaymentCheckoutRequest): Promise<PaymentCheckoutResult>
-  verifyWebhookSignature(rawBody: Buffer, headers: Record<string, string>, secret: string): boolean
+  verifyWebhookSignature(rawBody: Buffer, headers: Record<string, string>, secret: string, stripeSecretKey?: string): boolean
   parseWebhookEvent(
     rawBody: Buffer,
     headers: Record<string, string>,
     secret: string,
+    stripeSecretKey?: string,
   ): PaymentWebhookEvent | Promise<PaymentWebhookEvent>
   /** Throws RefundNotSupportedError if the provider does not expose automatic refunds. */
   refund(req: RefundRequest): Promise<RefundResult>

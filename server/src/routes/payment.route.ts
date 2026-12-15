@@ -4,19 +4,26 @@ import { asyncRoute } from '@core/async-route'
 import { requireRole } from '@middleware/require-role'
 import { logger } from '../logger'
 import { getTenant } from '@services/tenant.service'
-import { getPaymentProvider } from '@services/payment/registry'
 import {
   handleWebhook,
   refundPayment,
   cancelPendingPaymentBooking,
+  verifyPaymentCancelToken,
 } from '@services/payment/payment.service'
+import {
+  PaymentWebhookConfigurationError,
+  PaymentWebhookMetadataError,
+} from '@services/payment/payment.errors'
+import { StripeConfigurationError } from '@services/payment/stripe-credentials'
+import { StripeSignatureError } from '@services/payment/stripe.adapter'
 import { findPaymentByAppointment } from '@repositories/payment.repository'
 import { findAppointmentByShortCode } from '@repositories/appointment.repository'
 import { resolveActor } from '@core/audit-actor'
 import { env } from '../env'
 
-// PAY-001: two separate routers — webhook (no auth) and admin (auth required)
+// Separate routers for webhook ingress, public checkout and authenticated administration.
 export const paymentWebhookRouter = Router({ mergeParams: true })
+export const stripeWebhookRouter = Router({ mergeParams: true })
 export const paymentPublicRouter = Router({ mergeParams: true })
 export const paymentAdminRouter = Router({ mergeParams: true })
 
@@ -24,24 +31,34 @@ const RefundBodySchema = z.object({
   amountCents: z.number().int().positive(),
   reason: z.string().min(1).max(500).optional(),
 })
+const CancelBodySchema = z.object({ token: z.string().min(1).max(4096) })
+const TenantAppointmentParamsSchema = z.object({
+  tenant: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  appointmentId: z.string().min(1).max(100),
+})
+const CheckoutParamsSchema = z.object({
+  tenant: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  shortCode: z.string().min(1).max(100),
+})
 
 // ── GET /payments/:tenant/checkout/:shortCode — NO auth, redirect to Stripe ──
 paymentPublicRouter.get(
   '/checkout/:shortCode',
   asyncRoute(async (req: Request, res: Response) => {
     const { tenant, shortCode } = req.params
-    if (!tenant || !shortCode) {
-      res.sendStatus(400)
+    const params = CheckoutParamsSchema.safeParse({ tenant, shortCode })
+    if (!params.success) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: params.error.message } })
       return
     }
-    const appt = await findAppointmentByShortCode(tenant, shortCode)
+    const appt = await findAppointmentByShortCode(params.data.tenant, params.data.shortCode)
     if (!appt) {
       res.status(410).send('Link de pagamento não encontrado ou expirado.')
       return
     }
-    const payment = await findPaymentByAppointment(tenant, appt._id.toString())
+    const payment = await findPaymentByAppointment(params.data.tenant, appt._id.toString())
     if (!payment?.checkoutUrl || payment.status !== 'pending') {
-      const returnUrl = (env.APP_BASE_URL || '') + `/${tenant}?payment=cancelled`
+      const returnUrl = (env.APP_BASE_URL || '') + `/${params.data.tenant}?payment=cancelled`
       res.redirect(302, returnUrl)
       return
     }
@@ -54,87 +71,79 @@ paymentPublicRouter.get(
 // immediately without waiting for the expiry cron.
 paymentWebhookRouter.post(
   '/:appointmentId/cancel',
-  asyncRoute((req: Request, res: Response) => {
+  asyncRoute(async (req: Request, res: Response) => {
     const { tenant, appointmentId } = req.params
-    if (!tenant || !appointmentId) {
-      res.sendStatus(400)
-      return Promise.resolve()
+    const params = TenantAppointmentParamsSchema.safeParse({ tenant, appointmentId })
+    const body = CancelBodySchema.safeParse(req.body)
+    if (!params.success || !body.success) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid cancellation request' } })
+      return
     }
-    cancelPendingPaymentBooking(tenant, appointmentId).catch((err: unknown) =>
-      logger.error(
-        { err, event: 'payment.cancel_booking.failed', tenant, appointmentId },
-        'cancel-booking failed',
-      ),
-    )
+    if (!verifyPaymentCancelToken(body.data.token, params.data.tenant, params.data.appointmentId)) {
+      res.status(401).json({ error: { code: 'INVALID_CANCEL_TOKEN', message: 'Invalid cancellation token' } })
+      return
+    }
+    await cancelPendingPaymentBooking(params.data.tenant, params.data.appointmentId)
     res.sendStatus(200)
-    return Promise.resolve()
   }),
 )
 
-// ── POST /payments/:tenant/webhook/:provider — NO auth (called by Stripe) ────
+// Disable the former provider-selectable path: it is not a webhook ingress any more.
 paymentWebhookRouter.post(
   '/:provider',
+  (_req: Request, res: Response) => res.status(410).json({
+    error: { code: 'WEBHOOK_ENDPOINT_RETIRED', message: 'Use the canonical Stripe webhook endpoint' },
+  }),
+)
+
+stripeWebhookRouter.post(
+  '/',
   asyncRoute(async (req: Request, res: Response) => {
-    const tenant = req.params['tenant']
-    const provider = req.params['provider']
-    if (!tenant || !provider) {
-      res.sendStatus(400)
+    const tenant = req.params['tenant'] ?? ''
+    const params = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).safeParse(tenant)
+    if (!params.success) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid tenant slug' } })
       return
     }
-
-    const tenantResult = await getTenant(tenant)
+    const tenantResult = await getTenant(params.data)
     if (!tenantResult.ok) {
-      logger.warn(
-        { event: 'payment.webhook.tenant_not_found', tenant, provider },
-        'Tenant not found for webhook',
-      )
-      res.sendStatus(200)
-      return // PAY-009: log before silently accepting
-    }
-    const tenantConfig = tenantResult.value
-
-    if (!tenantConfig?.payment?.enabled) {
-      logger.warn(
-        { event: 'payment.webhook.disabled', tenant, provider },
-        'Payment not enabled for tenant',
-      )
-      res.sendStatus(200)
+      res.status(503).json({ error: { code: 'TENANT_CONFIG_UNAVAILABLE', message: 'Webhook configuration unavailable' } })
       return
     }
-
-    if (tenantConfig.payment.provider !== provider) {
-      logger.warn(
-        {
-          event: 'payment.webhook.provider_mismatch',
-          tenant,
-          provider,
-          configured: tenantConfig.payment.provider,
-        },
-        'Provider mismatch',
-      )
-      res.sendStatus(400)
+    const rawBody = (req as Request & { rawBody?: Buffer }).rawBody
+    if (!rawBody) {
+      res.status(400).json({ error: { code: 'INVALID_WEBHOOK_BODY', message: 'Raw webhook body required' } })
       return
     }
-
-    const adapter = getPaymentProvider(provider)
-    if (!adapter) {
-      res.sendStatus(400)
-      return
-    }
-
-    const rawBody: Buffer = (req as Request & { rawBody?: Buffer }).rawBody ?? Buffer.from('')
-    const headers = req.headers as Record<string, string>
-
     try {
-      await handleWebhook(tenant, provider, rawBody, headers)
-      res.sendStatus(200)
-    } catch (err) {
-      logger.error(
-        { event: 'payment.webhook.error', tenant, provider, err },
-        'Webhook processing failed',
+      await handleWebhook(
+        params.data,
+        tenantResult.value.payment,
+        rawBody,
+        req.headers as Record<string, string>,
       )
-      const isSignatureError = err instanceof Error && err.message.includes('signature')
-      res.sendStatus(isSignatureError ? 400 : 200)
+      res.sendStatus(200)
+    } catch (error) {
+      if (error instanceof StripeSignatureError) {
+        res.status(400).json({ error: { code: 'INVALID_SIGNATURE', message: 'Invalid webhook signature' } })
+        return
+      }
+      if (error instanceof PaymentWebhookMetadataError) {
+        res.status(400).json({ error: { code: 'INVALID_WEBHOOK_METADATA', message: 'Invalid webhook metadata' } })
+        return
+      }
+      const configFailure =
+        error instanceof StripeConfigurationError || error instanceof PaymentWebhookConfigurationError
+      logger.error(
+        {
+          event: 'payment.webhook.processing_failed',
+          tenantSlug: params.data,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          configFailure,
+        },
+        'Stripe webhook processing failed',
+      )
+      res.status(503).json({ error: { code: 'WEBHOOK_PROCESSING_FAILED', message: 'Webhook processing unavailable' } })
     }
   }),
 )
@@ -145,11 +154,12 @@ paymentAdminRouter.get(
   requireRole('tenant_editor'),
   asyncRoute(async (req: Request, res: Response) => {
     const { tenant, appointmentId } = req.params
-    if (!tenant || !appointmentId) {
-      res.sendStatus(400)
+    const params = TenantAppointmentParamsSchema.safeParse({ tenant, appointmentId })
+    if (!params.success) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: params.error.message } })
       return
     }
-    const payment = await findPaymentByAppointment(tenant, appointmentId)
+    const payment = await findPaymentByAppointment(params.data.tenant, params.data.appointmentId)
     if (!payment) {
       res.status(404).json({
         error: { code: 'PAYMENT_NOT_FOUND', message: 'No payment found for this appointment' },
@@ -166,8 +176,9 @@ paymentAdminRouter.post(
   requireRole('knowledge_manager'),
   asyncRoute(async (req: Request, res: Response) => {
     const { tenant, appointmentId } = req.params
-    if (!tenant || !appointmentId) {
-      res.sendStatus(400)
+    const params = TenantAppointmentParamsSchema.safeParse({ tenant, appointmentId })
+    if (!params.success) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: params.error.message } })
       return
     }
     const parsed = RefundBodySchema.safeParse(req.body)
@@ -176,7 +187,7 @@ paymentAdminRouter.post(
       return
     }
 
-    const payment = await findPaymentByAppointment(tenant, appointmentId)
+    const payment = await findPaymentByAppointment(params.data.tenant, params.data.appointmentId)
     if (!payment) {
       res.status(404).json({
         error: { code: 'PAYMENT_NOT_FOUND', message: 'No payment found for this appointment' },
@@ -185,12 +196,18 @@ paymentAdminRouter.post(
     }
 
     const actor = resolveActor(res)
+    const tenantResult = await getTenant(params.data.tenant)
+    if (!tenantResult.ok) {
+      res.status(503).json({ error: { code: 'TENANT_CONFIG_UNAVAILABLE', message: 'Payment configuration unavailable' } })
+      return
+    }
     const result = await refundPayment(
-      tenant,
+      params.data.tenant,
       payment.providerRef,
       parsed.data.amountCents,
       parsed.data.reason ?? 'Requested by admin',
       actor,
+      tenantResult.value.payment,
     )
 
     res.json({ data: result })

@@ -1,5 +1,4 @@
 import Stripe from 'stripe'
-import { env } from '../../env'
 import { logger } from '../../logger'
 import type {
   PaymentProviderAdapter,
@@ -10,53 +9,93 @@ import type {
   RefundResult,
 } from './provider.interface'
 
+const STRIPE_METHODS = ['card', 'pix', 'mb_way', 'multibanco'] as const
+type StripeMethod = (typeof STRIPE_METHODS)[number]
+
+function isStripeMethod(method: string): method is StripeMethod {
+  return (STRIPE_METHODS as readonly string[]).includes(method)
+}
+
+export class StripeSignatureError extends Error {
+  constructor() {
+    super('Invalid Stripe webhook signature')
+    this.name = 'StripeSignatureError'
+  }
+}
+
 export class StripeAdapter implements PaymentProviderAdapter {
   readonly name = 'stripe'
-  private _client: Stripe | null = null
 
-  private get client(): Stripe {
-    if (!this._client) {
-      if (!env.STRIPE_SECRET_KEY) throw new Error('STRIPE_SECRET_KEY is not set')
-      this._client = new Stripe(env.STRIPE_SECRET_KEY)
-    }
-    return this._client
+  private client(secretKey?: string): Stripe {
+    if (!secretKey) throw new Error('Stripe tenant credentials unavailable')
+    return new Stripe(secretKey)
   }
 
   async createCheckout(req: PaymentCheckoutRequest): Promise<PaymentCheckoutResult> {
-    const expiryMinutes = req.expiryMinutes
-    const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000)
+    if (!Number.isInteger(req.amountCents) || req.amountCents <= 0) {
+      throw new Error('Stripe checkout amount must be a positive integer')
+    }
+    if (!Number.isInteger(req.expiryMinutes) || req.expiryMinutes < 30 || req.expiryMinutes > 1440) {
+      throw new Error('Stripe checkout expiry must be between 30 and 1440 minutes')
+    }
+    const requestedMethods = req.preferredMethods?.length ? req.preferredMethods : ['card']
+    if (requestedMethods.some((method) => !isStripeMethod(method))) {
+      throw new Error('Unsupported Stripe payment method')
+    }
+    const methods = requestedMethods.filter(isStripeMethod)
+    if (methods.includes('pix') && req.currency.toUpperCase() !== 'BRL') {
+      throw new Error('PIX requires BRL currency')
+    }
 
-    const session = await this.client.checkout.sessions.create({
+    const client = this.client(req.stripeSecretKey)
+    const expiresAt = new Date(Date.now() + req.expiryMinutes * 60 * 1000)
+    const parameters: Stripe.Checkout.SessionCreateParams = {
       mode: 'payment',
-      // payment_method_types omitted — account uses Managed Payments which sets this automatically
-      line_items: [
-        {
-          price_data: {
-            currency: req.currency.toLowerCase(),
-            product_data: { name: `Marcação — ${req.tenantSlug}` },
-            unit_amount: req.amountCents,
-          },
-          quantity: 1,
+      payment_method_types: methods,
+      line_items: [{
+        price_data: {
+          currency: req.currency.toLowerCase(),
+          product_data: { name: `Marcação — ${req.tenantSlug}` },
+          unit_amount: req.amountCents,
         },
-      ],
+        quantity: 1,
+      }],
       success_url: req.successUrl,
       cancel_url: req.cancelUrl,
       expires_at: Math.floor(expiresAt.getTime() / 1000),
       metadata: {
+        ...req.metadata,
         tenantSlug: req.tenantSlug,
         appointmentId: req.appointmentId,
-        ...req.metadata,
       },
+      payment_intent_data: {
+        metadata: {
+          ...req.metadata,
+          tenantSlug: req.tenantSlug,
+          appointmentId: req.appointmentId,
+        },
+      },
+      ...(methods.includes('pix') ? {
+        payment_method_options: {
+          pix: {
+            expires_after_seconds: req.expiryMinutes * 60 + 60,
+            ...(req.stripeAmountIncludesIof
+              ? { amount_includes_iof: req.stripeAmountIncludesIof }
+              : {}),
+          },
+        },
+      } : {}),
       ...(req.customerPhone ? { customer_creation: 'always' } : {}),
-      // Disable Managed Payments — account has it enabled by default but we don't use tax features
       managed_payments: { enabled: false },
-    }, { idempotencyKey: req.idempotencyKey })
+    }
 
+    const session = await client.checkout.sessions.create(parameters, {
+      idempotencyKey: req.idempotencyKey,
+    })
     logger.info(
       { event: 'stripe.checkout.created', tenantSlug: req.tenantSlug, sessionId: session.id },
       'Stripe Checkout Session created',
     )
-
     return {
       providerRef: session.id,
       ...(session.url ? { checkoutUrl: session.url } : {}),
@@ -68,9 +107,14 @@ export class StripeAdapter implements PaymentProviderAdapter {
     rawBody: Buffer,
     headers: Record<string, string>,
     secret: string,
+    stripeSecretKey?: string,
   ): boolean {
     try {
-      this.client.webhooks.constructEvent(rawBody, headers['stripe-signature'] ?? '', secret)
+      this.client(stripeSecretKey).webhooks.constructEvent(
+        rawBody,
+        headers['stripe-signature'] ?? '',
+        secret,
+      )
       return true
     } catch {
       return false
@@ -81,78 +125,117 @@ export class StripeAdapter implements PaymentProviderAdapter {
     rawBody: Buffer,
     headers: Record<string, string>,
     secret: string,
+    stripeSecretKey?: string,
   ): Promise<PaymentWebhookEvent> {
-    const event = this.client.webhooks.constructEvent(
-      rawBody,
-      headers['stripe-signature'] ?? '',
-      secret,
-    )
+    let event: Stripe.Event
+    try {
+      event = this.client(stripeSecretKey).webhooks.constructEvent(
+        rawBody,
+        headers['stripe-signature'] ?? '',
+        secret,
+      )
+    } catch {
+      throw new StripeSignatureError()
+    }
 
-    let providerRef: string
-    let status: 'paid' | 'failed' | 'expired'
-    let paymentMethodType: string | undefined
+    const data = event.data.object as unknown as {
+      id: string
+      metadata?: Stripe.Metadata | null
+      amount_total?: number | null
+      amount_received?: number
+      currency?: string | null
+    }
+    const result: PaymentWebhookEvent = {
+      providerRef: data.id,
+      eventId: event.id,
+      eventType: event.type,
+      status: 'ignored',
+      ...(data.metadata?.['tenantSlug'] ? { tenantSlug: data.metadata['tenantSlug'] } : {}),
+      ...(data.metadata?.['appointmentId'] ? { appointmentId: data.metadata['appointmentId'] } : {}),
+      ...(typeof data.amount_total === 'number'
+        ? { amountCents: data.amount_total }
+        : typeof data.amount_received === 'number' ? { amountCents: data.amount_received } : {}),
+      ...(data.currency ? { currency: data.currency.toUpperCase() } : {}),
+      rawPayload: event,
+    }
 
-    if (event.type === 'checkout.session.completed') {
-      const session = event.data.object
-      providerRef = session.id
-      status = session.payment_status === 'paid' ? 'paid' : 'failed'
-      // retrieve real payment method type (one extra API call, gives actual method used)
-      if (status === 'paid' && session.payment_intent) {
-        try {
-          const pi = await this.client.paymentIntents.retrieve(
-            typeof session.payment_intent === 'string'
-              ? session.payment_intent
-              : session.payment_intent.id,
-            { expand: ['payment_method'] },
-          )
-          const pm = (pi.payment_method ?? null) as { type?: string } | null
-          if (pm?.type) paymentMethodType = pm.type
-        } catch {
-          // non-critical — method remains undefined
+    if (event.type === 'checkout.session.completed' ||
+      event.type === 'checkout.session.async_payment_succeeded') {
+      const session = event.data.object as Stripe.Checkout.Session
+      result.providerRef = session.id
+      result.status = session.payment_status === 'paid' ? 'paid' : 'pending'
+      if (session.amount_total !== null) result.amountCents = session.amount_total
+      if (session.currency) result.currency = session.currency.toUpperCase()
+      if (session.metadata?.['tenantSlug']) result.tenantSlug = session.metadata['tenantSlug']
+      if (session.metadata?.['appointmentId']) result.appointmentId = session.metadata['appointmentId']
+      if (session.payment_intent) {
+        result.paymentIntentId = typeof session.payment_intent === 'string'
+          ? session.payment_intent
+          : session.payment_intent.id
+      }
+      if (result.status === 'paid' && result.paymentIntentId) {
+        const intent = await this.client(stripeSecretKey).paymentIntents.retrieve(
+          result.paymentIntentId,
+          { expand: ['payment_method'] },
+        )
+        const paymentMethod = intent.payment_method
+        if (paymentMethod && typeof paymentMethod !== 'string') {
+          result.paymentMethodType = paymentMethod.type
+        } else if (typeof paymentMethod === 'string') {
+          const method = await this.client(stripeSecretKey).paymentMethods.retrieve(paymentMethod)
+          result.paymentMethodType = method.type
         }
       }
     } else if (event.type === 'checkout.session.expired') {
-      const session = event.data.object
-      providerRef = session.id
-      status = 'expired'
-    } else if (event.type === 'payment_intent.payment_failed') {
-      // PAY-007: payment_intent.payment_failed uses pi_xxx as ID but Payment stores cs_xxx
-      // session expiry (cron) handles cleanup — ignore here to avoid noisy 'not found' warnings
-      throw new Error(`Unhandled Stripe event type: ${event.type}`)
-    } else {
-      throw new Error(`Unhandled Stripe event type: ${event.type}`)
+      const session = event.data.object as Stripe.Checkout.Session
+      result.providerRef = session.id
+      result.status = 'expired'
+      if (session.amount_total !== null) result.amountCents = session.amount_total
+      if (session.currency) result.currency = session.currency.toUpperCase()
+      if (session.metadata?.['tenantSlug']) result.tenantSlug = session.metadata['tenantSlug']
+      if (session.metadata?.['appointmentId']) result.appointmentId = session.metadata['appointmentId']
+    } else if (event.type === 'checkout.session.async_payment_failed' ||
+      event.type === 'payment_intent.payment_failed') {
+      result.status = 'pending'
+      if (event.type === 'payment_intent.payment_failed') {
+        const intent = event.data.object as Stripe.PaymentIntent
+        result.providerRef = intent.metadata?.['checkoutSessionId'] ?? intent.id
+        result.paymentIntentId = intent.id
+        if (intent.metadata?.['tenantSlug']) result.tenantSlug = intent.metadata['tenantSlug']
+        if (intent.metadata?.['appointmentId']) result.appointmentId = intent.metadata['appointmentId']
+        result.amountCents = intent.amount
+        result.currency = intent.currency.toUpperCase()
+      } else {
+        const session = event.data.object as Stripe.Checkout.Session
+        result.providerRef = session.id
+        if (session.metadata?.['tenantSlug']) result.tenantSlug = session.metadata['tenantSlug']
+        if (session.metadata?.['appointmentId']) result.appointmentId = session.metadata['appointmentId']
+        if (session.amount_total !== null) result.amountCents = session.amount_total
+        if (session.currency) result.currency = session.currency.toUpperCase()
+      }
     }
-
-    return {
-      providerRef,
-      status,
-      ...(paymentMethodType ? { paymentMethodType } : {}),
-      rawPayload: event,
-    }
+    return result
   }
 
   async refund(req: RefundRequest): Promise<RefundResult> {
-    // providerRef is a Checkout Session ID — resolve to PaymentIntent first
+    const client = this.client(req.stripeSecretKey)
     let paymentIntentId = req.providerRef
     if (req.providerRef.startsWith('cs_')) {
-      const session = await this.client.checkout.sessions.retrieve(req.providerRef)
+      const session = await client.checkout.sessions.retrieve(req.providerRef)
       if (!session.payment_intent) throw new Error('No PaymentIntent found for session')
-      paymentIntentId = session.payment_intent as string
+      paymentIntentId = typeof session.payment_intent === 'string'
+        ? session.payment_intent
+        : session.payment_intent.id
     }
-
-    const refund = await this.client.refunds.create({
+    const refund = await client.refunds.create({
       payment_intent: paymentIntentId,
       amount: req.amountCents,
       reason: 'requested_by_customer',
       ...(req.reason ? { metadata: { internal_reason: req.reason.slice(0, 500) } } : {}),
-    })
-
-    const refundStatus = ((): RefundResult['status'] => {
-      if (refund.status === 'succeeded') return 'refunded'
-      if (refund.status === 'pending') return 'pending'
-      return 'failed'
-    })()
-    return { providerRefundRef: refund.id, status: refundStatus }
+    }, { idempotencyKey: `payment-refund:${req.providerRef}:${req.amountCents}` })
+    const status: RefundResult['status'] = refund.status === 'succeeded'
+      ? 'refunded'
+      : refund.status === 'pending' ? 'pending' : 'failed'
+    return { providerRefundRef: refund.id, status }
   }
 }
-// registry.ts manages the single StripeAdapter instance — no singleton export here
