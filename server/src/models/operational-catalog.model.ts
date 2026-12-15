@@ -1,4 +1,5 @@
 import { Schema, model, type Document } from 'mongoose'
+import { isValidIanaTimezone } from '@utils/iana-timezone'
 
 export type ReturnEligibilityRole = 'none' | 'qualifying_origin' | 'eligible_return'
 
@@ -6,6 +7,7 @@ export interface ICatalogUnit {
   id: string
   name: string
   active: boolean
+  timezone?: string
 }
 
 export interface ICatalogSpecialty {
@@ -26,6 +28,7 @@ export interface ICatalogService {
   id: string
   name: string
   active: boolean
+  durationMinutes?: number
 }
 
 export interface ICatalogOffer {
@@ -64,6 +67,23 @@ const CatalogItemSchema = new Schema<ICatalogUnit>(
     id: { type: String, required: true },
     name: { type: String, required: true },
     active: { type: Boolean, required: true, default: true },
+    timezone: {
+      type: String,
+      validate: {
+        validator: (value: string | undefined) => value === undefined || isValidIanaTimezone(value),
+        message: 'Unit timezone must be a valid IANA timezone',
+      },
+    },
+  },
+  { _id: false },
+)
+
+const ServiceSchema = new Schema<ICatalogService>(
+  {
+    id: { type: String, required: true },
+    name: { type: String, required: true },
+    active: { type: Boolean, required: true, default: true },
+    durationMinutes: { type: Number, min: 1, max: 1440 },
   },
   { _id: false },
 )
@@ -115,7 +135,7 @@ const OperationalCatalogSchema = new Schema<IOperationalCatalog>(
     units: { type: [CatalogItemSchema], default: [] },
     specialties: { type: [CatalogItemSchema], default: [] },
     professionals: { type: [ProfessionalSchema], default: [] },
-    services: { type: [CatalogItemSchema], default: [] },
+    services: { type: [ServiceSchema], default: [] },
     offers: { type: [OfferSchema], default: [] },
     insuranceCoverages: { type: [InsuranceCoverageSchema], default: [] },
   },

@@ -247,7 +247,7 @@ Antes de qualquer chamada ao LLM, o guardrail classifica a mensagem e determina 
 | [ADR-008](adr/008-operational-catalog-guardrail.md) | Catálogo operacional multi-profissional (`cmp`: 41 prof. / 171 ofertas) + guardrail contextual | Accepted |
 | [ADR-009](adr/009-rag-catalog-knowledge-sources.md) | 6 fontes de conhecimento RAG/Catálogo + regra de fronteira (factos operacionais vs. conteúdo narrativo) | Accepted |
 | [ADR-010](adr/010-dashboard-architecture.md) | Dashboard admin padrão engine-level: Recharts + TanStack Table + sidebar + registo de widgets config-driven | Accepted |
-| [ADR-011](adr/011-google-calendar-per-professional.md) | Integração Google Calendar por profissional (OAuth2), best-effort, minimização GDPR no título do evento | Accepted |
+| [ADR-011](adr/011-google-calendar-per-professional.md) | Integração Google Calendar por profissional (OAuth2 Authorization Code + PKCE, best-effort, keyring AES-256-GCM) | Accepted — código implementado e testes focados verdes; não configurado nem validado em produção |
 | [ADR-012](adr/012-payment-provider-adapter.md) | Módulo de pagamento engine-level via Payment Provider Adapter (multi-PSP, multi-país, refund-ready) | **Accepted** (Stripe implementado 2026-07-29) |
 
 ---

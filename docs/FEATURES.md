@@ -438,6 +438,35 @@ Ver [ARCHITECTURE.md](ARCHITECTURE.md) para o modelo e as rotas, e
 
 ---
 
+### F32 — Google Calendar por profissional (2026-12-15)
+
+**Estado:** implementado no código; testes focados verdes; **não configurado nem validado em produção**.
+
+Cada profissional pode ligar a sua conta Google no painel admin. A ligação usa OAuth 2.0
+Authorization Code + PKCE, scopes `openid email
+https://www.googleapis.com/auth/calendar.events` e callback dedicado
+`/integrations/google-calendar/callback`. As operações admin são montadas em
+`/admin/:tenant/calendar/professionals/:professionalId` para iniciar, consultar e revogar.
+
+| Capacidade / limite | Comportamento |
+|---|---|
+| Conta | OAuth por profissional; a conta ligada é validada por email verificado |
+| Calendário | `primary` da conta autenticada |
+| Evento | Título fixo genérico `Consulta` |
+| Dados pessoais | Nome/telefone só na descrição se `googleCalendar.includePatientDetailsInDescription: true` no config do tenant; default `false` |
+| Sincronização | Worker best-effort a cada 15 segundos; falhas não bloqueiam a marcação |
+| Refresh tokens | AES-256-GCM com keyring dedicado configurado por ambiente |
+| Estado | Ligado, revogação ou falha são reflectidos no painel admin |
+
+A configuração exige as cinco variáveis `GOOGLE_CALENDAR_*` descritas em
+[DEPLOYMENT.md](DEPLOYMENT.md). O keyring aceita várias chaves; na rotação, chaves antigas
+devem ser mantidas até o respectivo segredo ser migrado por reautorização ou removido. Não
+existe migração automática.
+
+Esta integração não deve ser apresentada como validada ou activa em produção enquanto o
+OAuth Google, a URI de callback, o keyring e um fluxo real de profissional não tiverem sido
+verificados no ambiente.
+
 ## Features em desenvolvimento / backlog
 
 | Feature | Prioridade | Complexidade | Notas |

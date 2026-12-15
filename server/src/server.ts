@@ -5,6 +5,7 @@ import { connectDatabase } from './db'
 import { env } from './env'
 import { logger } from './logger'
 import { plantLocalSmokeEnvironmentMarker } from '@services/local-smoke-environment.service'
+import { startCalendarSyncWorker } from '@services/google-calendar-sync.service'
 
 async function bootstrap(): Promise<void> {
   await connectDatabase()
@@ -16,6 +17,7 @@ async function bootstrap(): Promise<void> {
   }
 
   const app = createApp()
+  startCalendarSyncWorker()
 
   app.listen(env.PORT, env.HOST, () => {
     logger.info({ port: env.PORT, host: env.HOST, env: env.NODE_ENV }, 'Server started')

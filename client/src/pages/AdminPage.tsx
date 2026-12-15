@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { useParams, Navigate } from 'react-router-dom'
+import { useLocation, useNavigate, useParams, Navigate } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import { ThumbsUp, ThumbsDown, Info, LayoutDashboard, CalendarClock, ListOrdered, BarChart3, MessageSquare, BookOpen, Users, UserCog, History, CalendarOff, CreditCard, Check, X, Ban, Plus, Pencil, LogOut, ExternalLink, type LucideIcon } from 'lucide-react'
 import { cn } from '@lib/utils'
@@ -28,6 +28,7 @@ import { AppFooter } from '@components/AppFooter'
 import { LanguageSwitcher } from '@components/LanguageSwitcher'
 import { DashboardTab } from '@pages/admin/dashboard/DashboardTab'
 import { CatalogOffersPanel } from '@pages/admin/CatalogOffersPanel'
+import { ProfessionalCalendarConnectionsPanel } from '@pages/admin/ProfessionalCalendarConnectionsPanel'
 import { AlertDialog, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@components/ui/alert-dialog'
 import { Alert, AlertDescription } from '@components/ui/alert'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@components/ui/tooltip'
@@ -465,6 +466,8 @@ const ADMIN_NAV_ITEMS: ReadonlyArray<{ key: AdminTab; icon: LucideIcon }> = [
 function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => void }>): JSX.Element {
   const { t } = useTranslation()
   const { locale } = useTenantLocale(tenant)
+  const location = useLocation()
+  const navigate = useNavigate()
   const isSuperAdmin = useMemo(() => getStoredAdminRole(tenant) === 'super_admin', [tenant])
   const canManageCatalog = useMemo(() => {
     const role = getStoredAdminRole(tenant)
@@ -497,6 +500,10 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
   const [priceSaving, setPriceSaving] = useState(false)
   const [priceSaved, setPriceSaved] = useState(false)
   const [knowledgeSub, setKnowledgeSub] = useState<'prices' | 'docs' | 'sources' | 'catalog'>('prices')
+  const [calendarCallback, setCalendarCallback] = useState<{
+    result: 'connected' | 'error'
+    version: number
+  } | null>(null)
   const [catalogSpecialties, setCatalogSpecialties] = useState<CatalogSpecialty[]>([])
   const [catalogUpdating, setCatalogUpdating] = useState<string | null>(null)
   const [docDrafts, setDocDrafts] = useState<DocDraft[]>([])
@@ -596,6 +603,30 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
   const [notifyData, setNotifyData] = useState('')
   const [notifyHora, setNotifyHora] = useState('')
   const [notifySubmitting, setNotifySubmitting] = useState(false)
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search)
+    if (!params.has('googleCalendar')) return
+
+    const result = params.get('googleCalendar')
+    navigate(
+      {
+        pathname: location.pathname,
+        search: '',
+        hash: '',
+      },
+      { replace: true },
+    )
+
+    if (result === 'connected' || result === 'error') {
+      setTab('knowledge')
+      setKnowledgeSub('catalog')
+      setCalendarCallback((current) => ({
+        result,
+        version: (current?.version ?? 0) + 1,
+      }))
+    }
+  }, [location.hash, location.pathname, location.search, navigate])
 
   const loadAppointments = useCallback(async () => {
     setLoading(true)
@@ -2422,6 +2453,13 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
                   </div>
                 )}
                 {canManageCatalog && <CatalogOffersPanel key={tenant} tenant={tenant} />}
+                {canManageCatalog && (
+                  <ProfessionalCalendarConnectionsPanel
+                    key={`calendar-${tenant}`}
+                    tenant={tenant}
+                    callback={calendarCallback ?? undefined}
+                  />
+                )}
               </div>
             )}
           </div>

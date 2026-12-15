@@ -72,6 +72,7 @@ export async function injectChatToken(page: Page, tenant: string): Promise<void>
 
 export async function setupAdminMocks(page: Page, tenant: string): Promise<void> {
   const t = tenant
+  let calendarConnected = true
 
   // Tenant config — required by useTenantLocale hook (i18n locale + config)
   // mockTenantConfig sem ui.locale → i18n mantém 'pt' → strings PT nos testes
@@ -177,6 +178,62 @@ export async function setupAdminMocks(page: Page, tenant: string): Promise<void>
   await page.route(`**/knowledge/${t}/catalog/offers/*`, (route) =>
     route.fulfill({ status: 200, json: { tenant: t, ok: true } }),
   )
+  await page.route(`**/knowledge/${t}/catalog/professionals`, (route) =>
+    route.fulfill({
+      status: 200,
+      json: {
+        professionals: [
+          { id: 'professional-ana', name: 'Dra. Ana', active: true },
+          { id: 'professional-bruno', name: 'Dr. Bruno', active: true },
+        ],
+      },
+    }),
+  )
+
+  // Individual Google Calendar connections
+  await page.route(`**/admin/${t}/calendar/professionals/**`, async (route) => {
+    const request = route.request()
+    const requestUrl = new URL(request.url())
+    const pathSegments = requestUrl.pathname.split('/').filter(Boolean)
+    const professionalId = pathSegments[pathSegments.length - 1]
+    if (request.method() === 'POST' && professionalId === 'connect') {
+      return route.fulfill({
+        status: 200,
+        json: {
+          data: {
+            authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+            expiresAt: '2026-12-15T12:00:00.000Z',
+          },
+          error: null,
+        },
+      })
+    }
+    if (request.method() === 'DELETE') {
+      calendarConnected = false
+      return route.fulfill({
+        status: 200,
+        json: { data: { disconnected: true, revocationStatus: 'pending' }, error: null },
+      })
+    }
+    if (request.method() === 'GET' && professionalId === 'professional-ana' && calendarConnected) {
+      return route.fulfill({
+        status: 200,
+        json: {
+          data: {
+            connected: true,
+            email: 'ana.calendar@example.com',
+            emailVerified: true,
+            connectedAt: '2026-12-01T10:00:00.000Z',
+          },
+          error: null,
+        },
+      })
+    }
+    return route.fulfill({
+      status: 404,
+      json: { data: null, error: { code: 'CALENDAR_NOT_CONNECTED' } },
+    })
+  })
 
   // Knowledge — docs
   await page.route(`**/knowledge/${t}/docs/drafts**`, (route) =>

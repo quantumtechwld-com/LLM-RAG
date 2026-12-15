@@ -449,6 +449,174 @@ O novo URL de demo será partilhado com os novos clientes.
 
 ---
 
+## Google Calendar por profissional — preparação de OAuth
+
+> **Estado:** a implementação existe no código e os testes focados passam. Esta secção é uma
+> preparação controlada; o Google OAuth, o callback, o keyring e o fluxo real ainda não estão
+> configurados nem validados em produção.
+
+### Pré-condições
+
+- O tenant configurado tem `timezone` IANA válido.
+- Todos os profissionais a ligar existem no catálogo operacional e estão activos.
+- O Nginx serve HTTPS e encaminha `/integrations/google-calendar/callback`.
+- Existe uma conta Google Cloud para criar um OAuth 2.0 Web Application client.
+- Os testes de calendário focados passam na worktree candidata.
+
+### Configuração Google
+
+Configure no OAuth client:
+
+- Authorized redirect URI exacta:
+  `https://<public-host>/integrations/google-calendar/callback`
+- Scopes solicitados pelo servidor:
+  `openid`
+  `email`
+  `https://www.googleapis.com/auth/calendar.events`
+
+O servidor implementado usa Authorization Code + PKCE, state com TTL de 10 minutos e um
+refresh token por profissional. Não usa OAuth sem PKCE nem Service Account/domain-wide
+delegation.
+
+No servidor, defina apenas os nomes abaixo em `.env` ou no mecanismo seguro de secrets:
+
+```dotenv
+GOOGLE_CALENDAR_CLIENT_ID=<oauth-web-client-id>
+GOOGLE_CALENDAR_CLIENT_SECRET=<oauth-web-client-secret>
+GOOGLE_CALENDAR_REDIRECT_URI=https://<public-host>/integrations/google-calendar/callback
+GOOGLE_CALENDAR_ENCRYPTION_KEYS={"v1":"<base64-32-byte-key>"}
+GOOGLE_CALENDAR_ENCRYPTION_PRIMARY_KEY_ID=v1
+```
+
+NUNCA adicionar IDs, client secrets ou chaves reais ao Git ou aos ficheiros `.env.example`.
+NUNCA reutilizar uma JWT secret, Stripe secret ou outra chave como chave AES.
+
+Gerar uma chave AES-256 (32 bytes) sem imprimir o resultado num ficheiro versionado:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
+
+Gerar um objeto JSON de keyring inicial:
+
+```bash
+node -e "const c=require('crypto'); console.log(JSON.stringify({v1:c.randomBytes(32).toString('base64')}))"
+```
+
+`GOOGLE_CALENDAR_ENCRYPTION_KEYS` aceita um JSON com vários IDs. Cada ID pode conter só
+letras, números, `.`, `_` ou `-` e cada valor deve ser canonical base64 de exactamente
+32 bytes.
+
+Exemplo seguro de formato, não de chave real:
+
+```json
+{
+  "v1": "<base64-de-32-bytes>",
+  "v2": "<outra-base64-de-32-bytes>"
+}
+```
+
+### Rotação do keyring
+
+1. Gerar uma nova chave com o comando acima.
+2. Adicionar a nova chave ao JSON existente e manter todas as chaves antigas.
+3. Mudar `GOOGLE_CALENDAR_ENCRYPTION_PRIMARY_KEY_ID` para o novo ID.
+4. Reiniciar o servidor.
+5. Verificar novas ligações: os novos refresh tokens devem cifrar com o novo ID.
+6. Remover uma chave antiga só depois de confirmar que nenhum refresh token ainda a usa.
+
+Não existe migração automática nem re-encriptação automática. Uma chave antiga só pode ser
+removida depois de migrar/reautorizar todos os profissionais afectados ou apagar
+definitivamente as ligações antigas. Perder uma chave usada por uma ligação torna esse refresh
+token ilegível e exige nova autorização desse profissional.
+
+### Enablement do tenant
+
+Por omissão, os eventos usam `Consulta` e não incluem nome/telefone na descrição.
+Para um tenant que tenha aprovado explicitamente a inclusão desses dados:
+
+```json
+{
+  "googleCalendar": {
+    "includePatientDetailsInDescription": true
+  }
+}
+```
+
+O default efectivo é `false`: omitir o campo ou usar `false` não inclui nome/telefone.
+`timezone` do tenant continua obrigatório para o fluxo OAuth e sincronização.
+
+### Rotas e fluxo de verificação
+
+```bash
+# 1. Através do painel admin autenticado, iniciar:
+curl -X POST \
+  -H "Authorization: Bearer <admin-access-token>" \
+  "https://<public-host>/admin/<tenant>/calendar/professionals/<professionalId>/connect"
+```
+
+A resposta contém `authorizationUrl`. Abrir esse URL no browser, dar consentimento na conta
+Google e aguardar o redirect.
+
+Verificar estado:
+
+```bash
+curl \
+  -H "Authorization: Bearer <admin-access-token>" \
+  "https://<public-host>/admin/<tenant>/calendar/professionals/<professionalId>"
+```
+
+Resposta esperada para ligação: `data.connected=true` com email da conta e estado ligado.
+O callback real é
+`GET https://<public-host>/integrations/google-calendar/callback?code=<code>&state=<state>`;
+não deve ser chamado manualmente: o callback válido é servido pelo fluxo OAuth.
+
+Os erros redirecionam com 303 para
+`/<tenant>/admin?googleCalendar=error&professionalId=<professionalId>`. Sucesso redireciona
+para `/<tenant>/admin?googleCalendar=connected&professionalId=<professionalId>`.
+
+Validação mínima antes de considerar a feature activa:
+
+```bash
+cd /var/www/demo-engine
+npm --prefix server test
+npm --prefix server run build
+curl -fsS "https://<public-host>/api/health"
+pm2 logs demo-engine --lines 100 --nostream | grep -i "calendar"
+```
+
+Confirmar manualmente:
+
+- a ligação aparece no painel como connected;
+- uma marcação cria um evento com título `Consulta`;
+- sem opt-in, nome/telefone não aparecem no evento;
+- cancelamento/movimento produz a operação Calendar esperada;
+- falha controlada do Google não impede a criação da marcação MongoDB.
+
+### Rollback
+
+1. Remover/revogar o cliente OAuth no Google Cloud se a autorização não deve continuar.
+2. Desligar os profissionais pela UI ou pela rota:
+
+```bash
+curl -X DELETE \
+  -H "Authorization: Bearer <admin-access-token>" \
+  "https://<public-host>/admin/<tenant>/calendar/professionals/<professionalId>"
+```
+
+3. Remover temporariamente as cinco variáveis Google do ambiente seguro.
+4. Reiniciar o servidor:
+
+```bash
+pm2 reload demo-engine --update-env
+pm2 status
+curl -fsS "https://<public-host>/api/health"
+```
+
+Sem configuração, as rotas de ligação retornam `503 CALENDAR_NOT_CONFIGURED`; o worker entra
+em espera por configuração. Os documentos MongoDB existentes podem ser mantidos, mas não serão
+processados enquanto as variáveis estiverem ausentes.
+
 ## Estado actual do VPS (2026-07-14)
 
 ### Serviços em execução

@@ -114,6 +114,18 @@ export const env = cleanEnv(process.env, {
     default: '',
     docs: 'Public base URL for payment redirect URLs (e.g. https://yourdomain.com). Defaults to production domain when empty.',
   }),
+  // Google Calendar OAuth is disabled unless all values and the dedicated AES keyring are configured.
+  GOOGLE_CALENDAR_CLIENT_ID: str({ default: '', docs: 'Google OAuth client ID for Calendar integration' }),
+  GOOGLE_CALENDAR_CLIENT_SECRET: str({ default: '', docs: 'Google OAuth client secret for Calendar integration' }),
+  GOOGLE_CALENDAR_REDIRECT_URI: str({ default: '', docs: 'Exact registered OAuth callback URI' }),
+  GOOGLE_CALENDAR_ENCRYPTION_KEYS: str({
+    default: '',
+    docs: 'Dedicated JSON keyring mapping key IDs to base64-encoded 32-byte AES keys',
+  }),
+  GOOGLE_CALENDAR_ENCRYPTION_PRIMARY_KEY_ID: str({
+    default: '',
+    docs: 'Key ID used for new Google Calendar ciphertexts',
+  }),
 })
 
 // PAY-003/PAY-010: logger unavailable during env.ts bootstrap (circular dep) — console.warn is intentional here

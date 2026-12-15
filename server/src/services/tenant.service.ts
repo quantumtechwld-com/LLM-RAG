@@ -5,12 +5,23 @@ import { env } from '../env'
 import { AppError, ErrorCode } from '@core/errors'
 import { ok, err, type Result } from '@core/result'
 import type { TenantConfig } from '@shared/types'
+import { isValidIanaTimezone } from '@utils/iana-timezone'
 
 const cache = new Map<string, TenantConfig>()
 const TenantSlugSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 
 export const TenantConfigSchema = z.object({
   slug: z.string().min(1),
+  timezone: z
+    .string()
+    .min(1)
+    .refine(isValidIanaTimezone, 'timezone must be a valid IANA timezone')
+    .optional(),
+  googleCalendar: z
+    .object({
+      includePatientDetailsInDescription: z.boolean().optional(),
+    })
+    .optional(),
   persona: z.object({
     name: z.string().min(1),
     systemPrompt: z.string().min(1),

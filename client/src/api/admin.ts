@@ -607,6 +607,74 @@ export async function fetchCatalogProfessionals(tenant: string): Promise<Catalog
   return data.professionals
 }
 
+export type ProfessionalCalendarConnectionState =
+  | 'connected'
+  | 'disconnected'
+  | 'revocation_pending'
+
+export interface ProfessionalCalendarConnection {
+  /** `status` is used by the durable remote-revocation flow; `connected` supports the initial API shape. */
+  status?: ProfessionalCalendarConnectionState
+  connected?: boolean
+  email?: string
+  emailVerified?: boolean
+  connectedAt?: string
+}
+
+export interface ProfessionalCalendarAuthorization {
+  authorizationUrl: string
+  expiresAt: string
+}
+
+async function getCalendarApiError(response: Response, fallback: string): Promise<Error> {
+  const payload = (await response.json().catch(() => null)) as
+    | { error?: { message?: string } | null }
+    | null
+  return new Error(payload?.error?.message ?? `${fallback}: ${response.status}`)
+}
+
+export async function fetchProfessionalCalendarConnection(
+  tenant: string,
+  professionalId: string,
+): Promise<ProfessionalCalendarConnection | null> {
+  const url = `/api/admin/${tenant}/calendar/professionals/${encodeURIComponent(professionalId)}`
+  const response = await apiFetch(tenant, url, 'admin')
+  if (response.status === 404) return null
+  if (!response.ok) throw await getCalendarApiError(response, 'Erro ao carregar ligação ao Google Calendar')
+
+  const payload = (await response.json()) as {
+    data: ProfessionalCalendarConnection | null
+    error: { message?: string } | null
+  }
+  if (!payload.data) throw new Error('Resposta inválida ao carregar ligação ao Google Calendar')
+  return payload.data
+}
+
+export async function startProfessionalCalendarConnection(
+  tenant: string,
+  professionalId: string,
+): Promise<ProfessionalCalendarAuthorization> {
+  const url = `/api/admin/${tenant}/calendar/professionals/${encodeURIComponent(professionalId)}/connect`
+  const response = await apiFetch(tenant, url, 'admin', { method: 'POST' })
+  if (!response.ok) throw await getCalendarApiError(response, 'Erro ao iniciar ligação ao Google Calendar')
+
+  const payload = (await response.json()) as {
+    data: ProfessionalCalendarAuthorization | null
+    error: { message?: string } | null
+  }
+  if (!payload.data) throw new Error('Resposta inválida ao iniciar ligação ao Google Calendar')
+  return payload.data
+}
+
+export async function revokeProfessionalCalendarConnection(
+  tenant: string,
+  professionalId: string,
+): Promise<void> {
+  const url = `/api/admin/${tenant}/calendar/professionals/${encodeURIComponent(professionalId)}`
+  const response = await apiFetch(tenant, url, 'admin', { method: 'DELETE' })
+  if (!response.ok) throw await getCalendarApiError(response, 'Erro ao revogar ligação ao Google Calendar')
+}
+
 export interface ProfessionalAbsence {
   id: string
   professionalId: string

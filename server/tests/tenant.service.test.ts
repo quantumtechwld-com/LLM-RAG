@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import path from 'path'
-import { getTenant } from '../src/services/tenant.service'
+import { getTenant, TenantConfigSchema } from '../src/services/tenant.service'
 import { ErrorCode } from '../src/core/errors'
 
 const REAL_CONFIGS = path.join(__dirname, '../../configs')
@@ -74,5 +74,25 @@ describe('getTenant', () => {
     const result = await getTenant('demo')
 
     expect(result.ok).toBe(true)
+  })
+
+  it('validates the per-tenant Google Calendar patient-details opt-in', async () => {
+    const result = await getTenant('demo', REAL_CONFIGS)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    expect(result.value.googleCalendar).toBeUndefined()
+    expect(
+      TenantConfigSchema.safeParse({
+        ...result.value,
+        googleCalendar: { includePatientDetailsInDescription: true },
+      }).success,
+    ).toBe(true)
+    expect(
+      TenantConfigSchema.safeParse({
+        ...result.value,
+        googleCalendar: { includePatientDetailsInDescription: 'true' },
+      }).success,
+    ).toBe(false)
   })
 })

@@ -7,6 +7,25 @@ export interface TenantPersona {
   systemPrompt: string
 }
 
+export interface GoogleCalendarAuthorizationResponse {
+  authorizationUrl: string
+  expiresAt: string
+}
+
+export type ProfessionalCalendarConnectionStatus =
+  | { connected: false; status?: 'revocation_pending' }
+  | {
+      connected: true
+      email: string
+      emailVerified: true
+      connectedAt: string
+    }
+
+export interface ProfessionalCalendarRevokeResponse {
+  revoked: boolean
+  revocationStatus?: 'pending'
+}
+
 export interface TenantLLM {
   model: string
   temperature: number
@@ -80,6 +99,11 @@ export interface TenantCatalogLabels {
 
 export interface TenantConfig {
   slug: string
+  /** IANA timezone; required only when this tenant connects Google Calendar. */
+  timezone?: string
+  googleCalendar?: {
+    includePatientDetailsInDescription?: boolean
+  }
   persona: TenantPersona
   llm: TenantLLM
   rag: TenantRAG
@@ -149,18 +173,45 @@ export interface ManagedCatalogEntity {
   active: boolean
 }
 
+export interface ManagedCatalogUnit extends ManagedCatalogEntity {
+  /** Optional IANA timezone override for calendar events at this unit. */
+  timezone?: string
+}
+
+export interface ManagedCatalogService extends ManagedCatalogEntity {
+  /** Optional appointment duration in minutes. */
+  durationMinutes?: number
+}
+
 export interface ManagedCatalogProfessional extends ManagedCatalogEntity {
   specialtyId: string
   unitIds: string[]
 }
 
+export type AppointmentCalendarSyncStatus =
+  | 'not_required'
+  | 'pending'
+  | 'processing'
+  | 'synced'
+  | 'retry'
+  | 'failed'
+  | 'disconnected'
+
+/** Public connection state only; encrypted credentials are never part of API types. */
+export interface ProfessionalCalendarConnection {
+  tenantSlug: string
+  professionalId: string
+  email: string
+  connectedAt: string
+}
+
 export interface CatalogOffersResponse {
   tenant: string
   offers: ManagedCatalogOffer[]
-  units: ManagedCatalogEntity[]
+  units: ManagedCatalogUnit[]
   specialties: ManagedCatalogEntity[]
   professionals: ManagedCatalogProfessional[]
-  services: ManagedCatalogEntity[]
+  services: ManagedCatalogService[]
   currency: string
   locale: string
 }

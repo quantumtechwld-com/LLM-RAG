@@ -7,6 +7,14 @@ import {
   type ICatalogSpecialty,
   type ICatalogUnit,
 } from '@models/operational-catalog.model'
+import { isValidIanaTimezone } from '@utils/iana-timezone'
+
+export class InvalidOperationalCatalogTimezoneError extends Error {
+  constructor() {
+    super('Operational catalog contains an invalid unit timezone')
+    this.name = 'InvalidOperationalCatalogTimezoneError'
+  }
+}
 
 export interface OperationalCatalogData {
   units: ICatalogUnit[]
@@ -24,20 +32,31 @@ export interface OperationalCatalog extends OperationalCatalogData {
 export async function getOperationalCatalog(
   tenantSlug: string,
 ): Promise<OperationalCatalog | null> {
-  return OperationalCatalogModel.findOne({ tenantSlug })
+  const catalog = await OperationalCatalogModel.findOne({ tenantSlug })
     .select('-_id tenantSlug units specialties professionals services offers insuranceCoverages')
     .lean()
     .exec()
+  if (
+    catalog?.units.some((unit) => unit.timezone !== undefined && !isValidIanaTimezone(unit.timezone))
+  ) {
+    throw new InvalidOperationalCatalogTimezoneError()
+  }
+  return catalog
 }
 
 export async function upsertOperationalCatalog(
   tenantSlug: string,
   catalog: OperationalCatalogData,
 ): Promise<void> {
+  if (
+    catalog.units.some((unit) => unit.timezone !== undefined && !isValidIanaTimezone(unit.timezone))
+  ) {
+    throw new InvalidOperationalCatalogTimezoneError()
+  }
   await OperationalCatalogModel.updateOne(
     { tenantSlug },
     { $set: catalog },
-    { upsert: true },
+    { upsert: true, runValidators: true },
   ).exec()
 }
 

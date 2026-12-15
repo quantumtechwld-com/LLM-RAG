@@ -1,140 +1,150 @@
-# ADR-011 — Integração Google Calendar por Profissional (OAuth2)
+# ADR-011 — Integração Google Calendar por Profissional
 
-**Date:** 2026-07-21
-**Status:** Accepted
+- **Data:** 2026-07-21
+- **Última atualização:** 2026-12-15
+- **Status:** Accepted
 
----
+> **Estado real:** a implementação está no código e os testes focados passam. A integração **não está configurada nem validada em produção**.
 
-## Context
+## Contexto
 
-No âmbito do trabalho do dashboard admin (ADR-010), o utilizador pediu para avaliar a
-integração do calendário de agendamentos com o Google Calendar. Confirmado explicitamente:
-**modelo por profissional** (cada profissional liga a sua própria conta Google), não um
-calendário único partilhado pelo tenant.
+Cada profissional do tenant pode manter o calendário próprio. Um calendário partilhado de
+OAuth ou uma Service Account faria a conta do tenant tornar-se ponto único de falha e não
+representaria a conta que cada profissional usa normalmente.
 
-Investigação confirmou que **não existe hoje nenhuma integração Google/OAuth/calendar** no
-código (`server/src/**`). O `IAppointment` (`server/src/models/appointment.model.ts`) já tem
-`professionalId`, `date` (string `YYYY-MM-DD`), `time` (string `HH:MM`), `paciente`, `telefone`
-— dados suficientes para gerar um evento de calendário, mas sem `duration` explícito (os slots
-são gerados a 30 min em `agenda.tool.ts`) nem timezone explícito por marcação (implícito ao
-tenant).
+O modelo já disponibiliza profissional, data, hora, unidade, serviço e dados do paciente.
+As marcações são sincronizadas com MongoDB e o Calendar deve ser um canal secundário:
+falhas externas nunca podem impedir ou cancelar uma consulta persistida.
 
-O padrão de integração externa já estabelecido no projecto (Twilio, `notification.service.ts`)
-é: credenciais via `env.ts`, chamada **best-effort** que nunca bloqueia o fluxo principal de
-negócio, falhas apenas logadas (nunca lançadas para o utilizador final).
+## Decisão
 
----
+### Modelo OAuth
 
-## Decision
+Usar **OAuth 2.0 Authorization Code com PKCE** por profissional:
 
-### Modelo de dados
+- scopes efectivos: `openid email https://www.googleapis.com/auth/calendar.events`;
+- state aleatório com TTL de 10 minutos;
+- PKCE verifier armazenado cifrado até o callback;
+- refresh token armazenado cifrado;
+- conta Google ligada validada como `email_verified=true`;
+- calendário alvo `primary`.
 
-Nova colecção MongoDB `GoogleCalendarIntegrationModel`, chave `{tenantSlug, professionalId}`:
+`googleapis` não é usado no fluxo implementado: o servidor usa os endpoints OAuth/Calendar
+do Google diretamente com `fetch`.
 
-```ts
-interface IGoogleCalendarIntegration {
-  tenantSlug: string
-  professionalId: string
-  refreshTokenEncrypted: string   // AES-256-GCM, nunca em texto simples
-  calendarId: string              // normalmente "primary"
-  connectedByEmail: string        // email da conta Google ligada (auditoria/UI)
-  scope: string
-  connectedAt: Date
-  revokedAt?: Date
-}
+### Rotas implementadas
+
+O painel admin usa os routers montados em `/admin/:tenant/calendar`:
+
+| Operação | Método e rota |
+|---|---|
+| Iniciar ligação | `POST /admin/:tenant/calendar/professionals/:professionalId/connect` |
+| Consultar estado | `GET /admin/:tenant/calendar/professionals/:professionalId` |
+| Revogar/desligar | `DELETE /admin/:tenant/calendar/professionals/:professionalId` |
+
+O callback público é obrigatoriamente:
+
+```text
+GET /integrations/google-calendar/callback?code=...&state=...
 ```
 
-### Fluxo OAuth2 (Authorization Code)
+O callback também pode receber `error`. Após validação, redireciona com 303 para
+`/<tenant>/admin?googleCalendar=connected&professionalId=<id>` ou
+`/<tenant>/admin?googleCalendar=error&professionalId=<id>`.
 
-1. Admin (role `knowledge_manager`+) abre "Ligar Google Calendar" na ficha do profissional →
-   `GET /admin/:tenant/integrations/google-calendar/:professionalId/connect` → redirect para o
-   consentimento Google.
-2. Callback `GET /admin/:tenant/integrations/google-calendar/callback` troca o `code` por
-   tokens, encripta o `refreshToken` (AES-256-GCM, chave via `GOOGLE_TOKEN_ENCRYPTION_KEY`) e
-   grava o documento.
-3. **Se o profissional nunca ligar a conta, o fluxo de marcação funciona exactamente como hoje**
-   — a sincronização é puramente aditiva/opcional, nunca bloqueante.
+As rotas admin exigem `knowledge_manager` ou perfil autorizado pelo middleware. A URI
+`GOOGLE_CALENDAR_REDIRECT_URI` deve ser absoluta HTTPS em produção e ter exactamente o
+pathname `/integrations/google-calendar/callback`, sem query ou fragment.
 
-### Serviço
+### Proteção dos refresh tokens
 
-`server/src/services/google-calendar.service.ts` (novo), usando `googleapis`:
-- `createEvent(tenantSlug, professionalId, appointment)` — chamado a partir de
-  `agenda.tool.ts` após `createAppointment()`, best-effort (try/catch + log, nunca lança).
-- `updateEvent(...)` / `deleteEvent(...)` — chamados a partir de `cancelAppointment()` /
-  `updateAppointmentStatus()`.
-- Scope mínimo: `https://www.googleapis.com/auth/calendar.events` (nunca `calendar` completo).
-- Refresh de access token gerido automaticamente pela lib `googleapis` a partir do
-  `refreshToken` guardado.
+Os tokens são protegidos por AES-256-GCM com um keyring dedicado:
 
-### Minimização de dados pessoais (GDPR)
-
-Enviar `paciente`/`telefone` para o Google Calendar torna a Google **subprocessador de dados
-pessoais** (Art. 28 GDPR). Por omissão:
-- **Título do evento sem nome do paciente**: `"Consulta — {serviceName}"`.
-- Detalhe completo (nome, telefone) só na descrição do evento, e só se
-  `config.json` → `googleCalendar.includePatientDetailsInDescription: boolean` (default
-  `false`) estiver activo para esse tenant — decisão explícita do tenant, não do engine.
-
-### Novas variáveis de ambiente
-
-```
-GOOGLE_CLIENT_ID
-GOOGLE_CLIENT_SECRET
-GOOGLE_REDIRECT_URI
-GOOGLE_TOKEN_ENCRYPTION_KEY   (min. 32 chars, validado como os secrets JWT — falha rápido em produção se ausente/default)
+```text
+GOOGLE_CALENDAR_ENCRYPTION_KEYS={"<key-id>":"<base64 de 32 bytes>", "...":"..."}
+GOOGLE_CALENDAR_ENCRYPTION_PRIMARY_KEY_ID=<key-id>
 ```
 
-### PWA (adiado — não faz parte deste ADR)
+A cifra usa nonce aleatório de 12 bytes, tag de autenticação de 16 bytes e AAD com
+`tenantSlug`, `professionalId` e provider `google-calendar`. Cada segredo cifrado guarda o
+ID da chave, nonce, tag e ciphertext.
 
-A viabilidade de app Android/iOS foi avaliada em paralelo (ver nota em
-`/memories/repo/demo-engine-roadmap.md`): recomendado **PWA** como primeiro passo de baixo
-custo e **Capacitor** como caminho para lojas de aplicações, evitando React Native (perderia o
-investimento em Shadcn/Tailwind). **Decisão explícita do utilizador: registar apenas como opção
-futura, sem entrar no backlog agora.**
+Na rotação, adicionar a chave nova ao keyring e mudar apenas o ID primário para novas
+cifras. Manter todas as chaves antigas enquanto houver documentos que possam precisar delas.
+Não existe migração automática nem re-encriptação automática em background.
 
----
+Até os documentos cifrados com a chave antiga serem removidos ou reautorizados, a chave
+antiga continua necessária. Perder uma chave usada por documentos existentes torna os
+respectivos refresh tokens ilegíveis e exige nova autorização do profissional.
 
-## Rationale
+### Sincronização
 
-**Por que por profissional em vez de calendário único do tenant?**
-Decisão explícita do utilizador — cada profissional já usa tipicamente o seu próprio Google
-Calendar pessoal para gerir a agenda do dia-a-dia; ligar o calendário de cada um evita um passo
-manual de repasse de marcações e não depende de uma única credencial partilhada como ponto único
-de falha/revogação.
+Um worker em-processo executa uma batch a cada 15 segundos. Ele processa revogações,
+marcações pendentes e ligações existentes. O worker é best-effort: chamadas ao Google têm
+timeout e falhas são registadas, contabilizadas para retry ou entregues ao sistema de
+revogação sem propagar como falha da operação de marcação.
 
-**Por que OAuth2 por utilizador em vez de Service Account + domain-wide delegation?**
-Domain-wide delegation só funciona com Google Workspace (pago) e exige que o admin do Workspace
-do tenant a configure — não é garantido que todos os tenants o tenham. OAuth2 por profissional
-funciona com qualquer conta Google (Workspace ou Gmail pessoal), sendo mais universal.
+As operações não existem como garantia exactly-once: o MongoDB guarda a origem e o estado
+da sincronização; o Calendar continua um side channel.
 
-**Por que best-effort/não-bloqueante?**
-Segue o mesmo padrão já validado para SMS (Twilio) — a marcação em si (fonte de verdade,
-MongoDB) nunca deve falhar por indisponibilidade de um serviço externo secundário.
+O título dos eventos é sempre o genérico `Consulta`. Os campos nome e telefone do paciente
+só são incluídos na descrição quando o config do tenant contém
+`googleCalendar.includePatientDetailsInDescription: true`. O default é `false`; se o campo
+não existir ou não estiver definido como `true`, o evento não inclui esses dados.
 
----
+### Variáveis reais
 
-## Consequences
+O servidor lê estas variáveis em `server/src/env.ts`:
 
-**Positivas:**
-- Profissionais veem os agendamentos automaticamente no calendário que já usam diariamente.
-- Sem credencial partilhada como ponto único de falha; cada profissional revoga o acesso
-  independentemente a qualquer momento (via Google Account settings ou UI do Admin).
-- Zero impacto nos profissionais que não ligarem a conta — comportamento actual inalterado.
+- `GOOGLE_CALENDAR_CLIENT_ID`
+- `GOOGLE_CALENDAR_CLIENT_SECRET`
+- `GOOGLE_CALENDAR_REDIRECT_URI`
+- `GOOGLE_CALENDAR_ENCRYPTION_KEYS`
+- `GOOGLE_CALENDAR_ENCRYPTION_PRIMARY_KEY_ID`
 
-**Negativas / trade-offs:**
-- Mais superfície a gerir do que um calendário único (N tokens em vez de 1); requer UI de
-  estado de ligação por profissional no Admin.
-- Necessário processo de encriptação/rotação de `GOOGLE_TOKEN_ENCRYPTION_KEY` — se a chave for
-  perdida, todos os `refreshToken` armazenados ficam inutilizáveis (requer re-autorização manual
-  de cada profissional).
-- Nova dependência (`googleapis`) e novo fluxo OAuth para validar em `npm audit` e nos testes.
+Não existem aliases com os nomes históricos `GOOGLE_CLIENT_*` ou
+`GOOGLE_TOKEN_ENCRYPTION_KEY`.
 
----
-
-## Alternatives Considered
+## Alternativas consideradas
 
 | Alternativa | Razão de rejeição |
 |---|---|
-| Calendário único do tenant (1 OAuth) | Rejeitado pelo utilizador — prefere o modelo por profissional |
-| Service Account + domain-wide delegation | Só funciona com Google Workspace pago; menos universal que OAuth2 por utilizador |
-| PWA/Capacitor agora | Adiado a pedido do utilizador — registado como opção futura, não implementado nesta fase |
+| OAuth partilhado por tenant | Cria credencial única e não corresponde às contas individuais dos profissionais |
+| Service Account + domain-wide delegation | Requer Google Workspace pago e administração de Workspace; não funciona universalmente |
+| OAuth sem PKCE | Rejeitado; a implementação usa state e PKCE do Authorization Code flow |
+| Sincronização bloqueante na transação de consulta | Rejeitado; indisponibilidade externa não deve afetar o agendamento persistido |
+| Título com nome do paciente | Rejeitado pela minimização por defeito e pelo opt-in explícito do tenant |
+| Migração automática do keyring | Rejeitado; não existe forma segura de obter plaintext sem reautorização; manter chaves antigas é determinístico |
+
+## Consequências
+
+**Positivas**
+
+- Cada profissional liga e revoga independentemente a própria conta Google.
+- O agendamento continua funcional quando o Google Calendar está indisponível.
+- Refresh tokens são cifrados com contexto e uma chave não é partilhada com JWT/Stripe.
+- A descrição respeita opt-in do tenant e usa minimização por defeito.
+
+**Negativas**
+
+- Requer credenciais OAuth e keyring configurados no ambiente.
+- Requer UI e operação por profissional; não há credencial única.
+- A rotação exige disciplina operacional e pode exigir reautorização de contas antigas.
+- A implementação não é durável exactamente como um outbox externo persistente.
+
+**Neutras**
+
+- PWA/Capacitor ficam fora desta decisão e desta fase.
+
+## Estado de implementação
+
+- ✅ Rotas, callback, PKCE, keyring AES-256-GCM e worker implementados no código.
+- ✅ Testes focados de integração/OAuth/descrição implementados e verdes.
+- ❌ Credenciais OAuth reais não estão documentadas neste repositório.
+- ❌ Google Cloud Callback, keyring de produção e reautorização não foram validados em produção.
+
+## Referências
+
+- [FEATURES.md](../FEATURES.md)
+- [DEPLOYMENT.md](../DEPLOYMENT.md)
+- [SECURITY.md](../SECURITY.md)

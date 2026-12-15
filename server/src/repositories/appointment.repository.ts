@@ -83,6 +83,59 @@ export function isShortCodeConflict(error: unknown): boolean {
   )
 }
 
+async function queueCalendarOperationForExistingAppointment(
+  tenantSlug: string,
+  appointmentId: unknown,
+  operation: 'upsert' | 'delete',
+): Promise<void> {
+  await AppointmentModel.updateOne(
+    {
+      _id: appointmentId,
+      tenantSlug,
+      calendarSync: { $exists: true },
+      'calendarSync.status': { $ne: 'disconnected' },
+    },
+    {
+      $set: {
+        'calendarSync.status': 'pending',
+        'calendarSync.operation': operation,
+        'calendarSync.attempts': 0,
+      },
+      $unset: {
+        'calendarSync.nextAttemptAt': 1,
+        'calendarSync.lastAttemptAt': 1,
+      },
+    },
+  ).exec()
+}
+
+async function queueCalendarMoveForExistingAppointment(
+  tenantSlug: string,
+  appointmentId: unknown,
+  previousProfessionalId: string,
+): Promise<void> {
+  await AppointmentModel.updateOne(
+    {
+      _id: appointmentId,
+      tenantSlug,
+      calendarSync: { $exists: true },
+      'calendarSync.status': { $ne: 'disconnected' },
+    },
+    {
+      $set: {
+        'calendarSync.status': 'pending',
+        'calendarSync.operation': 'move',
+        'calendarSync.previousProfessionalId': previousProfessionalId,
+        'calendarSync.attempts': 0,
+      },
+      $unset: {
+        'calendarSync.nextAttemptAt': 1,
+        'calendarSync.lastAttemptAt': 1,
+      },
+    },
+  ).exec()
+}
+
 const MAX_SHORT_CODE_CREATE_ATTEMPTS = 3
 
 export async function createAppointment(data: {
@@ -335,6 +388,9 @@ export async function updateAppointmentStatus(
     { _id: id, tenantSlug, status: { $ne: 'attended' } },
     { status },
   ).exec()
+  if (result.modifiedCount > 0 && status === 'cancelled') {
+    await queueCalendarOperationForExistingAppointment(tenantSlug, id, 'delete')
+  }
   return result.modifiedCount > 0
 }
 
@@ -432,6 +488,9 @@ export async function cancelAppointment(
     .exec()
 
   if (!doc) return null
+  if (doc.status === 'active' && doc.calendarSync) {
+    await queueCalendarOperationForExistingAppointment(tenantSlug, doc._id, 'delete')
+  }
   const offer =
     doc.offerId && doc.unitId && doc.specialtyId && doc.professionalId && doc.serviceId
       ? {
@@ -492,6 +551,9 @@ export async function cancelAppointmentByDetails(
     .exec()
 
   if (!doc) return null
+  if (doc.status === 'active' && doc.calendarSync) {
+    await queueCalendarOperationForExistingAppointment(tenantSlug, doc._id, 'delete')
+  }
   const offer =
     doc.offerId && doc.unitId && doc.specialtyId && doc.professionalId && doc.serviceId
       ? {
@@ -572,7 +634,29 @@ export async function cancelActiveAppointmentsForProfessionalInRange(
   if (docs.length === 0) return []
 
   const ids = docs.map((d) => d._id)
-  await AppointmentModel.updateMany({ _id: { $in: ids } }, { status: 'cancelled' }).exec()
+  await AppointmentModel.updateMany(
+    { tenantSlug, _id: { $in: ids } },
+    { status: 'cancelled' },
+  ).exec()
+  await AppointmentModel.updateMany(
+    {
+      tenantSlug,
+      _id: { $in: ids },
+      calendarSync: { $exists: true },
+      'calendarSync.status': { $ne: 'disconnected' },
+    },
+    {
+      $set: {
+        'calendarSync.status': 'pending',
+        'calendarSync.operation': 'delete',
+        'calendarSync.attempts': 0,
+      },
+      $unset: {
+        'calendarSync.nextAttemptAt': 1,
+        'calendarSync.lastAttemptAt': 1,
+      },
+    },
+  ).exec()
 
   return docs.map((d) => {
     const offer =
@@ -674,11 +758,33 @@ export async function rescheduleAppointment(
   }
 
   try {
-    const result = await AppointmentModel.updateOne(
+    const previous = await AppointmentModel.findOneAndUpdate(
       { _id: id, tenantSlug, status: 'active' },
       { $set: data },
+      { new: false },
     ).exec()
-    return result.matchedCount > 0
+    if (previous) {
+      if (previous.professionalId && previous.professionalId !== data.professionalId) {
+        if (previous.calendarSync?.status === 'disconnected') {
+          await AppointmentModel.updateOne(
+            { _id: id, tenantSlug },
+            {
+              $set: { 'calendarSync.status': 'not_required' },
+              $unset: {
+                'calendarSync.eventId': 1,
+                'calendarSync.operation': 1,
+                'calendarSync.previousProfessionalId': 1,
+              },
+            },
+          ).exec()
+        } else if (previous.calendarSync) {
+          await queueCalendarMoveForExistingAppointment(tenantSlug, id, previous.professionalId)
+        }
+      } else if (previous.calendarSync) {
+        await queueCalendarOperationForExistingAppointment(tenantSlug, id, 'upsert')
+      }
+    }
+    return Boolean(previous)
   } catch (error) {
     if (isActiveSlotConflict(error)) {
       throw new AppointmentSlotConflictError(tenantSlug, data.slotId)

@@ -26,6 +26,10 @@ import adminPaymentsRouter from './routes/admin-payments.route'
 import { whatsappRouter } from './routes/whatsapp.route'
 import { contactRouter, contactFormLimiter } from './routes/contact.route'
 import { getActiveLocalSmokeEnvironmentMarker } from '@services/local-smoke-environment.service'
+import {
+  googleCalendarCallbackRouter,
+  professionalCalendarRouter,
+} from './routes/professional-calendar.route'
 
 // Strict limit for auth endpoints — prevents brute-force on login/refresh
 // Skips /public-token/* which has its own generous limiter below
@@ -140,7 +144,15 @@ export function createApp(): express.Application {
   )
   // Twilio webhooks are sent as application/x-www-form-urlencoded
   app.use(express.urlencoded({ extended: false }))
-  app.use(pinoHttp({ logger }))
+  app.use(
+    pinoHttp({
+      logger,
+      autoLogging: {
+        // Google OAuth query parameters contain one-time codes and CSRF state.
+        ignore: (req) => req.url?.startsWith('/integrations/google-calendar/callback') ?? false,
+      },
+    }),
+  )
 
   app.get('/health', generalLimiter, (_req, res) => {
     const dbState = mongoose.connection.readyState // 0=disconnected 1=connected 2=connecting 3=disconnecting
@@ -177,6 +189,13 @@ export function createApp(): express.Application {
   app.use('/tenant', generalLimiter, tenantRouter)
   app.use('/waitlist/:tenant', generalLimiter, asyncRoute(authenticate), waitlistRouter)
   app.use('/admin/:tenant', generalLimiter, asyncRoute(authenticate), adminRouter)
+  app.use(
+    '/admin/:tenant/calendar',
+    generalLimiter,
+    asyncRoute(authenticate),
+    professionalCalendarRouter,
+  )
+  app.use('/integrations/google-calendar/callback', generalLimiter, googleCalendarCallbackRouter)
   app.use(
     '/feedback/:tenant',
     generalLimiter,

@@ -26,6 +26,27 @@ export interface IAppointmentCommercialSnapshot {
   effectiveAt: Date
 }
 
+export type AppointmentCalendarSyncStatus =
+  | 'not_required'
+  | 'pending'
+  | 'processing'
+  | 'synced'
+  | 'retry'
+  | 'failed'
+  | 'disconnected'
+
+export interface IAppointmentCalendarSync {
+  status: AppointmentCalendarSyncStatus
+  eventId?: string
+  /** Snapshot prevents timezone/config edits from changing an existing event's interpretation. */
+  timezone?: string
+  attempts: number
+  nextAttemptAt?: Date
+  lastAttemptAt?: Date
+  operation?: 'upsert' | 'delete' | 'move'
+  previousProfessionalId?: string
+}
+
 export interface IAppointment extends Document {
   tenantSlug: string
   slotId: string
@@ -49,6 +70,7 @@ export interface IAppointment extends Document {
   serviceId?: string
   offerSnapshot?: IAppointmentOfferSnapshot
   commercialSnapshot?: IAppointmentCommercialSnapshot
+  calendarSync?: IAppointmentCalendarSync
   status: 'pending_payment' | 'active' | 'attended' | 'no_show' | 'cancelled'
   attendedAt?: Date
   statusChangedBy?: string
@@ -86,6 +108,24 @@ const AppointmentCommercialSnapshotSchema = new Schema<IAppointmentCommercialSna
   { _id: false },
 )
 
+const AppointmentCalendarSyncSchema = new Schema<IAppointmentCalendarSync>(
+  {
+    status: {
+      type: String,
+      enum: ['not_required', 'pending', 'processing', 'synced', 'retry', 'failed', 'disconnected'],
+      required: true,
+    },
+    eventId: { type: String },
+    timezone: { type: String },
+    attempts: { type: Number, required: true, min: 0, default: 0 },
+    nextAttemptAt: { type: Date },
+    lastAttemptAt: { type: Date },
+    operation: { type: String, enum: ['upsert', 'delete', 'move'] },
+    previousProfessionalId: { type: String },
+  },
+  { _id: false },
+)
+
 const AppointmentSchema = new Schema<IAppointment>(
   {
     tenantSlug: { type: String, required: true, index: true },
@@ -107,6 +147,7 @@ const AppointmentSchema = new Schema<IAppointment>(
     serviceId: { type: String },
     offerSnapshot: { type: AppointmentOfferSnapshotSchema },
     commercialSnapshot: { type: AppointmentCommercialSnapshotSchema },
+    calendarSync: { type: AppointmentCalendarSyncSchema },
     status: {
       type: String,
       enum: ['pending_payment', 'active', 'attended', 'no_show', 'cancelled'],
@@ -123,6 +164,26 @@ const AppointmentSchema = new Schema<IAppointment>(
 
 AppointmentSchema.index({ tenantSlug: 1, slotId: 1, status: 1 })
 AppointmentSchema.index({ tenantSlug: 1, date: 1, status: 1 })
+AppointmentSchema.index(
+  {
+    tenantSlug: 1,
+    professionalId: 1,
+    status: 1,
+    'calendarSync.status': 1,
+    'calendarSync.nextAttemptAt': 1,
+  },
+  { name: 'appointment_calendar_sync_retry' },
+)
+AppointmentSchema.index(
+  {
+    tenantSlug: 1,
+    'calendarSync.previousProfessionalId': 1,
+    status: 1,
+    'calendarSync.status': 1,
+    'calendarSync.nextAttemptAt': 1,
+  },
+  { name: 'appointment_calendar_sync_move' },
+)
 AppointmentSchema.index(
   { tenantSlug: 1, proposalId: 1 },
   {
