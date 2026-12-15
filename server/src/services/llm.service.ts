@@ -105,6 +105,8 @@ export async function streamChat(
   tools?: ToolContract[],
   sessionId?: string,
   detectedLanguage?: DetectedLanguage,
+  actorKey?: string,
+  channel?: 'web' | 'whatsapp',
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const today = new Date().toISOString().slice(0, 10)
   const basePrompt = `${config.persona.systemPrompt}\n\nData de hoje: ${today}`
@@ -167,6 +169,8 @@ export async function streamChat(
         0,
         sessionId,
         detectedLanguage,
+        actorKey,
+        channel,
       ),
     )
   } catch (error) {
@@ -201,6 +205,8 @@ interface BookingState {
   attempted: boolean
   /** Alguma invocação de `reservar_consulta` devolveu `sucesso:true` com um `consultaId` real. */
   confirmed: boolean
+  /** Proposta persistida; texto do modelo não pode apresentá-la como consulta confirmada. */
+  proposalMessage?: string
   /** true quando a reserva está em pending_payment — o LLM deve partilhar o link; a guardrail
    * não substitui o texto (que contém o checkoutUrl), mas bloqueia falsas confirmações. */
   paymentPending?: boolean
@@ -324,6 +330,9 @@ function resolveBookingAwareFinalText(
   if (bookingState.confirmed && bookingState.message) {
     return bookingState.message
   }
+  if (bookingState.proposalMessage) {
+    return bookingState.proposalMessage
+  }
   if (bookingState.paymentPending) {
     // pending_payment is a legitimate state — always return LLM text which contains the checkout URL.
     // The anti-hallucination guardrail is irrelevant here: the slot is NOT confirmed, so the LLM
@@ -347,6 +356,8 @@ async function* chunkGenerator(
   depth: number,
   sessionId?: string,
   detectedLanguage?: DetectedLanguage,
+  actorKey?: string,
+  channel?: 'web' | 'whatsapp',
   bookingState?: BookingState,
 ): AsyncGenerator<ChatChunk> {
   const currentBookingState: BookingState = bookingState ?? { attempted: false, confirmed: false }
@@ -446,6 +457,10 @@ async function* chunkGenerator(
       }
 
       const contract = tools.find((t) => t.functions.some((f) => f.name === tc.name))
+      const latestUserTurn = [...allMessages]
+        .reverse()
+        .find((message) => message.role === 'user')
+      const userTurnText = latestUserTurn?.content
       let result: unknown
       const handlerStartedAt = Date.now()
       if (contract) {
@@ -456,6 +471,9 @@ async function* chunkGenerator(
             tenantSlug: config.slug,
             tenantConfig: config,
             ...(sessionId !== undefined ? { sessionId } : {}),
+            ...(actorKey !== undefined ? { actorKey } : {}),
+            ...(channel !== undefined ? { channel } : {}),
+            ...(typeof userTurnText === 'string' ? { userTurnText } : {}),
           })
         } catch (e) {
           result = { error: e instanceof Error ? e.message : 'handler error' }
@@ -477,6 +495,16 @@ async function* chunkGenerator(
         const r = result as {
           sucesso?: boolean
           consultaId?: string
+          propostaId?: string
+          proposta?: {
+            resumo?: {
+              servico?: string
+              profissional?: string
+              data?: string
+              hora?: string
+            }
+            expiresAt?: string
+          }
           mensagem?: string
           error?: string
           detalhes?: BookingDetails
@@ -484,6 +512,33 @@ async function* chunkGenerator(
           aviso_risco?: { nivel?: string }
         }
         if (
+          r.sucesso === true &&
+          typeof r.propostaId === 'string' &&
+          r.proposta?.resumo &&
+          typeof r.proposta.resumo.servico === 'string' &&
+          typeof r.proposta.resumo.profissional === 'string' &&
+          typeof r.proposta.resumo.data === 'string' &&
+          typeof r.proposta.resumo.hora === 'string' &&
+          typeof r.mensagem === 'string'
+        ) {
+          currentBookingState.proposalMessage = r.mensagem
+          yield {
+            delta: '',
+            done: false,
+            proposta: {
+              id: r.propostaId,
+              resumo: {
+                servico: r.proposta.resumo.servico,
+                profissional: r.proposta.resumo.profissional,
+                data: r.proposta.resumo.data,
+                hora: r.proposta.resumo.hora,
+              },
+              ...(typeof r.proposta.expiresAt === 'string'
+                ? { expiresAt: r.proposta.expiresAt }
+                : {}),
+            },
+          }
+        } else if (
           r.sucesso === true &&
           typeof r.consultaId === 'string' &&
           typeof r.mensagem === 'string'
@@ -570,6 +625,8 @@ async function* chunkGenerator(
       depth + 1,
       sessionId,
       detectedLanguage,
+      actorKey,
+      channel,
       currentBookingState,
     )
     return

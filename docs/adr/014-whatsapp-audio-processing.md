@@ -1,6 +1,7 @@
 # ADR-014 — Processamento de áudio recebido no WhatsApp
 
 **Date:** 2026-12-14
+**Last updated:** 2026-12-15
 **Status:** Accepted — aprovação local; não constitui autorização de activação ou deploy em produção.
 
 ## Contexto
@@ -50,11 +51,16 @@ Se o processo cair após o ACK, a redelivery será deduplicada e a mensagem pode
 até o receipt expirar (7 dias). O comportamento é best-effort, não exactly-once nem durável;
 recuperação automática está fora do escopo actual.
 
-O WhatsApp permanece desligado em produção. A aprovação local desta implementação não é deploy,
-aprovação comercial, validação de compliance ou autorização para definir `WHATSAPP_ENABLED` em
-produção. O envio de áudio/transcrição à OpenAI só pode ocorrer após o responsável pelo tratamento
-confirmar a base legal, consentimento quando aplicável e termos de tratamento/subprocessamento
-aprovados.
+O código não activa o webhook WhatsApp por si só: `WHATSAPP_ENABLED` tem valor por defeito
+`false`. A transcrição de áudio tem a flag separada `WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED`,
+também `false` por defeito; sem a activar, o serviço pede ao remetente que envie texto. Os valores
+efectivos de produção dependem da configuração de deploy e não são determinados por esta ADR.
+A aprovação local não é deploy, aprovação comercial, validação legal ou autorização de activação.
+
+Áudio/transcrição podem conter dados pessoais, incluindo dados de saúde. Esta decisão técnica
+não determina a base legal nem comprova que qualquer texto ou mecanismo de consentimento seja
+legalmente suficiente ou conforme. Antes de activar a transcrição, o responsável pelo tratamento
+deve avaliar base legal, consentimento quando aplicável e termos de tratamento/subprocessamento.
 
 ```mermaid
 sequenceDiagram

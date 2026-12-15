@@ -1,7 +1,7 @@
 # Runtime Flows — Demo Engine
 
 > Referência técnica do comportamento do engine em runtime. Foca em resolução de tenant, autenticação, streaming, router de agentes, tools e feedback loops, sem repetir o inventário estrutural já coberto noutros documentos.  
-> Última actualização: 2026-07-15
+> Última actualização: 2026-12-15
 
 ## Quando ler este documento
 
@@ -208,7 +208,56 @@ Notas de runtime:
 - O gating sensível não é no envio do OTP; é no uso de tools como consultar_minhas_consultas, que validam isOtpVerified(sessionId, telefone).
 - O mesmo fluxo de scheduling também produz side effects operacionais, como criação de appointment, SMS de confirmação e actualização assíncrona de perfil do paciente.
 
-## Fluxo 7 — Feedback loop para melhoria da base de conhecimento
+## Fluxo 7 — Proposta de marcação com confirmação explícita
+
+O fluxo de marcação separa a apresentação da opção da criação da consulta. O servidor só cria
+uma proposta depois de validar a oferta, o slot e o consentimento guardado na sessão. A proposta
+fica vinculada a `tenantSlug`, `sessionId`, `actorKey` e canal, e expira após 10 minutos.
+
+```mermaid
+sequenceDiagram
+    participant U as Paciente
+    participant UI as Chat web/widget ou WhatsApp
+    participant Chat as chat.route.ts / whatsapp.service.ts
+    participant Tool as agenda.tool.ts
+    participant Proposal as appointment-proposal.service
+    participant DB as MongoDB
+    participant Agenda as appointment.repository
+
+    U->>UI: Pede uma marcação
+    UI->>Chat: Mensagem + sessão vinculada
+    Chat->>Tool: reservar_consulta
+    Tool->>DB: Verificar consentimento registado no servidor
+    Tool->>Agenda: Validar oferta e disponibilidade do slot
+    Tool->>Proposal: Criar proposta (sem criar consulta)
+    Proposal->>DB: Guardar proposta com TTL de 10 min e scope tenant/sessão/actor/canal
+    Proposal-->>UI: Resumo da proposta
+    U->>UI: Afirmação textual inequívoca ou acção Confirmar na UI web
+    UI->>Chat: Confirmação ligada à proposta exacta
+    Chat->>Proposal: Claim atómico e verificação de validade
+    Proposal->>Agenda: Revalidar oferta e slot; persistir consulta
+    Agenda-->>Proposal: Resultado da criação
+    Proposal->>DB: Finalizar proposta e guardar resultado idempotente
+    Proposal-->>UI: Confirmação ou indisponibilidade/expiração
+```
+
+Notas de runtime:
+
+- A API confirma e invalida propostas apenas após verificar o binding da sessão ao actor e o
+  consentimento registado server-side. O registo é um controlo técnico; não atesta validade
+  jurídica do texto de consentimento nem da base legal.
+- No chat web, incluindo o widget, o cartão apresenta resumo, validade e acções Confirmar/Alterar.
+  Também se aceita uma afirmação textual inequívoca; perguntas, negações, ressalvas ou alterações
+  não confirmam. No WhatsApp, a confirmação suportada é textual.
+- Uma nova proposta/dados de marcação invalida a proposta pendente anterior. Uma nova mensagem
+  que não seja confirmação também a invalida, evitando confirmar detalhes já alterados.
+- A confirmação volta a consultar a oferta actual e a disponibilidade imediatamente antes de
+  persistir a consulta. Claims atómicos/CAS impedem duplicação por confirmações concorrentes e
+  permitem recuperar se a consulta tiver sido gravada antes de finalizar a proposta.
+- Esta funcionalidade é para marcações iniciadas por pacientes; a criação manual no Admin não
+  usa este protocolo. A idempotência da confirmação não significa entrega de SMS exactly-once.
+
+## Fluxo 8 — Feedback loop para melhoria da base de conhecimento
 
 O feedback fecha o ciclo entre chat, observação humana e evolução do RAG. O runtime distingue submissão pública, listagem operacional e promoção manual de gaps.
 

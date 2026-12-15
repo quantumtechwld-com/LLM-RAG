@@ -5,6 +5,7 @@ import { getPaymentProvider } from './registry'
 import {
   createPayment,
   findPaymentByAppointment,
+  findPaymentByProposalId,
   findPaymentByProviderRef,
   updatePaymentStatus,
   findExpiredPendingPayments,
@@ -30,6 +31,7 @@ const BASE_URL =
 export interface CreatePaymentForAppointmentInput {
   tenantSlug: string
   appointmentId: string
+  proposalId?: string
   paymentConfig: TenantPaymentConfig
   amountCents: number
   customerPhone?: string
@@ -37,6 +39,7 @@ export interface CreatePaymentForAppointmentInput {
 
 export interface CreatePaymentResult {
   payment: IPayment
+  reused?: boolean
   checkoutUrl?: string
   instructions?: string
 }
@@ -44,7 +47,25 @@ export interface CreatePaymentResult {
 export async function createPaymentForAppointment(
   input: CreatePaymentForAppointmentInput,
 ): Promise<CreatePaymentResult> {
-  const { tenantSlug, appointmentId, paymentConfig, amountCents, customerPhone } = input
+  const { tenantSlug, appointmentId, proposalId, paymentConfig, amountCents, customerPhone } = input
+
+  await PaymentModel.init()
+  const existing = proposalId
+    ? await findPaymentByProposalId(tenantSlug, proposalId)
+    : await findPaymentByAppointment(tenantSlug, appointmentId)
+  if (existing) {
+    if (existing.status !== 'pending') {
+      const error = new Error('Existing appointment payment is no longer pending') as Error & { code: string }
+      error.code = 'PAYMENT_UNAVAILABLE'
+      throw error
+    }
+    return {
+      payment: existing,
+      reused: true,
+      ...(existing.checkoutUrl ? { checkoutUrl: existing.checkoutUrl } : {}),
+      ...(existing.instructions ? { instructions: existing.instructions } : {}),
+    }
+  }
 
   const adapter = getPaymentProvider(paymentConfig.provider)
   if (!adapter) {
@@ -57,6 +78,10 @@ export async function createPaymentForAppointment(
   const result = await adapter.createCheckout({
     tenantSlug,
     appointmentId,
+    idempotencyKey: proposalId
+      ? `appointment-proposal:${tenantSlug}:${proposalId}`
+      : `appointment-payment:${tenantSlug}:${appointmentId}`,
+    expiryMinutes,
     amountCents,
     currency: paymentConfig.currency,
     preferredMethods: paymentConfig.methods ?? ['card'],
@@ -66,19 +91,36 @@ export async function createPaymentForAppointment(
     metadata: { appointmentId },
   })
 
-  const payment = await createPayment({
-    tenantSlug,
-    appointmentId,
-    provider: paymentConfig.provider,
-    method: paymentConfig.methods?.[0],
-    providerRef: result.providerRef,
-    checkoutUrl: result.checkoutUrl,
-    instructions: result.instructions,
-    amountCents,
-    currency: paymentConfig.currency,
-    status: 'pending',
-    expiresAt: new Date(Date.now() + expiryMinutes * 60 * 1000),
-  } as Omit<IPayment, keyof Document | 'createdAt' | 'updatedAt'>)
+  let payment: IPayment
+  try {
+    payment = await createPayment({
+      tenantSlug,
+      appointmentId,
+      ...(proposalId ? { proposalId } : {}),
+      provider: paymentConfig.provider,
+      method: paymentConfig.methods?.[0],
+      providerRef: result.providerRef,
+      checkoutUrl: result.checkoutUrl,
+      instructions: result.instructions,
+      amountCents,
+      currency: paymentConfig.currency,
+      status: 'pending',
+      expiresAt: result.expiresAt,
+    } as Omit<IPayment, keyof Document | 'createdAt' | 'updatedAt'>)
+  } catch (error) {
+    if (proposalId && (error as { code?: unknown }).code === 11000) {
+      const raced = await findPaymentByProposalId(tenantSlug, proposalId)
+      if (raced?.status === 'pending') {
+        return {
+          payment: raced,
+          reused: true,
+          ...(raced.checkoutUrl ? { checkoutUrl: raced.checkoutUrl } : {}),
+          ...(raced.instructions ? { instructions: raced.instructions } : {}),
+        }
+      }
+    }
+    throw error
+  }
   logger.info(
     { event: 'payment.created', tenantSlug, appointmentId, providerRef: result.providerRef },
     'Payment created for appointment',

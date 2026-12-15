@@ -10,6 +10,8 @@ const mockRouteMessage = vi.hoisted(() => vi.fn())
 const mockGetHistory = vi.hoisted(() => vi.fn())
 const mockAppendMessage = vi.hoisted(() => vi.fn())
 const mockFindOrCreate = vi.hoisted(() => vi.fn())
+const mockGetSessionConsent = vi.hoisted(() => vi.fn())
+const mockRecordSessionConsent = vi.hoisted(() => vi.fn())
 const mockTranscribeWhatsAppAudio = vi.hoisted(() => vi.fn())
 const mockLogWarn = vi.hoisted(() => vi.fn())
 const mockLogError = vi.hoisted(() => vi.fn())
@@ -27,7 +29,16 @@ vi.mock('../src/repositories/session.repository', () => ({
   getHistory: mockGetHistory,
   appendMessage: mockAppendMessage,
   findOrCreateWhatsAppSession: mockFindOrCreate,
+  getSessionConsent: mockGetSessionConsent,
+  recordSessionConsent: mockRecordSessionConsent,
 }))
+const mockEnv = vi.hoisted(() => ({
+  WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED: true,
+  TWILIO_ACCOUNT_SID: '',
+  TWILIO_AUTH_TOKEN: '',
+  TWILIO_WHATSAPP_FROM: '',
+}))
+vi.mock('../src/env', () => ({ env: mockEnv }))
 vi.mock('../src/services/whatsapp-audio.service', () => ({
   transcribeWhatsAppAudio: mockTranscribeWhatsAppAudio,
 }))
@@ -61,7 +72,10 @@ async function* makeGenerator(tokens: string[]) {
 describe('processWhatsAppMessage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockEnv.WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED = true
     mockFindOrCreate.mockResolvedValue({ sessionId: 'whatsapp:demo:351912000001', actorKey: 'whatsapp:+351912000001' })
+    mockGetSessionConsent.mockResolvedValue(true)
+    mockRecordSessionConsent.mockResolvedValue('updated')
     mockGetHistory.mockResolvedValue([])
     mockAppendMessage.mockResolvedValue('created')
     mockRagQuery.mockResolvedValue({ ok: true, value: { context: 'Contexto RAG', chunks: [] } })
@@ -178,6 +192,45 @@ describe('processWhatsAppMessage', () => {
       role: 'user',
       content: 'Quero consulta\nna próxima semana',
     })
+  })
+
+  it('não transcreve áudio até consentimento explícito e regista a aceitação textual', async () => {
+    mockGetSessionConsent.mockResolvedValue(false)
+    mockRecordSessionConsent.mockResolvedValue('created')
+
+    await processWhatsAppMessage(
+      'demo',
+      'whatsapp:+351912000001',
+      'ACEITO O TRATAMENTO DOS MEUS DADOS PESSOAIS',
+      'MM-CONSENT-1',
+    )
+
+    expect(mockRecordSessionConsent).toHaveBeenCalledWith({
+      sessionId: 'whatsapp:demo:351912000001',
+      tenantSlug: 'demo',
+      actorKey: 'whatsapp:+351912000001',
+      channel: 'whatsapp',
+    })
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(mockTranscribeWhatsAppAudio).not.toHaveBeenCalled()
+    expect(mockMessagesCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringContaining('Consentimento registado') }),
+    )
+  })
+
+  it('não envia áudio a ASR quando a transcrição está desativada por política', async () => {
+    mockEnv.WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED = false
+
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', '', 'MM-AUDIO-POLICY', {
+      numMedia: 1,
+      items: [{ url: 'https://api.twilio.com/media/ME-audio-policy', contentType: 'audio/ogg' }],
+    })
+
+    expect(mockTranscribeWhatsAppAudio).not.toHaveBeenCalled()
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(mockMessagesCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringContaining('desativado') }),
+    )
   })
 
   it.each([

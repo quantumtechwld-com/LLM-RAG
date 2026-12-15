@@ -55,6 +55,8 @@ vi.mock('../src/logger', () => ({
 const BASE_REQUEST: PaymentCheckoutRequest = {
   tenantSlug: 'cmp',
   appointmentId: 'appt_test_001',
+  idempotencyKey: 'checkout-test-appt_test_001',
+  expiryMinutes: 30,
   amountCents: 5000,
   currency: 'EUR',
   preferredMethods: ['card'],

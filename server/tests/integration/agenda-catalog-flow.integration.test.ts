@@ -5,6 +5,7 @@ import { AppointmentModel } from '@models/appointment.model'
 import { ProfessionalAbsenceModel } from '@models/professional-absence.model'
 import { agendaTool } from '../../src/tools/agenda.tool'
 import { SessionModel } from '@models/session.model'
+import { AppointmentProposalModel } from '@models/appointment-proposal.model'
 import type { ToolCall, TenantConfig } from '@shared/types'
 
 /**
@@ -41,13 +42,44 @@ vi.mock('../../src/env', () => ({ env: mockEnv }))
 
 
 const TENANT = 'catalog-flow-test'
+const SESSION_ID = 'catalog-flow-session'
+const ACTOR_KEY = 'patient:catalog-flow-session'
 
 // 2026-07-20 is a Monday — a valid, open weekday slot per generateSlotsForDate in agenda.tool.ts.
 const BOOKING_DATE = '2026-07-20'
 const BOOKING_TIME = '09:00'
 
 function call(fn: string, args: Record<string, unknown> = {}, sessionId?: string): ToolCall {
-  return { function: fn, arguments: args, tenantSlug: TENANT, sessionId }
+  const resolvedSessionId = sessionId ?? SESSION_ID
+  return {
+    function: fn,
+    arguments: args,
+    tenantSlug: TENANT,
+    sessionId: resolvedSessionId,
+    actorKey: sessionId ? `patient:${sessionId}` : ACTOR_KEY,
+    channel: 'web',
+  }
+}
+
+async function grantConsent(sessionId: string): Promise<void> {
+  const actorKey = sessionId === SESSION_ID ? ACTOR_KEY : `patient:${sessionId}`
+  await SessionModel.create({
+    sessionId,
+    tenantSlug: TENANT,
+    actorKey,
+    channel: 'web',
+    consentGiven: true,
+    consentAt: new Date(),
+    messages: [],
+  })
+}
+
+async function confirmProposal(proposalId: string, sessionId = SESSION_ID): Promise<unknown> {
+  return agendaTool.handler({
+    ...call('confirmar_proposta_consulta', { propostaId: proposalId, confirmacao: 'sim' }, sessionId),
+    userTurnText: 'sim',
+    pendingProposalIdAtTurnStart: proposalId,
+  })
 }
 
 // F-DISAMBIG (2026-07-25): fixture de tenantConfig com a flag catalogDisambiguationMemory activa,
@@ -66,7 +98,15 @@ function callWithMemory(
   args: Record<string, unknown>,
   sessionId: string,
 ): ToolCall {
-  return { function: fn, arguments: args, tenantSlug: TENANT, sessionId, tenantConfig: memoryTenantConfig }
+  return {
+    function: fn,
+    arguments: args,
+    tenantSlug: TENANT,
+    sessionId,
+    actorKey: `patient:${sessionId}`,
+    channel: 'web',
+    tenantConfig: memoryTenantConfig,
+  }
 }
 
 async function seedCatalog(): Promise<void> {
@@ -258,7 +298,17 @@ beforeEach(async () => {
     AppointmentModel.deleteMany({ tenantSlug: TENANT }),
     ProfessionalAbsenceModel.deleteMany({ tenantSlug: TENANT }),
     SessionModel.deleteMany({ tenantSlug: TENANT }),
+    AppointmentProposalModel.deleteMany({ tenantSlug: TENANT }),
   ])
+  await SessionModel.create({
+    sessionId: SESSION_ID,
+    tenantSlug: TENANT,
+    actorKey: ACTOR_KEY,
+    channel: 'web',
+    consentGiven: true,
+    consentAt: new Date(),
+    messages: [],
+  })
 })
 
 describe('listar_opcoes_agenda — real catalog discovery (no mocks)', () => {
@@ -558,7 +608,7 @@ describe('reservar_consulta — fluxo completo usando IDs devolvidos por listar_
     const oferta = discovery.ofertas?.[0]
     expect(oferta).toBeDefined()
 
-    const reserva = (await agendaTool.handler(
+    const proposta = (await agendaTool.handler(
       call('reservar_consulta', {
         paciente: 'Paciente Teste',
         data: BOOKING_DATE,
@@ -567,7 +617,14 @@ describe('reservar_consulta — fluxo completo usando IDs devolvidos por listar_
         unidade: 'Unidade Central',
         ...oferta,
       }),
-    )) as ReservaResponse
+    )) as { propostaId?: string; error?: string }
+
+    expect(proposta.error).toBeUndefined()
+    const proposalId = proposta.propostaId
+    expect(typeof proposalId).toBe('string')
+    expect(await AppointmentModel.countDocuments({ tenantSlug: TENANT })).toBe(0)
+    if (typeof proposalId !== 'string') throw new Error('Expected booking proposal')
+    const reserva = (await confirmProposal(proposalId)) as ReservaResponse
 
     expect(reserva.error).toBeUndefined()
     expect(reserva.sucesso).toBe(true)
@@ -747,6 +804,7 @@ describe('SEC-001 — OTP gate corre antes da validação de catálogo (mockEnv.
 
   it('devolve OTP_REQUIRED para reservar_consulta com uma oferta REAL e VÁLIDA, sem OTP verificado', async () => {
     await seedCatalog()
+    await grantConsent('session-otp-valida')
     mockEnv.OTP_ENABLED = true
 
     const reserva = (await agendaTool.handler(
@@ -777,6 +835,8 @@ describe('SEC-001 — OTP gate corre antes da validação de catálogo (mockEnv.
 
   it('devolve EXACTAMENTE a mesma resposta OTP_REQUIRED para uma combinação REAL mas INVÁLIDA, sem OTP verificado (oráculo pré-autenticação fechado)', async () => {
     await seedCatalog()
+    await grantConsent('session-otp-a')
+    await grantConsent('session-otp-b')
     mockEnv.OTP_ENABLED = true
 
     const reservaValida = (await agendaTool.handler(

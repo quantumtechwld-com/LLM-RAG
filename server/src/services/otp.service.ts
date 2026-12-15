@@ -28,7 +28,7 @@ import {
   incrementEmailOtpAttempts,
   saveEmailOtpCode,
 } from '@repositories/email-otp-code.repository'
-import { getSessionChannel } from '@repositories/session.repository'
+import { getSessionActorBinding, getSessionChannel } from '@repositories/session.repository'
 
 const OTP_SESSION_TTL_MS = 30 * 60 * 1000 // 30 minutes
 const EMAIL_OTP_TTL_MS = 10 * 60 * 1000 // 10 minutes
@@ -108,7 +108,19 @@ export async function getVerifiedPhoneForSession(
     tenantSlug,
     normalizeSessionKey(sessionId),
   )
-  return normalizedPhone ? `+${normalizedPhone}` : null
+  if (normalizedPhone) return `+${normalizedPhone}`
+
+  // WhatsApp's verified identity comes from the signed Twilio inbound sender. Resolve it only
+  // through the persisted tenant/session/channel/actor binding, never from tool arguments.
+  const channel = await getSessionChannel(sessionId, tenantSlug)
+  if (channel !== 'whatsapp') return null
+  const binding = await getSessionActorBinding(sessionId, tenantSlug)
+  const prefix = 'whatsapp:'
+  if (!binding?.actorKey.startsWith(prefix)) return null
+  const phone = binding.actorKey.slice(prefix.length)
+  if (!/^\+[1-9]\d{7,14}$/.test(phone)) return null
+  if (sessionId !== `whatsapp:${tenantSlug}:${phone}`) return null
+  return phone
 }
 
 export async function isOtpVerified(

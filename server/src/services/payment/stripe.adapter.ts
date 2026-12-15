@@ -23,7 +23,7 @@ export class StripeAdapter implements PaymentProviderAdapter {
   }
 
   async createCheckout(req: PaymentCheckoutRequest): Promise<PaymentCheckoutResult> {
-    const expiryMinutes = 30
+    const expiryMinutes = req.expiryMinutes
     const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000)
 
     const session = await this.client.checkout.sessions.create({
@@ -50,7 +50,7 @@ export class StripeAdapter implements PaymentProviderAdapter {
       ...(req.customerPhone ? { customer_creation: 'always' } : {}),
       // Disable Managed Payments — account has it enabled by default but we don't use tax features
       managed_payments: { enabled: false },
-    })
+    }, { idempotencyKey: req.idempotencyKey })
 
     logger.info(
       { event: 'stripe.checkout.created', tenantSlug: req.tenantSlug, sessionId: session.id },

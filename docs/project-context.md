@@ -1,6 +1,6 @@
 # demo-engine — Context Package
 
-> **Última actualização:** 2026-12-14 | Mantido por: `@knowledge-manager`
+> **Última actualização:** 2026-12-15 | Mantido por: `@knowledge-manager`
 > Este ficheiro é o **ponto de entrada de contexto** para todos os agentes e engenheiros.
 > A contagem de testes abaixo é a **fonte canónica** do projecto — outros documentos (`START-HERE.md`, `FEATURES.md`, `TESTING.md`, `DEPLOYMENT.md`, `STABILIZATION-GAPS.md`) devem referenciar este ficheiro em vez de repetir o número, para evitar desactualização espalhada.
 
@@ -195,7 +195,7 @@ Fonte: `server/src/catalogs/cmp.catalog.ts`. MongoDB re-seedado com estes dados.
 | Ferramenta | Descrição |
 |---|---|
 | `buscar_disponibilidade` | Slots disponíveis para uma data (dias úteis + sábado) |
-| `reservar_consulta` | Reserva slot, cria marcação, envia SMS de confirmação |
+| `reservar_consulta` | Valida slot e cria uma proposta; a marcação só é persistida após confirmação explícita |
 | `cancelar_consulta` | Cancela marcação; notifica o próximo na lista de espera |
 | `avaliar_risco_no_show` | Score 0–100 por historial + factores temporais |
 | `entrar_na_fila` | Adiciona utente na fila FIFO com preferência de data |
@@ -206,6 +206,16 @@ Fonte: `server/src/catalogs/cmp.catalog.ts`. MongoDB re-seedado com estes dados.
 | `cancelar_fila` | Cancela entrada na lista de espera pelo `filaId` |
 | `listar_opcoes_agenda` | Lista unidades onde uma especialidade tem profissionais activos |
 | `calcular_data` | Converte expressão de data em `YYYY-MM-DD` (suporta: “dia 20”, “20”, “20/07”, “20 de julho”, “próxima segunda”) |
+
+As propostas de marcação são limitadas por tenant, sessão, actor e canal, expiram em 10 minutos
+e são revalidadas antes de confirmar. O fluxo de paciente aplica-se ao chat web/widget e à
+confirmação textual suportada no WhatsApp; não cobre criação manual no Admin. O consentimento
+registado server-side é um controlo técnico, não uma afirmação de validade legal do texto ou da
+base legal. Ver [FEATURES.md](FEATURES.md) para os limites e detalhes do fluxo.
+
+**Estado de aprovação: EM APROVAÇÃO.** O texto aprovado do aviso e a base legal para tratar
+dados de especialidade/saúde ainda não foram fornecidos. A implementação prossegue; enquanto a
+aprovação estiver pendente, não afirmar conformidade ou clearance legal/security.
 
 ### Guardrail Operacional (`services/operational-catalog.service.ts`)
 
@@ -378,7 +388,7 @@ Antes de qualquer chamada ao LLM, o guardrail classifica a mensagem e determina 
 | Índice slot renomeado (`uniq_bookable_*`) | `models/appointment.model.ts` | ✅ GAP-26 |
 | `isSlotBooked` + `getBookedSlotIds` incluem `pending_payment` | `repositories/appointment.repository.ts` | ✅ |
 | `cancelAppointment` check-before-cancel com mensagem por estado | `tools/agenda.tool.ts` | ✅ |
-| `reservar_consulta` cria `pending_payment` + checkout | `tools/agenda.tool.ts` | ✅ |
+| Confirmação explícita da proposta cria `pending_payment` + checkout quando aplicável | `tools/agenda.tool.ts` | ✅ |
 | `llm.service.ts` — branch `paymentPending` anti-alucinação | `services/llm.service.ts` | ✅ GAP-03 |
 | Rate limiter dedicado para webhook | `app.ts` | ✅ GAP-13 |
 | `APP_BASE_URL` em `env.ts` (engine-level) | `env.ts` | ✅ PAY-005 |

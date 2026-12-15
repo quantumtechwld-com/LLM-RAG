@@ -178,7 +178,11 @@ export async function sendReminder(
       )
     } catch (err) {
       logger.error(
-        { event: 'notification.failed', consultaId: details.consultaId, err },
+        {
+          event: 'notification.failed',
+          consultaId: details.consultaId,
+          errorName: err instanceof Error ? err.name : 'UnknownError',
+        },
         'Falha ao enviar SMS via Twilio',
       )
     }
@@ -571,7 +575,11 @@ export async function sendPaymentLinkSms(details: PaymentLinkDetails): Promise<v
       )
     } catch (err) {
       logger.error(
-        { event: 'notification.payment_link.failed', tenantSlug: details.tenantSlug, err },
+        {
+          event: 'notification.payment_link.failed',
+          tenantSlug: details.tenantSlug,
+          errorName: err instanceof Error ? err.name : 'UnknownError',
+        },
         'Falha ao enviar SMS de link de pagamento via Twilio',
       )
     }

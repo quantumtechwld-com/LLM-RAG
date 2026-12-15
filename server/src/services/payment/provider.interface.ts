@@ -3,6 +3,8 @@
 export interface PaymentCheckoutRequest {
   tenantSlug: string
   appointmentId: string
+  idempotencyKey: string
+  expiryMinutes: number
   amountCents: number
   currency: string // ISO 4217 — from config.payment.currency, never hardcoded
   preferredMethods?: string[] // hints: 'mb_way' | 'multibanco' | 'card' | 'pix'

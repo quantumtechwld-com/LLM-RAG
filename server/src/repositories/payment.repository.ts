@@ -35,6 +35,13 @@ export async function findPaymentByAppointment(
   return PaymentModel.findOne({ tenantSlug, appointmentId }).sort({ createdAt: -1 })
 }
 
+export async function findPaymentByProposalId(
+  tenantSlug: string,
+  proposalId: string,
+): Promise<IPayment | null> {
+  return PaymentModel.findOne({ tenantSlug, proposalId }).sort({ createdAt: -1 }).exec()
+}
+
 export async function findPaymentByProviderRef(
   tenantSlug: string,
   providerRef: string,

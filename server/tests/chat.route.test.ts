@@ -4,6 +4,9 @@ import jwt from 'jsonwebtoken'
 import { v4 as uuidv4 } from 'uuid'
 import type { TenantConfig } from '../../shared/types'
 import { SessionModel } from '../src/models/session.model'
+import { AppointmentModel } from '../src/models/appointment.model'
+import { AppointmentProposalModel } from '../src/models/appointment-proposal.model'
+import { PaymentModel } from '../src/models/payment.model'
 import { ChunkModel } from '../src/models/chunk.model'
 import { OperationalCatalogModel } from '../src/models/operational-catalog.model'
 import { AppError, ErrorCode } from '../src/core/errors'
@@ -14,6 +17,7 @@ import { upsertOperationalCatalog } from '../src/repositories/operational-catalo
 const mockEmbeddingsCreate = vi.hoisted(() => vi.fn())
 const mockChatCreate = vi.hoisted(() => vi.fn())
 const mockGetTenant = vi.hoisted(() => vi.fn())
+const mockCreateCheckout = vi.hoisted(() => vi.fn())
 
 vi.mock('openai', () => ({
   default: vi.fn().mockImplementation(() => ({
@@ -25,6 +29,15 @@ vi.mock('openai', () => ({
 vi.mock('../src/services/tenant.service', () => ({
   getTenant: mockGetTenant,
   evictTenantCache: vi.fn(),
+}))
+vi.mock('../src/services/payment/registry', () => ({
+  getPaymentProvider: vi.fn().mockReturnValue({
+    name: 'route-test',
+    createCheckout: mockCreateCheckout,
+    verifyWebhookSignature: vi.fn().mockReturnValue(true),
+    parseWebhookEvent: vi.fn(),
+    refund: vi.fn(),
+  }),
 }))
 
 import { createApp } from '../src/app'
@@ -107,6 +120,9 @@ const app = createApp()
 beforeEach(async () => {
   // Scope deletes to this test's tenant to avoid interfering with parallel test files
   await SessionModel.deleteMany({ tenantSlug: TENANT })
+  await AppointmentModel.deleteMany({ tenantSlug: TENANT })
+  await AppointmentProposalModel.deleteMany({ tenantSlug: TENANT })
+  await PaymentModel.deleteMany({ tenantSlug: TENANT })
   await ChunkModel.deleteMany({ namespace: TENANT })
   await OperationalCatalogModel.deleteMany({ tenantSlug: TENANT })
   mockEmbeddingsCreate.mockReset()
@@ -117,6 +133,13 @@ beforeEach(async () => {
   mockGetTenant.mockImplementation(async (slug: string) => {
     if (slug === TENANT) return ok(makeTenantConfig())
     return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+  })
+  mockCreateCheckout.mockReset()
+  mockCreateCheckout.mockResolvedValue({
+    providerRef: 'cs_route_test',
+    checkoutUrl: 'https://checkout.example.test/cs_route_test',
+    instructions: 'Pay by card',
+    expiresAt: new Date(Date.now() + 30 * 60 * 1000),
   })
 })
 
@@ -166,6 +189,23 @@ describe('POST /chat/:tenant — validation', () => {
 })
 
 describe('POST /chat/:tenant — SSE streaming', () => {
+  it('records explicit privacy consent against the bound session and actor', async () => {
+    const sessionId = uuidv4()
+    const response = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({
+        messages: [{ role: 'user', content: 'Olá' }],
+        sessionId,
+        consentGiven: true,
+      })
+
+    expect(response.status).toBe(200)
+    const session = await SessionModel.findOne({ sessionId, tenantSlug: TENANT }).lean()
+    expect(session?.consentGiven).toBe(true)
+    expect(session?.consentAt).toBeInstanceOf(Date)
+    expect(session?.actorKey).toBe(`public-legacy:${TENANT}:${sessionId}`)
+  })
+
   it('responds with text/event-stream content-type', async () => {
     const res = await request(app)
       .post(`/chat/${TENANT}`)
@@ -636,6 +676,233 @@ describe('POST /chat/:tenant — LLM failure', () => {
 
     expect(res.status).toBe(500)
     expect(res.body.error.code).toBe('LLM_FAILED')
+  })
+})
+
+describe('booking proposal action routes', () => {
+  function makePublicToken(jti: string): string {
+    return jwt.sign(
+      { sub: TENANT, role: 'tenant_editor', scope: 'public_chat', jti },
+      env.JWT_ACCESS_SECRET,
+      { expiresIn: '1h' },
+    )
+  }
+
+  it('uses the path proposal ID, direct response contract, and preserves session actor binding', async () => {
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) {
+        return ok(makeTenantConfig({ secretHash: 'secure-chat-secret-hash', publicChat: true }))
+      }
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+    const ownerToken = makePublicToken('booking-proposal-owner')
+    const attackerToken = makePublicToken('booking-proposal-attacker')
+    const sessionId = uuidv4()
+    const proposalId = uuidv4()
+    const ownerActorKey = `public:${TENANT}:${hashAccessToken(ownerToken)}`
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: ownerActorKey,
+      channel: 'web',
+      consentGiven: true,
+      messages: [],
+    })
+    await AppointmentProposalModel.create({
+      tenantSlug: TENANT,
+      proposalId,
+      sessionId,
+      actorKey: ownerActorKey,
+      channel: 'web',
+      status: 'confirming',
+      active: true,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      paciente: 'Paciente de teste',
+      unitId: 'unit-a',
+      specialtyId: 'specialty-a',
+      professionalId: 'professional-a',
+      serviceId: 'service-a',
+      data: '2027-01-11',
+      hora: '09:00',
+      claimToken: 'claim-route-test',
+    })
+    await AppointmentModel.create({
+      tenantSlug: TENANT,
+      slotId: `route-slot-${proposalId}`,
+      proposalId,
+      proposalSessionId: sessionId,
+      proposalActorKey: ownerActorKey,
+      proposalChannel: 'web',
+      paciente: 'Paciente de teste',
+      date: '2027-01-11',
+      time: '09:00',
+    })
+
+    const attackerResponse = await request(app)
+      .post(`/chat/${TENANT}/booking-proposals/${proposalId}/confirm`)
+      .set('Authorization', `Bearer ${attackerToken}`)
+      .send({ sessionId })
+    expect(attackerResponse.status).toBe(403)
+    expect(attackerResponse.body.error.code).toBe('FORBIDDEN')
+    expect((await AppointmentProposalModel.findOne({ proposalId }))?.status).toBe('confirming')
+
+    const ownerResponse = await request(app)
+      .post(`/chat/${TENANT}/booking-proposals/${proposalId}/confirm`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ sessionId })
+    expect(ownerResponse.status).toBe(200)
+    expect(ownerResponse.body).toMatchObject({
+      confirmado: true,
+      status: 'active',
+      consultaId: expect.any(String),
+    })
+    expect((await AppointmentProposalModel.findOne({ proposalId }))?.status).toBe('confirmed')
+  })
+
+  it('invalidates the path proposal and returns a direct boolean response', async () => {
+    const sessionId = uuidv4()
+    const proposalId = uuidv4()
+    const actorKey = `public-legacy:${TENANT}:${sessionId}`
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey,
+      channel: 'web',
+      consentGiven: true,
+      messages: [],
+    })
+    await AppointmentProposalModel.create({
+      tenantSlug: TENANT,
+      proposalId,
+      sessionId,
+      actorKey,
+      channel: 'web',
+      status: 'pending',
+      active: true,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      paciente: 'Paciente de teste',
+      unitId: 'unit-a',
+      specialtyId: 'specialty-a',
+      professionalId: 'professional-a',
+      serviceId: 'service-a',
+      data: '2027-01-11',
+      hora: '09:00',
+    })
+
+    const response = await request(app)
+      .post(`/chat/${TENANT}/booking-proposals/${proposalId}/invalidate`)
+      .send({ sessionId, motivo: 'alterar' })
+
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual({ invalidada: true })
+    const proposal = await AppointmentProposalModel.findOne({ proposalId })
+    expect(proposal?.status).toBe('invalidated')
+    expect(proposal?.active).toBe(false)
+  })
+
+  it('returns consultation ID and payment instructions for a pending-payment booking', async () => {
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) {
+        return ok(makeTenantConfig({
+          secretHash: 'secure-chat-secret-hash',
+          publicChat: true,
+          payment: {
+            enabled: true,
+            mandatory: true,
+            provider: 'route-test',
+            currency: 'EUR',
+            expiryMinutes: 30,
+          },
+        }))
+      }
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+    const ownerToken = makePublicToken('booking-proposal-payment-owner')
+    const actorKey = `public:${TENANT}:${hashAccessToken(ownerToken)}`
+    const sessionId = uuidv4()
+    const proposalId = uuidv4()
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey,
+      channel: 'web',
+      consentGiven: true,
+      messages: [],
+    })
+    await AppointmentProposalModel.create({
+      tenantSlug: TENANT,
+      proposalId,
+      sessionId,
+      actorKey,
+      channel: 'web',
+      status: 'confirming',
+      active: true,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      paciente: 'Paciente de teste',
+      unitId: 'unit-a',
+      specialtyId: 'specialty-a',
+      professionalId: 'professional-a',
+      serviceId: 'service-a',
+      data: '2027-01-11',
+      hora: '09:00',
+    })
+    const appointment = await AppointmentModel.create({
+      tenantSlug: TENANT,
+      slotId: `route-payment-slot-${proposalId}`,
+      proposalId,
+      proposalSessionId: sessionId,
+      proposalActorKey: actorKey,
+      proposalChannel: 'web',
+      paciente: 'Paciente de teste',
+      date: '2027-01-11',
+      time: '09:00',
+      status: 'pending_payment',
+      commercialSnapshot: {
+        privatePriceCents: 5000,
+        coveragePercent: 0,
+        coverageCents: 0,
+        patientCopaymentCents: 2500,
+        currency: 'EUR',
+        regime: 'private',
+        effectiveAt: new Date(),
+      },
+    })
+
+    const response = await request(app)
+      .post(`/chat/${TENANT}/booking-proposals/${proposalId}/confirm`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ sessionId })
+
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual({
+      confirmado: true,
+      status: 'pending_payment',
+      consultaId: appointment.shortCode,
+      checkoutUrl: `/payments/${TENANT}/checkout/${appointment.shortCode}`,
+      instructions: 'Pay by card',
+      expiryMinutes: 30,
+    })
+  })
+
+  it('rejects shared admin actor keys from patient booking actions', async () => {
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) {
+        return ok(makeTenantConfig({ secretHash: 'secure-chat-secret-hash', publicChat: true }))
+      }
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+    const adminToken = jwt.sign(
+      { sub: TENANT, role: 'knowledge_manager' },
+      env.JWT_ACCESS_SECRET,
+      { expiresIn: '1h' },
+    )
+    const response = await request(app)
+      .post(`/chat/${TENANT}/booking-proposals/${uuidv4()}/confirm`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sessionId: uuidv4() })
+
+    expect(response.status).toBe(403)
+    expect(response.body.error.code).toBe('FORBIDDEN')
   })
 })
 

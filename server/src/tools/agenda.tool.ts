@@ -9,7 +9,6 @@ import {
   cancelAppointment,
   cancelAppointmentByDetails,
   getAppointmentsByPhone,
-  updateAppointmentStatus,
   findAppointmentStatusForCancel,
   findAppointmentStatusByDetails,
 } from '@repositories/appointment.repository'
@@ -29,7 +28,11 @@ import {
   type OperationalCatalog,
 } from '@repositories/operational-catalog.repository'
 import { isProfessionalAbsentOnDate } from '@repositories/professional-absence.repository'
-import { getSessionJourney, updateSessionJourney } from '@repositories/session.repository'
+import {
+  getSessionConsent,
+  getSessionJourney,
+  updateSessionJourney,
+} from '@repositories/session.repository'
 import { scorePatient } from '@services/noshow.service'
 import {
   sendReminder,
@@ -48,6 +51,14 @@ import { quoteActiveOfferBySelection, type OfferQuote } from '@services/operatio
 import { selectWaitlistReplacement } from '@services/waitlist-replacement.service'
 import { matchesCatalogFilter, isExactCatalogMatch } from '@utils/catalog-text-matcher'
 import { env } from '../env'
+import {
+  confirmProposal,
+  createProposal,
+  invalidateCurrentProposal,
+  invalidateProposal,
+  isUnambiguousProposalAffirmation,
+} from '@services/appointment-proposal.service'
+import type { ProposalScope } from '@repositories/appointment-proposal.repository'
 import {
   createPaymentForAppointment,
   cancelPaymentForAppointment,
@@ -219,6 +230,21 @@ interface ReservarConsultaInput {
   insurerId?: string
 }
 
+interface ProposalAppointmentBinding {
+  proposalId: string
+  scope: ProposalScope
+}
+
+function getProposalScope(call: ToolCall): ProposalScope | null {
+  if (!call.sessionId || !call.actorKey || call.actorKey.startsWith('admin:')) return null
+  return {
+    tenantSlug: call.tenantSlug,
+    sessionId: call.sessionId,
+    actorKey: call.actorKey,
+    channel: call.channel ?? 'web',
+  }
+}
+
 type ReservarConsultaOtpResult =
   | { telefone?: string }
   | {
@@ -350,24 +376,24 @@ function parseEntrarNaFilaInput(
 async function ensureOtpGateForReservation(
   call: ToolCall,
   telefone?: string,
+  requireSessionPhone = false,
 ): Promise<ReservarConsultaOtpResult> {
   const countryCode = call.tenantConfig?.phoneCountryCode ?? '351'
-  // BUG-FIX (waitlist lookup false-negative): canonicalize to E.164 as soon as the phone
-  // enters the gate. Every caller downstream (addToWaitlist, getActiveWaitlistEntriesByPhone,
-  // findActiveWaitlistEntriesForOffer, etc.) must consume this same resolved `telefone`
-  // instead of the raw LLM-provided argument, so writes and reads always key off the same
-  // canonical phone regardless of how the user typed it in a given turn.
+  const sessionId = call.sessionId ?? ''
   const canonicalTelefone = telefone ? toE164(telefone, countryCode) : undefined
-
   if (!env.OTP_ENABLED) {
+    if (requireSessionPhone) {
+      const sessionPhone = await getVerifiedPhoneForSession(call.tenantSlug, sessionId)
+      return sessionPhone ? { telefone: sessionPhone } : {}
+    }
     return canonicalTelefone ? { telefone: canonicalTelefone } : {}
   }
-
-  const sessionId = call.sessionId ?? ''
   const verifiedPhone =
-    canonicalTelefone ?? (await getVerifiedPhoneForSession(call.tenantSlug, sessionId))
+    requireSessionPhone || !canonicalTelefone
+      ? await getVerifiedPhoneForSession(call.tenantSlug, sessionId)
+      : canonicalTelefone
 
-  if (!telefone) {
+  if (!verifiedPhone) {
     logger.info(
       {
         event: 'otp.gate.no_telefone',
@@ -440,10 +466,19 @@ function buildAppointmentReservation(
   noShowScore: NoShowAssessment,
   quote: OfferQuote,
   currency: string,
+  proposalBinding?: ProposalAppointmentBinding,
 ) {
   return {
     tenantSlug: input.tenantSlug,
     slotId,
+    ...(proposalBinding
+      ? {
+          proposalId: proposalBinding.proposalId,
+          proposalSessionId: proposalBinding.scope.sessionId,
+          proposalActorKey: proposalBinding.scope.actorKey,
+          proposalChannel: proposalBinding.scope.channel,
+        }
+      : {}),
     paciente: input.paciente,
     date: input.data,
     time: input.hora,
@@ -639,6 +674,7 @@ async function createReturnEligibleReservation(
   telefone: string,
   quote: OfferQuote,
   reservation: ReturnType<typeof buildAppointmentReservation>,
+  proposalBinding?: ProposalAppointmentBinding,
 ): Promise<{ id: string; shortCode: string }> {
   const returnAt = new Date(`${input.data}T${input.hora}:00.000Z`)
   return consumeReturnGrantAndCreateAppointment({
@@ -652,6 +688,9 @@ async function createReturnEligibleReservation(
       ...reservation,
       commercialSnapshot: buildFreeReturnCommercialSnapshot(reservation.commercialSnapshot),
     },
+    ...(proposalBinding
+      ? { proposalId: proposalBinding.proposalId, proposalBinding: proposalBinding.scope }
+      : {}),
   })
 }
 
@@ -676,7 +715,21 @@ async function createReservationRecord(
   input: ReservarConsultaInput,
   slotId: string,
   noShowScore: NoShowAssessment,
-): Promise<{ consultaId: string; shortCode: string } | { error: string; mensagem?: string }> {
+  proposalBinding?: ProposalAppointmentBinding,
+): Promise<
+  | {
+      consultaId: string
+      shortCode: string
+      status: 'active' | 'pending_payment'
+      paymentAmountCents: number
+      unitName: string
+      specialtyName: string
+      noShowScore: number
+      noShowRisk: NoShowAssessment['risk']
+      noShowFactors: string[]
+    }
+  | { error: string; mensagem?: string }
+> {
   const isReturnEligible = quote.offer.returnEligibilityRole === 'eligible_return'
   if (isReturnEligible && !input.telefone) {
     return {
@@ -686,40 +739,60 @@ async function createReservationRecord(
   }
 
   const paymentConfig = call.tenantConfig?.payment
-  const needsPayment = paymentConfig?.enabled && paymentConfig?.mandatory
+  // Eligible return appointments are free by definition, even when the tenant requires
+  // payment for ordinary bookings.
+  const needsPayment = !isReturnEligible && paymentConfig?.enabled && paymentConfig?.mandatory
   const reservation = buildAppointmentReservation(
     input,
     slotId,
     noShowScore,
     quote,
     call.tenantConfig?.payment?.currency ?? 'EUR',
+    proposalBinding,
   )
 
   try {
     const created = isReturnEligible
       ? // eslint-disable-next-line @typescript-eslint/no-non-null-assertion -- guarded above
-        await createReturnEligibleReservation(call, input, input.telefone!, quote, reservation)
+        await createReturnEligibleReservation(
+          call,
+          input,
+          input.telefone!,
+          quote,
+          reservation,
+          proposalBinding,
+        )
       : await createAppointment({
           ...reservation,
           // create directly as pending_payment when payment is mandatory — no race condition window
           ...(needsPayment ? { initialStatus: 'pending_payment' as const } : {}),
         })
-    return { consultaId: created.id, shortCode: created.shortCode }
+    return {
+      consultaId: created.id,
+      shortCode: created.shortCode,
+      status: needsPayment ? 'pending_payment' : 'active',
+      paymentAmountCents: isReturnEligible ? 0 : reservation.commercialSnapshot.patientCopaymentCents,
+      unitName: quote.offer.unitName,
+      specialtyName: quote.offer.specialtyName,
+      noShowScore: noShowScore.score,
+      noShowRisk: noShowScore.risk,
+      noShowFactors: noShowScore.factors,
+    }
   } catch (error) {
     return mapReservationError(error, input)
   }
 }
 
-/** Fire-and-forget side effects after a successful reservation: reminder, log, profile upsert. */
-function notifyReservationSideEffects(
+/** Idempotent DB effects; notification attempts are guarded by a proposal-level CAS marker. */
+async function notifyReservationSideEffects(
   call: ToolCall,
   input: ReservarConsultaInput,
   consultaId: string,
   shortCode: string,
-  quote: OfferQuote,
+  unitName: string | undefined,
   noShowScore: NoShowAssessment,
-): void {
-  sendReminder(
+): Promise<void> {
+  await sendReminder(
     {
       // O SMS é sempre destinado ao paciente — usa o shortCode amigável, nunca o ObjectId interno.
       consultaId: shortCode,
@@ -730,8 +803,7 @@ function notifyReservationSideEffects(
       ...(input.telefone ? { telefone: input.telefone } : {}),
     },
     call.tenantConfig?.notifications,
-  ).catch((err: unknown) => logger.error({ err }, 'Failed to send appointment reminder'))
-
+  )
   logger.info(
     {
       event: 'noshow.scored',
@@ -746,17 +818,12 @@ function notifyReservationSideEffects(
 
   // Update patient profile (fire-and-forget — never blocks booking)
   if (input.telefone) {
-    upsertPatientProfile({
+    await upsertPatientProfile({
       telefone: input.telefone,
       tenantSlug: input.tenantSlug,
       nome: input.paciente,
-      unidade: quote.offer.unitName,
-    }).catch((err: unknown) =>
-      logger.error(
-        { err, paciente: redactPatient(input.paciente) },
-        'Failed to upsert patient profile',
-      ),
-    )
+      ...(unitName ? { unidade: unitName } : {}),
+    })
   }
 }
 
@@ -764,25 +831,37 @@ async function handleReservarConsulta(
   args: Record<string, unknown>,
   call: ToolCall,
 ): Promise<unknown> {
+  const proposalScope = getProposalScope(call)
+  if (!proposalScope) {
+    return { error: 'SESSION_BINDING_REQUIRED', mensagem: 'Não foi possível vincular a proposta à sessão actual.' }
+  }
+  if (!(await getSessionConsent(proposalScope.sessionId, proposalScope.tenantSlug, proposalScope.actorKey))) {
+    return {
+      error: 'CONSENT_REQUIRED',
+      mensagem: 'É necessário aceitar o tratamento de dados antes de solicitar uma marcação.',
+    }
+  }
+  const previousProposal = await invalidateCurrentProposal(proposalScope)
+  if (previousProposal === 'confirming') {
+    return { error: 'PROPOSAL_CONFIRMATION_IN_PROGRESS', mensagem: 'A confirmação anterior ainda está a ser processada.' }
+  }
+
   const parsedInput = parseReservarConsultaInput(args, call.tenantSlug)
   if ('error' in parsedInput) {
     return parsedInput
   }
 
-  // SEC-001: OTP gate MUST run before any catalog validation. Validating the catalog first
-  // creates a pre-authentication oracle — a caller without a verified identity could distinguish
-  // "valid offer" (gets OTP_REQUIRED) from "invalid offer" (gets a catalog error), enumerating
-  // active offers without ever proving who they are. The LLM already has listar_opcoes_agenda to
-  // discover valid IDs before calling reservar_consulta, so the catalog check below (which still
-  // runs immediately after the OTP gate, before any write) continues to catch residual cases
-  // (e.g. an offer deactivated mid-session) without exposing that oracle.
-  const otpGate = await ensureOtpGateForReservation(call, parsedInput.telefone)
+  // The model's phone argument is never a source of identity. OTP is checked against the
+  // verified phone persisted for this exact session.
+  const otpGate = await ensureOtpGateForReservation(call, parsedInput.telefone, true)
   if ('error' in otpGate) {
     return otpGate
   }
 
+  const { telefone: _untrustedToolPhone, ...proposalFields } = parsedInput
+  void _untrustedToolPhone
   const input: ReservarConsultaInput = {
-    ...parsedInput,
+    ...proposalFields,
     ...(otpGate.telefone ? { telefone: otpGate.telefone } : {}),
   }
 
@@ -886,114 +965,420 @@ async function handleReservarConsulta(
     return slotResult
   }
 
-  // Aviso não-bloqueante: paciente já tem consulta activa futura? Identifica exclusivamente pelo
-  // telefone verificado (nunca pelo nome) — o mesmo paciente pode escrever o nome de forma
-  // diferente entre marcações (apelido, erro de digitação, nome de familiar), e o telefone é a
-  // única chave de identidade fiável já validada pelo gate OTP acima. Quando não há telefone
-  // disponível (ex.: OTP_ENABLED=false em dev/testes sem telefone fornecido), esta verificação é
-  // simplesmente ignorada — nunca tenta adivinhar por nome (2026-07-24: eliminado fallback por
-  // nome, que podia gerar falsos positivos/negativos de identidade).
-  const today = new Date().toISOString().slice(0, 10)
-  const existentes = effectiveInput.telefone
-    ? await getAppointmentsByPhone(effectiveInput.telefone, effectiveInput.tenantSlug, {
-        dateFrom: today,
-      })
-    : []
-
-  const noShowScore = await scorePatient(effectiveInput.paciente, effectiveInput.tenantSlug, {
-    date: effectiveInput.data,
-    time: effectiveInput.hora,
+  const proposal = await createProposal({
+    ...proposalScope,
+    paciente: effectiveInput.paciente,
+    ...(effectiveInput.telefone ? { telefone: effectiveInput.telefone } : {}),
+    unitId: effectiveInput.unitId,
+    specialtyId: effectiveInput.specialtyId,
+    professionalId: effectiveInput.professionalId,
+    serviceId: effectiveInput.serviceId,
+    ...(effectiveInput.insurerId ? { insurerId: effectiveInput.insurerId } : {}),
+    data: effectiveInput.data,
+    hora: effectiveInput.hora,
+    unidade: quote.offer.unitName,
   })
 
-  const reservationResult = await createReservationRecord(
-    call,
-    quote,
-    effectiveInput,
-    slotResult.slot.id,
-    noShowScore,
-  )
-  if ('error' in reservationResult) {
-    // OBSERVABILIDADE (2026-07-21): sem este log, uma falha aqui (conflito de horário,
-    // elegibilidade, etc.) é totalmente invisível nos logs — impossível distinguir de uma
-    // reserva bem-sucedida ao investigar relatos de "o chat confirmou mas não está no admin".
+  return {
+    sucesso: true,
+    propostaId: proposal.proposalId,
+    proposta: {
+      resumo: {
+        unidade: quote.offer.unitName,
+        especialidade: quote.offer.specialtyName,
+        servico: quote.offer.serviceName,
+        profissional: quote.offer.professionalName,
+        data: effectiveInput.data,
+        hora: effectiveInput.hora,
+      },
+      expiresAt: proposal.expiresAt.toISOString(),
+    },
+    mensagem: `Proposta de consulta para ${quote.offer.serviceName}, ${quote.offer.professionalName}, em ${effectiveInput.data} às ${effectiveInput.hora}. Ainda não foi criada uma consulta. Pergunta ao paciente se confirma.`,
+    instrucao_assistente:
+      'A proposta não é uma consulta marcada. Só confirma se o turno literal mais recente do utilizador for uma afirmação inequívoca; nunca aceites dúvida, negação, ressalva ou mudança como confirmação.',
+  }
+}
+
+const ConfirmProposalArgsSchema = z.object({
+  propostaId: z.string().uuid(),
+  confirmacao: z.string().trim().min(1).max(200),
+})
+
+const InvalidateProposalArgsSchema = z.object({
+  propostaId: z.string().uuid(),
+  motivo: z.enum(['alterar', 'cancelar']),
+})
+
+class ProposalConfirmationFailure extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'ProposalConfirmationFailure'
+  }
+}
+
+function getErrorCodeFromUnknown(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return undefined
+  const code = (error as { code?: unknown }).code
+  return typeof code === 'string' ? code : undefined
+}
+
+async function handleConfirmarPropostaConsulta(
+  args: Record<string, unknown>,
+  call: ToolCall,
+): Promise<unknown> {
+  const parsed = ConfirmProposalArgsSchema.safeParse(args)
+  const scope = getProposalScope(call)
+  if (!parsed.success || !scope) return { code: 'PROPOSAL_NOT_FOUND' }
+  if (!(await getSessionConsent(scope.sessionId, scope.tenantSlug, scope.actorKey))) {
+    return { confirmado: false, code: 'CONSENT_REQUIRED' }
+  }
+  const proposalWasPendingAtStart =
+    call.pendingProposalIdAtTurnStart === parsed.data.propostaId
+  if (
+    !call.explicitProposalConfirmation &&
+    (!proposalWasPendingAtStart || !isUnambiguousProposalAffirmation(call.userTurnText))
+  ) {
+    return { confirmado: false, code: 'CONFIRMATION_NOT_EXPLICIT' }
+  }
+
+  let noShowScore: NoShowAssessment | undefined
+  let existingAppointments: Awaited<ReturnType<typeof getAppointmentsByPhone>> = []
+  let selectedInput: ReservarConsultaInput | undefined
+  const proposalBinding = { proposalId: parsed.data.propostaId, scope }
+
+  let confirmation: Awaited<ReturnType<typeof confirmProposal>>
+  try {
+    confirmation = await confirmProposal({
+      scope,
+      proposalId: parsed.data.propostaId,
+      ...(call.userTurnText !== undefined ? { literalUserTurn: call.userTurnText } : {}),
+      ...(call.explicitProposalConfirmation !== undefined
+        ? { explicitAction: call.explicitProposalConfirmation }
+        : {}),
+      callbacks: {
+        create: async (proposal) => {
+          if (env.OTP_ENABLED) {
+            const currentVerifiedPhone = await getVerifiedPhoneForSession(
+              proposal.tenantSlug,
+              proposal.sessionId,
+            )
+            if (
+              !proposal.telefone ||
+              currentVerifiedPhone !== proposal.telefone ||
+              !(await isOtpVerified(
+                proposal.tenantSlug,
+                proposal.sessionId,
+                proposal.telefone,
+                call.tenantConfig?.phoneCountryCode ?? '351',
+              ))
+            ) {
+              throw new Error('A verificação de identidade expirou. Verifique novamente o telefone.')
+            }
+          }
+          const quoteResult = resolveOfferForReservation(
+            await quoteActiveOfferBySelection(
+              proposal.tenantSlug,
+              {
+                unitId: proposal.unitId,
+                specialtyId: proposal.specialtyId,
+                professionalId: proposal.professionalId,
+                serviceId: proposal.serviceId,
+              },
+              proposal.insurerId,
+            ),
+          )
+          if ('error' in quoteResult) {
+            throw new ProposalConfirmationFailure(
+              quoteResult.error,
+              quoteResult.mensagem ?? quoteResult.error,
+            )
+          }
+          const slotResult = await ensureReservableSlot(
+            proposal.tenantSlug,
+            proposal.data,
+            proposal.hora,
+            proposal.professionalId,
+          )
+          if ('error' in slotResult) {
+            throw new ProposalConfirmationFailure('SLOT_UNAVAILABLE', slotResult.error)
+          }
+
+          const input: ReservarConsultaInput = {
+            tenantSlug: proposal.tenantSlug,
+            paciente: proposal.paciente,
+            data: proposal.data,
+            hora: proposal.hora,
+            ...(proposal.telefone ? { telefone: proposal.telefone } : {}),
+            ...(quoteResult.offer.unitName ? { unidade: quoteResult.offer.unitName } : {}),
+            especialidade: quoteResult.offer.specialtyName,
+            unitId: proposal.unitId,
+            specialtyId: proposal.specialtyId,
+            professionalId: proposal.professionalId,
+            serviceId: proposal.serviceId,
+            ...(proposal.insurerId ? { insurerId: proposal.insurerId } : {}),
+          }
+          selectedInput = input
+          const today = new Date().toISOString().slice(0, 10)
+          existingAppointments = input.telefone
+            ? await getAppointmentsByPhone(input.telefone, input.tenantSlug, { dateFrom: today })
+            : []
+          noShowScore = await scorePatient(input.paciente, input.tenantSlug, {
+            date: input.data,
+            time: input.hora,
+          })
+          const result = await createReservationRecord(
+            call,
+            quoteResult,
+            input,
+            slotResult.slot.id,
+            noShowScore,
+            proposalBinding,
+          )
+          if ('error' in result) {
+            const slotUnavailable =
+              result.error.startsWith('Horário ') && result.error.includes('já está reservado')
+            throw new ProposalConfirmationFailure(
+              slotUnavailable ? 'SLOT_UNAVAILABLE' : result.error,
+              result.mensagem ?? result.error,
+            )
+          }
+          return {
+            id: result.consultaId,
+            shortCode: result.shortCode,
+            status: result.status,
+            paymentAmountCents: result.paymentAmountCents,
+            unitName: result.unitName,
+            specialtyName: result.specialtyName,
+            noShowScore: result.noShowScore,
+            noShowRisk: result.noShowRisk,
+            noShowFactors: result.noShowFactors,
+          }
+        },
+        afterConfirmed: async (proposal, appointment, claimEffect) => {
+          const input: ReservarConsultaInput = {
+            tenantSlug: proposal.tenantSlug,
+            paciente: proposal.paciente,
+            data: proposal.data,
+            hora: proposal.hora,
+            ...(proposal.telefone ? { telefone: proposal.telefone } : {}),
+            ...(appointment.unitName ? { unidade: appointment.unitName } : {}),
+            ...(appointment.specialtyName ? { especialidade: appointment.specialtyName } : {}),
+            unitId: proposal.unitId,
+            specialtyId: proposal.specialtyId,
+            professionalId: proposal.professionalId,
+            serviceId: proposal.serviceId,
+            ...(proposal.insurerId ? { insurerId: proposal.insurerId } : {}),
+          }
+          const paymentConfig = call.tenantConfig?.payment
+          if (appointment.status === 'pending_payment') {
+            if (!paymentConfig?.enabled || !paymentConfig.mandatory || appointment.paymentAmountCents === undefined) {
+              const error = new Error('Mandatory payment configuration unavailable') as Error & { code: string }
+              error.code = 'PAYMENT_UNAVAILABLE'
+              throw error
+            }
+            let paymentResult: Awaited<ReturnType<typeof createPaymentForAppointment>>
+            try {
+              paymentResult = await createPaymentForAppointment({
+                tenantSlug: proposal.tenantSlug,
+                appointmentId: appointment.id,
+                proposalId: proposal.proposalId,
+                paymentConfig,
+                amountCents: appointment.paymentAmountCents,
+                ...(proposal.telefone ? { customerPhone: proposal.telefone } : {}),
+              })
+            } catch (error) {
+              logger.error(
+                {
+                  event: 'payment.create_failed',
+                  tenantSlug: proposal.tenantSlug,
+                  proposalId: proposal.proposalId,
+                  errorName: error instanceof Error ? error.name : 'UnknownError',
+                },
+                'Payment setup failed; proposal will not be marked confirmed',
+              )
+              if (getErrorCodeFromUnknown(error) === 'PAYMENT_UNAVAILABLE') throw error
+              const failure = new Error('Payment could not be created') as Error & { code: string }
+              failure.code = 'PAYMENT_UNAVAILABLE'
+              throw failure
+            }
+
+            const checkoutUrl = paymentResult.checkoutUrl
+              ? `${env.APP_BASE_URL || ''}/payments/${proposal.tenantSlug}/checkout/${appointment.shortCode}`
+              : undefined
+            const expiryMinutes = Math.max(
+              1,
+              Math.ceil(
+                ((paymentResult.payment.expiresAt?.getTime() ?? Date.now()) -
+                  (paymentResult.payment.createdAt?.getTime() ?? Date.now())) /
+                  60_000,
+              ),
+            )
+            if (proposal.telefone && checkoutUrl && await claimEffect('paymentSms')) {
+              try {
+                await sendPaymentLinkSms({
+                  paciente: proposal.paciente,
+                  telefone: proposal.telefone,
+                  checkoutUrl,
+                  expiresInMinutes: expiryMinutes,
+                  date: proposal.data,
+                  time: proposal.hora,
+                  tenantSlug: proposal.tenantSlug,
+                })
+              } catch (error) {
+                // Payment persistence and checkout creation succeeded; notification failure must
+                // not cancel the appointment or invalidate a still-usable checkout.
+                logger.warn(
+                  {
+                    event: 'payment.link_sms_failed',
+                    tenantSlug: proposal.tenantSlug,
+                    proposalId: proposal.proposalId,
+                    errorName: error instanceof Error ? error.name : 'UnknownError',
+                  },
+                  'Payment checkout is ready, but SMS notification failed',
+                )
+              }
+            }
+            return {
+              ...(checkoutUrl ? { checkoutUrl } : {}),
+              instructions: paymentResult.instructions ?? '',
+              expiryMinutes,
+            }
+          }
+
+          const assessment: NoShowAssessment = {
+            score: appointment.noShowScore ?? 0,
+            risk: appointment.noShowRisk ?? 'low',
+            factors: appointment.noShowFactors ?? [],
+          }
+          await persistReservedJourney(call, proposal.telefone, appointment.specialtyName)
+          if (await claimEffect('reminder')) {
+            await notifyReservationSideEffects(
+              call,
+              input,
+              appointment.id,
+              appointment.shortCode,
+              appointment.unitName,
+              assessment,
+            )
+          } else if (proposal.telefone) {
+            await upsertPatientProfile({
+              telefone: proposal.telefone,
+              tenantSlug: proposal.tenantSlug,
+              nome: proposal.paciente,
+              ...(appointment.unitName ? { unidade: appointment.unitName } : {}),
+            })
+          }
+          return undefined
+        },
+      },
+    })
+  } catch (error) {
     logger.warn(
       {
-        event: 'reservar_consulta.failed',
-        sessionId: call.sessionId,
+        event: 'appointment-proposal.confirmation_failed',
         tenantSlug: call.tenantSlug,
-        error: reservationResult.error,
+        proposalId: parsed.data.propostaId,
+        errorName: error instanceof Error ? error.name : 'UnknownError',
       },
-      'Tentativa de reserva de consulta falhou — nenhuma consulta foi criada',
+      'Proposal confirmation failed; proposal remains unavailable until retry or expiry',
     )
-    return reservationResult
-  }
-  const { consultaId, shortCode } = reservationResult
-
-  // Payment gate — create directly as pending_payment when mandatory to eliminate race condition
-  const paymentConfig = call.tenantConfig?.payment
-  if (paymentConfig?.enabled && paymentConfig?.mandatory) {
-    try {
-      const paymentResult = await createPaymentForAppointment({
-        tenantSlug: call.tenantSlug,
-        appointmentId: consultaId,
-        paymentConfig,
-        amountCents: quote.patientPriceCents,
-        ...(effectiveInput.telefone ? { customerPhone: effectiveInput.telefone } : {}),
-      })
-      const baseUrl = env.APP_BASE_URL || ''
-      const shortPayUrl = `${baseUrl}/payments/${call.tenantSlug}/checkout/${shortCode}`
-      const displayUrl = paymentResult.checkoutUrl ? shortPayUrl : undefined
-      // fire-and-forget: SMS com link curto de pagamento
-      if (effectiveInput.telefone && displayUrl) {
-        sendPaymentLinkSms({
-          paciente: effectiveInput.paciente,
-          telefone: effectiveInput.telefone,
-          checkoutUrl: displayUrl,
-          expiresInMinutes: paymentConfig.expiryMinutes ?? 30,
-          date: effectiveInput.data,
-          time: effectiveInput.hora,
-          tenantSlug: call.tenantSlug,
-        }).catch((err: unknown) =>
-          logger.error(
-            { err, event: 'payment.sms_link_failed', tenantSlug: call.tenantSlug },
-            'SMS de link de pagamento falhou',
-          ),
-        )
-      }
-      return {
-        sucesso: true,
-        consultaId,
-        status: 'pending_payment',
-        mensagem:
-          'Pré-marcação criada. O horário está reservado por 30 minutos enquanto aguarda pagamento.',
-        pagamento: {
-          checkoutUrl: displayUrl,
-          instrucoes: paymentResult.instructions,
-          expira_em_minutos: paymentConfig.expiryMinutes ?? 30,
-        },
-        instrucao_assistente: displayUrl
-          ? `Partilha este link de pagamento com o paciente: ${displayUrl}. A consulta SÓ fica confirmada após o pagamento ser concluído. NUNCA digas que a consulta está confirmada antes do pagamento.`
-          : `Partilha estas instruções de pagamento com o paciente: ${paymentResult.instructions}. A consulta SÓ fica confirmada após o pagamento ser efectuado. NUNCA digas que a consulta está confirmada antes do pagamento.`,
-      }
-    } catch (err) {
-      logger.error(
-        { event: 'payment.create_failed', consultaId, tenantSlug: call.tenantSlug, err },
-        'Payment creation failed — cancelling appointment',
-      )
-      await updateAppointmentStatus(consultaId, call.tenantSlug, 'cancelled')
-      return {
-        error: 'PAYMENT_UNAVAILABLE',
-        mensagem:
-          'Não foi possível iniciar o pagamento. O horário foi libertado. Tente novamente em breve.',
-      }
+    return {
+      confirmado: false,
+      error: error instanceof ProposalConfirmationFailure ? error.code : 'PROPOSAL_CONFIRMATION_FAILED',
+      mensagem: error instanceof ProposalConfirmationFailure
+        ? error.message
+        : 'A confirmação não pôde ser concluída.',
     }
   }
 
-  await persistReservedJourney(call, effectiveInput.telefone, effectiveInput.especialidade)
+  if (!confirmation.confirmado) {
+    return {
+      ...confirmation,
+      confirmado: false,
+      error: confirmation.code,
+      mensagem: confirmation.code === 'PAYMENT_UNAVAILABLE'
+        ? 'Não foi possível iniciar o pagamento. O horário foi libertado. Tente novamente com uma nova proposta.'
+        : confirmation.mensagem ?? (confirmation.code === 'SLOT_UNAVAILABLE'
+          ? 'O horário já não está disponível. Escolha outro horário.'
+          : confirmation.code === 'PROPOSAL_CONFIRMATION_IN_PROGRESS'
+            ? 'A confirmação ainda está a ser processada.'
+            : 'A confirmação não pôde ser concluída.'),
+    }
+  }
+  if (confirmation.status === 'pending_payment') {
+    return {
+      sucesso: true,
+      confirmado: true,
+      consultaId: confirmation.shortCode,
+      status: 'pending_payment',
+      ...(confirmation.checkoutUrl ? { checkoutUrl: confirmation.checkoutUrl } : {}),
+      ...(confirmation.instructions ? { instructions: confirmation.instructions } : {}),
+      ...(confirmation.expiryMinutes !== undefined
+        ? { expiryMinutes: confirmation.expiryMinutes }
+        : {}),
+      mensagem: 'Pré-marcação criada. O horário está reservado enquanto aguarda pagamento.',
+      ...(confirmation.checkoutUrl || confirmation.instructions
+        ? {
+            pagamento: {
+              ...(confirmation.checkoutUrl ? { checkoutUrl: confirmation.checkoutUrl } : {}),
+              ...(confirmation.instructions ? { instrucoes: confirmation.instructions } : {}),
+              ...(confirmation.expiryMinutes !== undefined
+                ? { expira_em_minutos: confirmation.expiryMinutes }
+                : {}),
+            },
+          }
+        : {}),
+    }
+  }
+  if (selectedInput && noShowScore && !confirmation.recovered) {
+    return {
+      ...buildReservationResponse(
+        selectedInput,
+        confirmation.shortCode,
+        existingAppointments,
+        noShowScore,
+      ),
+      confirmado: true,
+    }
+  }
+  return {
+    sucesso: true,
+    confirmado: true,
+    consultaId: confirmation.shortCode,
+    mensagem: `Consulta confirmada. Código: ${confirmation.shortCode}.`,
+  }
+}
 
-  notifyReservationSideEffects(call, effectiveInput, consultaId, shortCode, quote, noShowScore)
+export async function confirmProposalAtTransportBoundary(
+  call: ToolCall,
+  proposalId: string,
+  explicitAction = false,
+): Promise<unknown> {
+  return handleConfirmarPropostaConsulta(
+    { propostaId: proposalId, confirmacao: call.userTurnText ?? (explicitAction ? 'structured-action' : '') },
+    {
+      ...call,
+      explicitProposalConfirmation: explicitAction,
+      ...(!explicitAction ? { pendingProposalIdAtTurnStart: proposalId } : {}),
+    },
+  )
+}
 
-  return buildReservationResponse(effectiveInput, shortCode, existentes, noShowScore)
+async function handleInvalidarPropostaConsulta(
+  args: Record<string, unknown>,
+  call: ToolCall,
+): Promise<unknown> {
+  const parsed = InvalidateProposalArgsSchema.safeParse(args)
+  const scope = getProposalScope(call)
+  if (!parsed.success || !scope) return { invalidada: false }
+  if (!(await getSessionConsent(scope.sessionId, scope.tenantSlug, scope.actorKey))) {
+    return { invalidada: false }
+  }
+  const result = await invalidateProposal(scope, parsed.data.propostaId)
+  return { invalidada: result }
 }
 
 async function handleCancelarConsulta(
@@ -1903,11 +2288,6 @@ async function handleListarOpcoesAgenda(
     )
   }
 
-  persistResolvedCatalogSelection(call, {
-    resolvedUnitId: unitResolved.id,
-    resolvedSpecialtyId: specialtyResolved.id,
-  })
-
   const { professionalResolution, serviceResolution } = resolveProfessionalAndServiceFilters(
     catalog,
     unitResolved,
@@ -1921,6 +2301,10 @@ async function handleListarOpcoesAgenda(
     { tipo: 'servico', filter: servico, resolution: serviceResolution },
   ])
   if (nestedAmbiguous.length > 0) {
+    persistResolvedCatalogSelection(call, {
+      resolvedUnitId: unitResolved.id,
+      resolvedSpecialtyId: specialtyResolved.id,
+    })
     return buildAmbiguousCatalogResponse(nestedAmbiguous)
   }
 
@@ -1937,12 +2321,15 @@ async function handleListarOpcoesAgenda(
   )
   const { professionalResolved, serviceResolved } = nestedResolved
 
-  if (professionalResolved || serviceResolved) {
-    persistResolvedCatalogSelection(call, {
-      ...(professionalResolved ? { resolvedProfessionalId: professionalResolved.id } : {}),
-      ...(serviceResolved ? { resolvedServiceId: serviceResolved.id } : {}),
-    })
-  }
+  // Persist the resolved selection in one write. Separate fire-and-forget upserts here can race
+  // when this is the first tool call for a session, allowing the concurrent upserts to contend
+  // on the session's unique key and lose the top-level memory fields.
+  persistResolvedCatalogSelection(call, {
+    resolvedUnitId: unitResolved.id,
+    resolvedSpecialtyId: specialtyResolved.id,
+    ...(professionalResolved ? { resolvedProfessionalId: professionalResolved.id } : {}),
+    ...(serviceResolved ? { resolvedServiceId: serviceResolved.id } : {}),
+  })
 
   const ofertas = buildOfertasForSelection(
     catalog,
@@ -2060,6 +2447,34 @@ export const agendaTool: ToolContract = {
           'professionalId',
           'serviceId',
         ],
+      },
+    },
+    {
+      name: 'confirmar_proposta_consulta',
+      description:
+        'Confirma uma proposta pendente. Só pode ser confirmada quando o turno literal mais recente do paciente for uma afirmação inequívoca. O servidor valida o texto original; nunca uses dados de reserva nem interpretes dúvidas, negações, ressalvas ou alterações como confirmação.',
+      parameters: {
+        type: 'object',
+        properties: {
+          propostaId: { type: 'string', description: 'ID da proposta pendente' },
+          confirmacao: {
+            type: 'string',
+            description: 'Texto afirmativo exacto do turno actual do paciente',
+          },
+        },
+        required: ['propostaId', 'confirmacao'],
+      },
+    },
+    {
+      name: 'invalidar_proposta_consulta',
+      description: 'Invalida uma proposta pendente quando o paciente pede para alterar ou cancelar.',
+      parameters: {
+        type: 'object',
+        properties: {
+          propostaId: { type: 'string' },
+          motivo: { type: 'string', enum: ['alterar', 'cancelar'] },
+        },
+        required: ['propostaId', 'motivo'],
       },
     },
     {
@@ -2252,6 +2667,10 @@ export const agendaTool: ToolContract = {
     if (call.function === 'buscar_disponibilidade')
       return handleBuscarDisponibilidade(call.arguments, call.tenantSlug)
     if (call.function === 'reservar_consulta') return handleReservarConsulta(call.arguments, call)
+    if (call.function === 'confirmar_proposta_consulta')
+      return handleConfirmarPropostaConsulta(call.arguments, call)
+    if (call.function === 'invalidar_proposta_consulta')
+      return handleInvalidarPropostaConsulta(call.arguments, call)
     if (call.function === 'cancelar_consulta') return handleCancelarConsulta(call.arguments, call)
     if (call.function === 'avaliar_risco_no_show')
       return handleAvaliarRisco(call.arguments, call.tenantSlug)

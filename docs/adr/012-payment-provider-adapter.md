@@ -1,6 +1,7 @@
 # ADR-012 — Módulo de Pagamento Engine-Level via Payment Provider Adapter
 
 **Date:** 2026-07-23
+**Last updated:** 2026-12-15
 **Status:** Accepted (Sprint 1 implementado 2026-07-29 — Stripe adapter, MB WAY + Multibanco + Pix + Cartão)
 
 **Sprint 1 entregue:** `PaymentProviderAdapter` + `StripeAdapter` + `payment.service.ts` + ciclo completo `pending_payment → webhook → active → refund/cancel`. 13 integration tests verdes. Security + Database + Code Review concluídos.
@@ -13,7 +14,7 @@
 
 Foi levantada a necessidade de suportar pagamento na marcação de consultas para o tenant `cmp` (Grupo Saúde Plus, Portugal), com pagamento obrigatório via SIBS (MB WAY/Multibanco) antes da consulta ser confirmada.
 
-Hoje, `reservar_consulta` (`server/src/tools/agenda.tool.ts`) cria a consulta directamente em `status: 'active'`, sem qualquer cobrança — o `commercialSnapshot` gravado em `IAppointment` (`server/src/models/appointment.model.ts`) é puramente informativo (preço, cobertura de seguro, copagamento), calculado por `operational-catalog.service.ts`. Não existe hoje nenhuma entidade de pagamento, gateway integrado, nem fluxo de reembolso.
+À data desta ADR, `reservar_consulta` (`server/src/tools/agenda.tool.ts`) criava a consulta directamente em `status: 'active'`, sem qualquer cobrança — o `commercialSnapshot` gravado em `IAppointment` (`server/src/models/appointment.model.ts`) era puramente informativo (preço, cobertura de seguro, copagamento), calculado por `operational-catalog.service.ts`. O fluxo actual apresenta primeiro uma proposta e só persiste a consulta após confirmação explícita; ver [FEATURES.md — F31](../FEATURES.md).
 
 Ao desenhar a solução, ficou claro que resolver isto apenas para SIBS/Portugal violaria o princípio arquitectural central do projecto — **tudo é engine-level, nenhuma feature pode ser hardcoded para um tenant ou país específico** (ver `.github/copilot-instructions.md`). Diferentes tenants operam em países diferentes, com meios de pagamento diferentes (MB WAY/Multibanco em Portugal, Pix/Boleto no Brasil, cartão via Stripe noutros mercados), pelo que o desenho tem de acomodar múltiplos provedores e moedas desde o início, e já deixar o caminho pronto para reembolso — mesmo que a primeira implementação (SIBS) não suporte reembolso automático via API.
 

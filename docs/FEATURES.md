@@ -1,6 +1,6 @@
 # Features — Inventário Completo
 
-## Estado do sistema (actualizado 2026-12-14)
+## Estado do sistema (actualizado 2026-12-15)
 
 **Stack:** Node.js 20 + TypeScript + Express + MongoDB + React 18 + Vite
 **Testes:** ver contagem actual em [project-context.md](project-context.md) (fonte canónica)
@@ -361,7 +361,7 @@ search/reranking, RAG eval) mapeado como plano pendente em
 | `payment.service.ts` — checkout, webhook, refund, cancel, expiry | `services/payment/payment.service.ts` | ✅ |
 | `PaymentModel` com `PaymentStatus` completo (8 estados) | `models/payment.model.ts` | ✅ |
 | `appointment.model.ts` — status `pending_payment` + índice renomeado (GAP-26) | `models/appointment.model.ts` | ✅ |
-| `reservar_consulta` cria appointment como `pending_payment` + retorna checkout | `tools/agenda.tool.ts` | ✅ |
+| Confirmação explícita da proposta cria appointment como `pending_payment` + retorna checkout | `tools/agenda.tool.ts` | ✅ |
 | `cancelar_consulta` check-before-cancel com mensagem específica por estado | `tools/agenda.tool.ts` | ✅ |
 | `llm.service.ts` — guardrail `paymentPending` (anti-alucinação) | `services/llm.service.ts` | ✅ |
 | Rate limiter dedicado para webhook (`paymentWebhookLimiter`) | `app.ts` | ✅ |
@@ -374,16 +374,17 @@ search/reranking, RAG eval) mapeado como plano pendente em
 
 ### F30 — Conversação WhatsApp por texto e áudio (2026-12-14)
 
-**Estado:** suporte de texto existente e processamento de áudio aprovado/disponível apenas na
-worktree local `feat/whatsapp-audio`. **O WhatsApp continua desactivado em produção; esta
-implementação local não equivale a deploy nem a autorização para o activar.**
+**Estado:** o código suporta conversação WhatsApp por texto e áudio. O processamento de áudio
+está **desactivado por defeito** e só é activado com `WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED=true`;
+o webhook WhatsApp tem ainda a configuração independente `WHATSAPP_ENABLED` (também `false` por
+defeito). A presença do código não significa activação em produção.
 
 | Capacidade / limite | Comportamento |
 |---|---|
 | Conversação por texto | Mensagens WhatsApp seguem o pipeline conversacional do tenant. |
 | Áudio recebido | Um áudio por mensagem; MIME permitido: `audio/ogg`, `audio/mpeg`, `audio/mp4`, `audio/wav` ou `audio/webm`. |
 | Tamanho | Máximo de **5.000.000 bytes** por áudio. |
-| Transcrição | O áudio é enviado ao Whisper para transcrição; quando a mensagem também contém texto, ambos são combinados como um único turno textual do utilizador. |
+| Transcrição | Só quando `WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED=true`: o áudio é enviado ao Whisper; quando a mensagem também contém texto, ambos são combinados como um único turno textual do utilizador. |
 | Download protegido | Aceita apenas um redirect HTTP **307**, para os hosts exactos `media.twiliocdn.com` ou `s3-external-1.amazonaws.com`; o header `Authorization` é removido no redirect. Timeout total: **10 segundos**. |
 | Concorrência | Até **4** processamentos de áudio simultâneos; não há fila. Uma operação acima do limite falha imediatamente. |
 | Idempotência | Deduplicação pela combinação de tenant e `MessageSid`, com TTL de **7 dias**. |
@@ -396,13 +397,44 @@ uma redelivery será deduplicada e a mensagem pode ficar sem processamento até 
 (7 dias). O fluxo é best-effort, não exactly-once nem durável; recuperação automática está fora do
 escopo actual.
 
-**Dados pessoais e revisão legal:** áudio e transcrição podem conter dados pessoais e,
-dependendo do conteúdo, dados de saúde potencialmente abrangidos pelo Art. 9 do RGPD/GDPR.
-Enviar áudio/transcrição para a OpenAI depende de base legal, consentimento e termos de
-tratamento/subprocessamento já aprovados pelo responsável pelo tratamento. A implementação
-técnica não comprova automaticamente conformidade GDPR nem substitui essa aprovação.
+**Privacidade e revisão:** áudio e transcrição podem conter dados pessoais e, dependendo do
+conteúdo, dados de saúde. A implementação técnica não determina a base legal nem comprova que
+o texto apresentado ou o mecanismo de consentimento são legalmente suficientes ou conformes.
+Essa avaliação e a decisão de activação pertencem ao responsável pelo tratamento.
 
 Ver [ADR-014](adr/014-whatsapp-audio-processing.md) para a decisão, alternativas e trade-offs.
+
+---
+
+### F31 — Proposta de marcação com confirmação explícita (P1 item 2, 2026-12-15)
+
+`reservar_consulta` valida os dados e a disponibilidade, mas grava primeiro uma **proposta**,
+não uma consulta. A consulta só é persistida após confirmação explícita. O fluxo aplica-se ao
+chat de pacientes na web (incluindo o widget) e à confirmação textual WhatsApp suportada; a
+criação manual de consultas no Admin está excluída.
+
+| Capacidade | Comportamento |
+|---|---|
+| Vínculo e isolamento | Cada proposta é limitada por `tenantSlug`, `sessionId`, `actorKey` e canal (`web` ou `whatsapp`). |
+| Consentimento | A API verifica o consentimento registado no servidor antes de propor, confirmar ou invalidar; não confia apenas no estado visual do cliente. |
+| Confirmação | A resposta textual tem de ser uma afirmação inequívoca do turno actual; perguntas, negações, ressalvas ou alterações não confirmam. Na web/widget, o cartão de proposta também disponibiliza acções explícitas para confirmar ou alterar. |
+| Expiração | A proposta pendente expira em **10 minutos**. |
+| Alterações | Uma nova proposta/informação de marcação invalida a proposta pendente anterior; uma nova mensagem que não seja confirmação também a invalida. |
+| Revalidação | No momento da confirmação, o servidor volta a validar a oferta do catálogo e o slot; se já não estiver disponível, não cria a consulta. |
+| Idempotência | Claims atómicos e recuperação do resultado evitam criar duplicados em confirmações concorrentes ou repetidas. Isto não é uma garantia de entrega SMS exactly-once. |
+| UI web/widget | O cartão apresenta o resumo e validade da proposta, com acções de confirmar ou alterar. |
+| WhatsApp | Proposta e confirmação são tratadas no fluxo textual quando o canal está configurado; a confirmação tem de ser uma resposta textual inequívoca. |
+
+O consentimento guardado no servidor é um controlo técnico do fluxo. Não se afirma que o texto
+de consentimento ou a base legal sejam juridicamente suficientes ou conformes. O protocolo
+também não se aplica à criação manual de consultas no Admin.
+
+**Estado de aprovação: EM APROVAÇÃO.** O texto aprovado do aviso e a base legal para tratar
+dados de especialidade/saúde ainda não foram fornecidos. A implementação prossegue; enquanto a
+aprovação estiver pendente, não afirmar conformidade ou clearance legal/security.
+
+Ver [ARCHITECTURE.md](ARCHITECTURE.md) para o modelo e as rotas, e
+[RUNTIME-FLOWS.md](RUNTIME-FLOWS.md) para a sequência em runtime.
 
 ---
 

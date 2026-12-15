@@ -12,6 +12,7 @@ export interface IReturnGrant extends Document {
   status: ReturnGrantStatus
   returnAppointmentId?: Types.ObjectId
   consumedAt?: Date
+  consumedByProposalId?: string
   createdAt: Date
   updatedAt: Date
 }
@@ -27,6 +28,7 @@ const ReturnGrantSchema = new Schema<IReturnGrant>(
     status: { type: String, enum: ['available', 'consumed'], required: true, default: 'available' },
     returnAppointmentId: { type: Schema.Types.ObjectId },
     consumedAt: { type: Date },
+    consumedByProposalId: { type: String },
   },
   { timestamps: true },
 )

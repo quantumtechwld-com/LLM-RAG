@@ -4,10 +4,22 @@ import ReactMarkdown from 'react-markdown'
 import { useTranslation, Trans } from 'react-i18next'
 import { ThumbsUp, ThumbsDown, SendHorizonal, Plus, CalendarClock, CreditCard, MapPin, Activity } from 'lucide-react'
 import { useTenantLocale } from '@hooks/useTenantLocale'
-import { streamMessage, submitFeedback } from '@api/chat'
+import {
+  BookingProposalError,
+  cancelPendingPayment,
+  confirmBookingProposal,
+  invalidateBookingProposal,
+  streamMessage,
+  submitFeedback,
+  type BookingProposal,
+  type BookingProposalConfirmation,
+} from '@api/chat'
 import { ensureChatToken, storeKey } from '@api/auth'
 import { AppFooter } from '@components/AppFooter'
+import { BookingConfirmationNotice } from '@components/BookingConfirmationNotice'
+import { BookingProposalCard } from '@components/BookingProposalCard'
 import { ChatSidebar } from '@components/ChatSidebar'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@components/ui/tooltip'
 import type { Message } from '@shared/types'
 
 // Componentes de markdown para mensagens do assistente
@@ -104,11 +116,16 @@ export default function ChatPage(): JSX.Element {
 
 function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
   const { t } = useTranslation()
-  const { config, configError } = useTenantLocale(tenant)
+  const { config, configError, locale } = useTenantLocale(tenant)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [chatError, setChatError] = useState<string | null>(null)
+  const [bookingProposal, setBookingProposal] = useState<BookingProposal | null>(null)
+  const [proposalError, setProposalError] = useState<string | null>(null)
+  const [proposalBusy, setProposalBusy] = useState<'confirm' | 'alter' | null>(null)
+  const [bookingOutcome, setBookingOutcome] = useState<BookingProposalConfirmation | null>(null)
+  const [clock, setClock] = useState(() => Date.now())
   // GDPR Art. 7 — consentimento explícito antes da primeira mensagem
   const [consentGiven, setConsentGiven] = useState<boolean>(
     () => localStorage.getItem(`consent_${tenant}`) === '1',
@@ -116,8 +133,26 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
   const [feedbackMap, setFeedbackMap] = useState<Record<string, 'up' | 'down'>>({})
   const [ragSourcesMap, setRagSourcesMap] = useState<Record<string, string[]>>({})
   const sessionIdRef = useRef<string | undefined>(undefined)
+  const bookingProposalRef = useRef<BookingProposal | null>(null)
+  const proposalActionInFlightRef = useRef(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!bookingProposal?.expiresAt) return
+    const timer = window.setInterval(() => setClock(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [bookingProposal?.expiresAt])
+
+  useEffect(() => {
+    if (bookingProposal || bookingOutcome || proposalError) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
+  }, [bookingProposal, bookingOutcome, proposalError])
+
+  const isProposalExpired = Boolean(
+    bookingProposal?.expiresAt && Date.parse(bookingProposal.expiresAt) <= clock,
+  )
 
   // ── Demo key auto-login ──────────────────────────────────────────────────
   const [authChecked, setAuthChecked] = useState(false)
@@ -132,7 +167,7 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
       setMessages([{ id: 'payment-status', role: 'assistant', content: t(key), createdAt: new Date() }])
       if (paymentStatus === 'cancelled' && appointmentId) {
         // free the slot immediately rather than waiting for the expiry cron
-        fetch(`/api/payments/${tenant}/webhook/${appointmentId}/cancel`, { method: 'POST' }).catch(() => undefined)
+        void cancelPendingPayment(tenant, appointmentId).catch(() => undefined)
       }
       const clean = new URL(window.location.href)
       clean.searchParams.delete('payment')
@@ -193,8 +228,10 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
   }, [consentGiven])
 
   const handleSend = useCallback(async () => {
-    if (!input.trim() || streaming) return
+    if (!input.trim() || streaming || bookingProposalRef.current) return
     setChatError(null)
+    setProposalError(null)
+    setBookingOutcome(null)
 
     const userContent = input.trim()
     const userMsg: ChatMessage = { id: newId(), role: 'user', content: userContent, createdAt: new Date() }
@@ -208,6 +245,7 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
         tenant,
         { role: 'user', content: userContent },
         sessionIdRef.current,
+        consentGiven,
       )
       sessionIdRef.current = sessionId
 
@@ -215,6 +253,15 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
       let assistantId: string | null = null
 
       for await (const chunk of stream) {
+        if (chunk.proposta) {
+          if (!sessionIdRef.current) {
+            setProposalError(t('chat.booking_proposal_session_error'))
+          } else {
+            bookingProposalRef.current = chunk.proposta
+            setBookingProposal(chunk.proposta)
+            setProposalError(null)
+          }
+        }
         if (!chunk.done) {
           setMessages((prev) => {
             const copy = [...prev]
@@ -246,7 +293,7 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
       // Defer focus to after React re-renders (removes disabled from textarea)
       setTimeout(() => inputRef.current?.focus(), 0)
     }
-  }, [input, streaming, tenant, messages])
+  }, [input, streaming, tenant, messages, t])
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -283,11 +330,56 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
   }
 
   function handleNewChat(): void {
+    if (bookingProposalRef.current) {
+      setProposalError(t('chat.booking_proposal_alter_first'))
+      return
+    }
     setMessages([])
     setInput('')
     setChatError(null)
+    setProposalError(null)
+    setBookingOutcome(null)
     sessionIdRef.current = undefined
     setTimeout(() => inputRef.current?.focus(), 50)
+  }
+
+  async function handleProposalAction(action: 'confirm' | 'alter'): Promise<void> {
+    const proposal = bookingProposalRef.current
+    const sessionId = sessionIdRef.current
+    if (!proposal || !sessionId || streaming || proposalActionInFlightRef.current) return
+
+    proposalActionInFlightRef.current = true
+    setProposalBusy(action)
+    setProposalError(null)
+    try {
+      if (action === 'confirm') {
+        const result = await confirmBookingProposal(tenant, proposal.id, sessionId)
+        bookingProposalRef.current = null
+        setBookingProposal(null)
+        setBookingOutcome(result)
+      } else {
+        await invalidateBookingProposal(tenant, proposal.id, sessionId)
+        bookingProposalRef.current = null
+        setBookingProposal(null)
+        setBookingOutcome(null)
+        setTimeout(() => inputRef.current?.focus(), 50)
+      }
+    } catch (error: unknown) {
+      if (error instanceof BookingProposalError && error.kind === 'expired') {
+        bookingProposalRef.current = null
+        setBookingProposal(null)
+        setProposalError(t('chat.booking_proposal_expired_error'))
+      } else if (error instanceof BookingProposalError && error.kind === 'slot-unavailable') {
+        bookingProposalRef.current = null
+        setBookingProposal(null)
+        setProposalError(t('chat.booking_slot_unavailable'))
+      } else {
+        setProposalError(t('chat.booking_proposal_action_error'))
+      }
+    } finally {
+      proposalActionInFlightRef.current = false
+      setProposalBusy(null)
+    }
   }
 
   function handleQuickAction(message: string): void {
@@ -455,28 +547,57 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
                           const prevContent = messages[idx - 1]?.content ?? ''
                           return prevContent.length >= 10 && /[a-zA-ZÀ-ú]{3}/.test(prevContent)
                         })() && (
-                          <div className="mt-1.5 flex gap-1">
-                            <button
-                              onClick={() => handleFeedback(msg.id, 'up', idx)}
-                              title={t('chat.vote_up')}
-                              aria-label={t('chat.vote_up')}
-                              className={`rounded p-1 transition-colors ${feedbackMap[msg.id] === 'up' ? 'bg-green-100 text-green-700' : 'text-gray-300 hover:text-green-600'}`}
-                            >
-                              <ThumbsUp className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              onClick={() => handleFeedback(msg.id, 'down', idx)}
-                              title={t('chat.vote_down')}
-                              aria-label={t('chat.vote_down')}
-                              className={`rounded p-1 transition-colors ${feedbackMap[msg.id] === 'down' ? 'bg-red-100 text-red-700' : 'text-gray-300 hover:text-red-600'}`}
-                            >
-                              <ThumbsDown className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
+                          <TooltipProvider>
+                            <div className="mt-1.5 flex gap-1">
+                              <Tooltip>
+                                <TooltipTrigger>
+                                  <button
+                                    onClick={() => handleFeedback(msg.id, 'up', idx)}
+                                    aria-label={t('chat.vote_up')}
+                                    className={`rounded p-1 transition-colors ${feedbackMap[msg.id] === 'up' ? 'bg-green-100 text-green-700' : 'text-gray-300 hover:text-green-600'}`}
+                                  >
+                                    <ThumbsUp className="h-3.5 w-3.5" />
+                                  </button>
+                                </TooltipTrigger>
+                                <TooltipContent>{t('chat.vote_up')}</TooltipContent>
+                              </Tooltip>
+                              <Tooltip>
+                                <TooltipTrigger>
+                                  <button
+                                    onClick={() => handleFeedback(msg.id, 'down', idx)}
+                                    aria-label={t('chat.vote_down')}
+                                    className={`rounded p-1 transition-colors ${feedbackMap[msg.id] === 'down' ? 'bg-red-100 text-red-700' : 'text-gray-300 hover:text-red-600'}`}
+                                  >
+                                    <ThumbsDown className="h-3.5 w-3.5" />
+                                  </button>
+                                </TooltipTrigger>
+                                <TooltipContent>{t('chat.vote_down')}</TooltipContent>
+                              </Tooltip>
+                            </div>
+                          </TooltipProvider>
                         )}
                       </div>
                     ))}
 
+                    {bookingProposal && (
+                      <BookingProposalCard
+                        proposal={bookingProposal}
+                        locale={locale}
+                        busy={proposalBusy !== null || streaming}
+                        expired={isProposalExpired}
+                        error={proposalError}
+                        onConfirm={() => void handleProposalAction('confirm')}
+                        onAlter={() => void handleProposalAction('alter')}
+                      />
+                    )}
+                    {bookingOutcome && (
+                      <BookingConfirmationNotice tenant={tenant} confirmation={bookingOutcome} />
+                    )}
+                    {proposalError && !bookingProposal && (
+                      <p className="mx-auto rounded-lg bg-destructive/10 px-4 py-2 text-sm text-destructive" role="alert">
+                        {proposalError}
+                      </p>
+                    )}
                     {chatError && (
                       <div className="flex justify-center">
                         <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">{chatError}</p>
@@ -533,7 +654,7 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
                       />
                       <button
                         onClick={() => void handleSend()}
-                        disabled={streaming || !input.trim() || !consentGiven}
+                        disabled={streaming || !input.trim() || !consentGiven || bookingProposal !== null}
                         aria-label={t('chat.send_aria')}
                         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white transition disabled:cursor-not-allowed disabled:opacity-40"
                         style={{ backgroundColor: color }}

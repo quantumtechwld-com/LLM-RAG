@@ -88,6 +88,10 @@ const MAX_SHORT_CODE_CREATE_ATTEMPTS = 3
 export async function createAppointment(data: {
   tenantSlug: string
   slotId: string
+  proposalId?: string
+  proposalSessionId?: string
+  proposalActorKey?: string
+  proposalChannel?: 'web' | 'whatsapp'
   paciente: string
   date: string
   time: string
@@ -124,6 +128,39 @@ export async function createAppointment(data: {
     }
   }
   throw new Error('createAppointment: número máximo de tentativas de geração de shortCode excedido')
+}
+
+export async function getAppointmentByProposalId(
+  tenantSlug: string,
+  proposalId: string,
+  scope?: { sessionId: string; actorKey: string; channel: 'web' | 'whatsapp' },
+): Promise<
+  Pick<
+    IAppointment,
+    | '_id'
+    | 'shortCode'
+    | 'status'
+    | 'commercialSnapshot'
+    | 'offerSnapshot'
+    | 'noShowScore'
+    | 'noShowRisk'
+    | 'noShowFactors'
+  > | null
+> {
+  return AppointmentModel.findOne({
+    tenantSlug,
+    proposalId,
+    ...(scope
+      ? {
+          proposalSessionId: scope.sessionId,
+          proposalActorKey: scope.actorKey,
+          proposalChannel: scope.channel,
+        }
+      : {}),
+  })
+    .select('_id shortCode status commercialSnapshot offerSnapshot noShowScore noShowRisk noShowFactors')
+    .lean()
+    .exec()
 }
 
 export async function isSlotBooked(tenantSlug: string, slotId: string): Promise<boolean> {

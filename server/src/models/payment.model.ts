@@ -13,6 +13,7 @@ export type PaymentStatus =
 export interface IPayment extends Document {
   tenantSlug: string
   appointmentId: string
+  proposalId?: string
   provider: string // string — never a closed enum so new adapters need no migration
   method?: string // 'mb_way' | 'multibanco' | 'card' | 'pix' | ...
   providerRef: string // Stripe PaymentIntent ID or session ID
@@ -42,6 +43,7 @@ const PaymentSchema = new Schema<IPayment>(
   {
     tenantSlug: { type: String, required: true, index: true },
     appointmentId: { type: String, required: true, index: true },
+    proposalId: { type: String },
     provider: { type: String, required: true },
     method: { type: String },
     providerRef: { type: String, required: true },
@@ -101,6 +103,14 @@ const PaymentSchema = new Schema<IPayment>(
 
 // idempotency guard — one providerRef per tenant
 PaymentSchema.index({ tenantSlug: 1, providerRef: 1 }, { unique: true })
+PaymentSchema.index(
+  { tenantSlug: 1, proposalId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { proposalId: { $exists: true } },
+    name: 'uniq_payment_per_appointment_proposal',
+  },
+)
 // ESR: cron scans globally (no tenantSlug in predicate)
 PaymentSchema.index({ status: 1, expiresAt: 1 })
 // ESR: listing by tenant (base query without status filter)

@@ -179,7 +179,14 @@ export interface ToolCall {
   tenantSlug: string
   tenantConfig?: TenantConfig
   sessionId?: string
+  actorKey?: string
   channel?: 'web' | 'whatsapp'
+  /** Literal latest user turn supplied by the transport boundary; never model-generated. */
+  userTurnText?: string
+  /** Set only by a validated structured button/action at the HTTP boundary. */
+  explicitProposalConfirmation?: boolean
+  /** Proposal visible as pending before this turn began; model tool output cannot set this. */
+  pendingProposalIdAtTurnStart?: string
 }
 
 // Minimum interface a tenant tools.js module must export
@@ -208,6 +215,16 @@ export interface ChatRequest {
 export interface ChatChunk {
   delta: string
   done: boolean
+  proposta?: {
+    id: string
+    resumo: {
+      servico: string
+      profissional: string
+      data: string
+      hora: string
+    }
+    expiresAt?: string
+  }
 }
 
 export interface ApiError {

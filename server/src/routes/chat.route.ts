@@ -6,12 +6,27 @@ import { evaluateOperationalResponse } from '@services/operational-catalog.servi
 import { streamChat } from '@services/llm.service'
 import { detectSessionLanguage } from '@services/language.service'
 import { assembleContext } from '@services/context-assembly.service'
-import { getSessionActorBinding, getHistory, appendMessage } from '@repositories/session.repository'
+import {
+  getSessionActorBinding,
+  getHistory,
+  appendMessage,
+  getSessionChannel,
+  getSessionConsent,
+  recordSessionConsent,
+} from '@repositories/session.repository'
 import { getTools } from '../tools/registry'
 import { routeMessage } from '@core/agent-router'
 import { logger } from '../logger'
 import { asyncRoute } from '@core/async-route'
 import type { Message, TenantConfig } from '@shared/types'
+import {
+  getCurrentProposal,
+  invalidateProposal,
+  invalidatePendingForNewUserTurn,
+} from '@services/appointment-proposal.service'
+import type { ProposalScope } from '@repositories/appointment-proposal.repository'
+import { isUnambiguousProposalAffirmation } from '@services/appointment-proposal.service'
+import { confirmProposalAtTransportBoundary } from '../tools/agenda.tool'
 
 // SEC-016: mergeParams exposes req.params['tenant'] set by app.use('/chat/:tenant', ...)
 const router = Router({ mergeParams: true })
@@ -28,7 +43,17 @@ const ChatBodySchema = z.object({
     .min(1)
     .max(50),
   sessionId: z.string().uuid().optional(),
+  consentGiven: z.literal(true).optional(),
 })
+
+const ProposalConfirmBodySchema = z.object({
+  sessionId: z.string().uuid(),
+}).strict()
+const ProposalInvalidateBodySchema = z.object({
+  sessionId: z.string().uuid(),
+  motivo: z.enum(['alterar', 'cancelar']).optional(),
+}).strict()
+const ProposalIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 
 type ChatRequestData = z.infer<typeof ChatBodySchema>
 
@@ -61,6 +86,11 @@ function resolveActorKey(_req: Request, res: Response, tenantSlug: string, sessi
   const actorKey = resLocalsActorKey(res.locals)
   if (actorKey) return actorKey
   return `public-legacy:${tenantSlug}:${sessionId}`
+}
+
+function isAdminActor(res: Response): boolean {
+  return res.locals['actorType'] === 'admin' ||
+    (typeof res.locals['actorKey'] === 'string' && res.locals['actorKey'].startsWith('admin:'))
 }
 
 function resLocalsActorKey(locals: Record<string, unknown>): string | undefined {
@@ -223,6 +253,25 @@ function writeSessionConflictEvent(res: Response): void {
   res.write(`data: ${JSON.stringify({ done: true, error: 'SESSION_CONFLICT' })}\n\n`)
 }
 
+function proposalConfirmationText(result: unknown): string {
+  if (result && typeof result === 'object') {
+    const data = result as Record<string, unknown>
+    if (data['confirmado'] === true) {
+      if (typeof data['mensagem'] === 'string') return data['mensagem']
+      if (data['status'] === 'pending_payment') {
+        return 'A pré-marcação foi criada e está pendente de pagamento. A consulta ainda não está confirmada.'
+      }
+      const code = data['consultaId']
+      return typeof code === 'string'
+        ? `Consulta confirmada. Código: ${code}.`
+        : 'Consulta confirmada.'
+    }
+    if (data['code'] === 'PROPOSAL_EXPIRED') return 'A proposta expirou. Podemos preparar uma nova opção.'
+    if (data['code'] === 'PROPOSAL_CONFIRMATION_IN_PROGRESS') return 'A confirmação ainda está a ser processada.'
+  }
+  return 'Não foi possível confirmar a proposta. Podemos preparar uma nova opção.'
+}
+
 async function writeOperationalFallback(
   res: Response,
   sessionId: string,
@@ -293,6 +342,150 @@ async function resolveOperationalContext(
 }
 
 router.post(
+  '/booking-proposals/:proposalId/confirm',
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const parsed = ProposalConfirmBodySchema.safeParse(req.body)
+    const tenantSlug = z.string().min(1).max(100).safeParse(req.params['tenant'])
+    const proposalId = ProposalIdSchema.safeParse(req.params['proposalId'])
+    if (!parsed.success || !tenantSlug.success || !proposalId.success) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Invalid proposal action input' } })
+      return
+    }
+    const actorKey = resolveActorKey(req, res, tenantSlug.data, parsed.data.sessionId)
+    if (isAdminActor(res)) {
+      res.status(403).json({
+        error: { code: 'FORBIDDEN', message: 'Admin sessions cannot create patient booking proposals' },
+      })
+      return
+    }
+    if (!(await validateSessionBinding(res, parsed.data.sessionId, tenantSlug.data, actorKey))) return
+    if (!(await getSessionConsent(parsed.data.sessionId, tenantSlug.data, actorKey))) {
+      res.status(403).json({
+        error: { code: 'CONSENT_REQUIRED', message: 'Consent is required before booking actions' },
+      })
+      return
+    }
+    const existingChannel = await getSessionChannel(parsed.data.sessionId, tenantSlug.data)
+    if (existingChannel === 'whatsapp') {
+      res.status(404).json({ error: { code: 'PROPOSAL_NOT_FOUND', message: 'Proposal not found' } })
+      return
+    }
+    const tenantResult = await getTenant(tenantSlug.data)
+    if (!tenantResult.ok) {
+      res.status(tenantResult.error.statusHttp).json({
+        error: { code: tenantResult.error.code, message: tenantResult.error.message },
+      })
+      return
+    }
+    const result = await confirmProposalAtTransportBoundary(
+      {
+        function: 'confirmar_proposta_consulta',
+        arguments: { propostaId: proposalId.data, confirmacao: 'structured-action' },
+        tenantSlug: tenantSlug.data,
+        tenantConfig: tenantResult.value,
+        sessionId: parsed.data.sessionId,
+        actorKey,
+        channel: 'web',
+      },
+      proposalId.data,
+      true,
+    )
+    const data = result as {
+      confirmado?: boolean
+      code?: string
+      error?: string
+      status?: string
+      mensagem?: string
+      consultaId?: string
+      checkoutUrl?: string
+      instructions?: string
+      expiryMinutes?: number
+    }
+    if (data.confirmado) {
+      res.status(200).json({
+        confirmado: true,
+        ...(data.status === 'pending_payment' ? { status: 'pending_payment' } : { status: 'active' }),
+        ...(typeof data.consultaId === 'string' ? { consultaId: data.consultaId } : {}),
+        ...(data.status === 'pending_payment' && typeof data.checkoutUrl === 'string'
+          ? { checkoutUrl: data.checkoutUrl }
+          : {}),
+        ...(data.status === 'pending_payment' && typeof data.instructions === 'string'
+          ? { instructions: data.instructions }
+          : {}),
+        ...(data.status === 'pending_payment' && typeof data.expiryMinutes === 'number'
+          ? { expiryMinutes: data.expiryMinutes }
+          : {}),
+      })
+      return
+    }
+    const code = data.code ?? data.error ?? 'PROPOSAL_CONFIRMATION_FAILED'
+    const status =
+      code === 'PROPOSAL_EXPIRED'
+        ? 410
+        : code === 'PAYMENT_UNAVAILABLE' || code === 'POST_CONFIRMATION_FAILED'
+          ? 503
+          : code === 'PROPOSAL_CONFIRMATION_IN_PROGRESS' || code === 'SLOT_UNAVAILABLE'
+          ? 409
+          : code === 'PROPOSAL_NOT_FOUND'
+            ? 404
+            : 422
+    res.status(status).json({
+      error: { code, message: data.mensagem ?? 'Proposal could not be confirmed' },
+    })
+  }),
+)
+
+router.post(
+  '/booking-proposals/:proposalId/invalidate',
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const parsed = ProposalInvalidateBodySchema.safeParse(req.body)
+    const tenantSlug = z.string().min(1).max(100).safeParse(req.params['tenant'])
+    const proposalId = ProposalIdSchema.safeParse(req.params['proposalId'])
+    if (!parsed.success || !tenantSlug.success || !proposalId.success) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Invalid proposal action input' } })
+      return
+    }
+    const actorKey = resolveActorKey(req, res, tenantSlug.data, parsed.data.sessionId)
+    if (isAdminActor(res)) {
+      res.status(403).json({
+        error: { code: 'FORBIDDEN', message: 'Admin sessions cannot create patient booking proposals' },
+      })
+      return
+    }
+    if (!(await validateSessionBinding(res, parsed.data.sessionId, tenantSlug.data, actorKey))) return
+    if (!(await getSessionConsent(parsed.data.sessionId, tenantSlug.data, actorKey))) {
+      res.status(403).json({
+        error: { code: 'CONSENT_REQUIRED', message: 'Consent is required before booking actions' },
+      })
+      return
+    }
+    const scope: ProposalScope = {
+      tenantSlug: tenantSlug.data,
+      sessionId: parsed.data.sessionId,
+      actorKey,
+      channel: 'web',
+    }
+    const current = await getCurrentProposal(scope)
+    if (!current || current.proposalId !== proposalId.data) {
+      res.status(404).json({ error: { code: 'PROPOSAL_NOT_FOUND', message: 'Proposal not found' } })
+      return
+    }
+    if (current.status === 'confirming') {
+      res.status(409).json({ error: { code: 'PROPOSAL_CONFIRMATION_IN_PROGRESS', message: 'Proposal confirmation is in progress' } })
+      return
+    }
+    const invalidated = await invalidateProposal(scope, proposalId.data)
+    if (!invalidated) {
+      res.status(409).json({
+        error: { code: 'PROPOSAL_CONFIRMATION_IN_PROGRESS', message: 'Proposal could not be invalidated' },
+      })
+      return
+    }
+    res.status(200).json({ invalidada: true })
+  }),
+)
+
+router.post(
   '/',
   asyncRoute(async (req: Request, res: Response): Promise<void> => {
     const prepared = prepareChatRequest(req, res)
@@ -313,7 +506,22 @@ router.post(
     if (!(await validateSessionBinding(res, sessionId, tenantSlug, actorKey))) {
       return
     }
-
+    if (isAdminActor(res)) {
+      respondSessionForbidden(res)
+      return
+    }
+    if (requestData.consentGiven === true) {
+      const consent = await recordSessionConsent({
+        sessionId,
+        tenantSlug,
+        actorKey,
+        channel: 'web',
+      })
+      if (consent === 'conflict') {
+        respondSessionForbidden(res)
+        return
+      }
+    }
     const chatContext = await buildChatContext(
       sessionId,
       tenantSlug,
@@ -329,6 +537,58 @@ router.post(
     if (chatContext.injectionDetected) {
       res.status(422).json({ error: { code: 'CONTENT_REJECTED', message: 'Mensagem contém conteúdo não permitido' } })
       return
+    }
+
+    const lastUserTurn = getLastUserMessage(chatContext.turnMessages)?.content
+    const proposalScope: ProposalScope = {
+      tenantSlug,
+      sessionId,
+      actorKey,
+      channel: 'web',
+    }
+    const pendingProposal = await getCurrentProposal(proposalScope)
+    if (pendingProposal && lastUserTurn) {
+      const proposalCall = {
+        function: 'confirmar_proposta_consulta',
+        arguments: { propostaId: pendingProposal.proposalId },
+        tenantSlug,
+        tenantConfig: tenantResult.value,
+        sessionId,
+        actorKey,
+        channel: 'web' as const,
+        userTurnText: lastUserTurn,
+        pendingProposalIdAtTurnStart: pendingProposal.proposalId,
+      }
+      if (isUnambiguousProposalAffirmation(lastUserTurn)) {
+        const result = await confirmProposalAtTransportBoundary(
+          proposalCall,
+          pendingProposal.proposalId,
+        )
+        const response = proposalConfirmationText(result)
+        await writeOperationalFallback(
+          res,
+          sessionId,
+          tenantSlug,
+          actorKey,
+          chatContext.turnMessages,
+          chatContext.ragSources,
+          response,
+        )
+        return
+      }
+      const state = await invalidatePendingForNewUserTurn(proposalScope, lastUserTurn)
+      if (state === 'confirming') {
+        await writeOperationalFallback(
+          res,
+          sessionId,
+          tenantSlug,
+          actorKey,
+          chatContext.turnMessages,
+          chatContext.ragSources,
+          'A confirmação anterior ainda está a ser processada. Não iniciei outra alteração.',
+        )
+        return
+      }
     }
 
     const operationalContext = await resolveOperationalContext(
@@ -353,6 +613,8 @@ router.post(
           tools,
           sessionId,
           detectedLang,
+          actorKey,
+          'web',
         )
       : await streamChat(
           chatContext.allMessages,
@@ -361,6 +623,8 @@ router.post(
           tools,
           sessionId,
           detectedLang,
+          actorKey,
+          'web',
         )
     if (!streamResult.ok) {
       res.status(streamResult.error.statusHttp).json({

@@ -12,6 +12,8 @@ import {
   getHistory,
   appendMessage,
   findOrCreateWhatsAppSession,
+  getSessionConsent,
+  recordSessionConsent,
 } from '@repositories/session.repository'
 import { toE164 } from '@services/otp.service'
 import { transcribeWhatsAppAudio } from '@services/whatsapp-audio.service'
@@ -23,10 +25,37 @@ import {
 import type { Message, ChatChunk } from '@shared/types'
 import type { Result } from '@core/result'
 import type { AppError } from '@core/errors'
+import {
+  getCurrentProposal,
+  invalidatePendingForNewUserTurn,
+  isUnambiguousProposalAffirmation,
+} from '@services/appointment-proposal.service'
+import type { ProposalScope } from '@repositories/appointment-proposal.repository'
+import { confirmProposalAtTransportBoundary } from '../tools/agenda.tool'
 
 const MAX_WHATSAPP_LENGTH = 1600
 const AUDIO_FALLBACK =
   'Não consegui processar o áudio. Por favor, envie a mensagem por texto ou um áudio curto.'
+const WHATSAPP_CONSENT_ACCEPTANCE = 'aceito o tratamento dos meus dados pessoais'
+
+function getWhatsAppConsentText(tenantSlug: string): string {
+  const baseUrl = env.APP_BASE_URL.replace(/\/$/, '')
+  const privacyLink = baseUrl
+    ? `${baseUrl}/${encodeURIComponent(tenantSlug)}/privacy`
+    : 'Solicite à clínica a Política de Privacidade.'
+  return `Para continuar com marcações, precisamos tratar o seu nome e telefone. Se enviar áudio, este poderá ser transcrito por um fornecedor externo. Consulte a Política de Privacidade: ${privacyLink}. Para aceitar, responda exatamente: ACEITO O TRATAMENTO DOS MEUS DADOS PESSOAIS.`
+}
+
+function isWhatsAppConsentAcceptance(text: string): boolean {
+  const normalized = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('pt-PT')
+    .trim()
+    .replace(/[.!]+$/u, '')
+    .trim()
+  return normalized === WHATSAPP_CONSENT_ACCEPTANCE
+}
 async function collectResponse(gen: AsyncGenerator<ChatChunk>): Promise<string> {
   let result = ''
   for await (const chunk of gen) {
@@ -79,8 +108,39 @@ export async function processWhatsAppMessage(
     }
     const config = tenantResult.value
 
+    const normalizedPhone = toE164(from.replace(/^whatsapp:/i, ''))
+    const { sessionId, actorKey } = await findOrCreateWhatsAppSession(tenantSlug, normalizedPhone)
+    if (!(await getSessionConsent(sessionId, tenantSlug, actorKey))) {
+      if (!isWhatsAppConsentAcceptance(body)) {
+        await sendWhatsAppReply(from, getWhatsAppConsentText(tenantSlug))
+        return
+      }
+      const consent = await recordSessionConsent({
+        sessionId,
+        tenantSlug,
+        actorKey,
+        channel: 'whatsapp',
+      })
+      if (consent === 'conflict') {
+        await sendWhatsAppReply(from, 'Não foi possível validar esta sessão. Contacte a clínica.')
+        return
+      }
+      await appendMessage(sessionId, tenantSlug, actorKey, { role: 'user', content: body })
+      const accepted = 'Consentimento registado. Como posso ajudar com a sua marcação?'
+      await appendMessage(sessionId, tenantSlug, actorKey, { role: 'assistant', content: accepted })
+      await sendWhatsAppReply(from, accepted)
+      return
+    }
+
     let userContent = body
     if (media && media.numMedia > 0) {
+      if (!env.WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED) {
+        await sendWhatsAppReply(
+          from,
+          'O processamento de áudio está desativado. Por favor, envie a sua mensagem por texto.',
+        )
+        return
+      }
       if (
         media.numMedia !== 1 ||
         media.items.length !== 1 ||
@@ -115,10 +175,58 @@ export async function processWhatsAppMessage(
       userContent = combineWhatsAppTextAndTranscript(body, transcript)
     }
 
-    const normalizedPhone = toE164(from.replace(/^whatsapp:/i, ''))
-    const { sessionId, actorKey } = await findOrCreateWhatsAppSession(tenantSlug, normalizedPhone)
-
     const history = await getHistory(sessionId, tenantSlug)
+    const lastUserMessage: Message = { role: 'user', content: userContent }
+    const proposalScope: ProposalScope = {
+      tenantSlug,
+      sessionId,
+      actorKey,
+      channel: 'whatsapp',
+    }
+    const pendingProposal = await getCurrentProposal(proposalScope)
+    if (pendingProposal) {
+      if (isUnambiguousProposalAffirmation(userContent)) {
+        const result = await confirmProposalAtTransportBoundary(
+          {
+            function: 'confirmar_proposta_consulta',
+            arguments: { propostaId: pendingProposal.proposalId },
+            tenantSlug,
+            tenantConfig: config,
+            sessionId,
+            actorKey,
+            channel: 'whatsapp',
+            userTurnText: userContent,
+            pendingProposalIdAtTurnStart: pendingProposal.proposalId,
+          },
+          pendingProposal.proposalId,
+        )
+        const resultData =
+          result && typeof result === 'object' ? (result as Record<string, unknown>) : {}
+        const response =
+          resultData['confirmado'] === true
+            ? typeof resultData['mensagem'] === 'string'
+              ? resultData['mensagem']
+              : resultData['status'] === 'pending_payment'
+                ? 'A pré-marcação foi criada e está pendente de pagamento. A consulta ainda não está confirmada.'
+                : `Consulta confirmada${typeof resultData['consultaId'] === 'string' ? `: ${resultData['consultaId']}` : ''}.`
+            : resultData['code'] === 'PROPOSAL_EXPIRED'
+              ? 'A proposta expirou. Podemos preparar uma nova opção.'
+              : 'Não foi possível confirmar a proposta. Podemos preparar uma nova opção.'
+        await appendMessage(sessionId, tenantSlug, actorKey, lastUserMessage)
+        await appendMessage(sessionId, tenantSlug, actorKey, { role: 'assistant', content: response })
+        await sendWhatsAppReply(from, response)
+        return
+      }
+
+      const state = await invalidatePendingForNewUserTurn(proposalScope, userContent)
+      if (state === 'confirming') {
+        const response = 'A confirmação anterior ainda está a ser processada. Não iniciei outra alteração.'
+        await appendMessage(sessionId, tenantSlug, actorKey, lastUserMessage)
+        await appendMessage(sessionId, tenantSlug, actorKey, { role: 'assistant', content: response })
+        await sendWhatsAppReply(from, response)
+        return
+      }
+    }
 
     // Passos 1–7: assemblar contexto RAG com paridade total face ao Web Chat
     const assembly = await assembleContext(userContent, tenantSlug, config)
@@ -129,7 +237,6 @@ export async function processWhatsAppMessage(
     }
 
     // Guardrail do catálogo operacional (canal-específico: fallback enviado via Twilio)
-    const lastUserMessage: Message = { role: 'user', content: userContent }
     const allMessages: Message[] = [...history, lastUserMessage]
     const hasAgendaTool = config.tools?.includes('agenda') ?? false
     const operationalGuardrail = await evaluateOperationalResponse(tenantSlug, userContent, {
@@ -157,9 +264,27 @@ export async function processWhatsAppMessage(
 
     let generatorResult: Result<AsyncGenerator<ChatChunk>, AppError>
     if (config.agent?.enabled) {
-      generatorResult = await routeMessage(allMessages, finalContext, config, tools, sessionId, detectedLang)
+      generatorResult = await routeMessage(
+        allMessages,
+        finalContext,
+        config,
+        tools,
+        sessionId,
+        detectedLang,
+        actorKey,
+        'whatsapp',
+      )
     } else {
-      generatorResult = await streamChat(allMessages, finalContext, config, tools, sessionId, detectedLang)
+      generatorResult = await streamChat(
+        allMessages,
+        finalContext,
+        config,
+        tools,
+        sessionId,
+        detectedLang,
+        actorKey,
+        'whatsapp',
+      )
     }
 
     if (!generatorResult.ok) {

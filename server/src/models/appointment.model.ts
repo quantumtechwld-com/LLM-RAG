@@ -29,6 +29,10 @@ export interface IAppointmentCommercialSnapshot {
 export interface IAppointment extends Document {
   tenantSlug: string
   slotId: string
+  proposalId?: string
+  proposalSessionId?: string
+  proposalActorKey?: string
+  proposalChannel?: 'web' | 'whatsapp'
   paciente: string
   date: string
   time: string
@@ -86,6 +90,10 @@ const AppointmentSchema = new Schema<IAppointment>(
   {
     tenantSlug: { type: String, required: true, index: true },
     slotId: { type: String, required: true },
+    proposalId: { type: String },
+    proposalSessionId: { type: String },
+    proposalActorKey: { type: String },
+    proposalChannel: { type: String, enum: ['web', 'whatsapp'] },
     paciente: { type: String, required: true },
     date: { type: String, required: true },
     time: { type: String, required: true },
@@ -115,6 +123,14 @@ const AppointmentSchema = new Schema<IAppointment>(
 
 AppointmentSchema.index({ tenantSlug: 1, slotId: 1, status: 1 })
 AppointmentSchema.index({ tenantSlug: 1, date: 1, status: 1 })
+AppointmentSchema.index(
+  { tenantSlug: 1, proposalId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { proposalId: { $exists: true } },
+    name: 'uniq_appointment_proposal_per_tenant',
+  },
+)
 
 AppointmentSchema.index(
   { tenantSlug: 1, slotId: 1 },

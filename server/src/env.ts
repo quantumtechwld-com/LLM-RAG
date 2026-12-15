@@ -32,6 +32,10 @@ export const env = cleanEnv(process.env, {
     docs: 'Twilio WhatsApp-enabled number in E.164 (ex: +351210000000) — no whatsapp: prefix',
   }),
   WHATSAPP_ENABLED: bool({ default: false, docs: 'Enable WhatsApp webhook at POST /webhook/whatsapp/:tenant' }),
+  WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED: bool({
+    default: false,
+    docs: 'Explicitly enable WhatsApp audio transcription through OpenAI after privacy/legal review',
+  }),
   // Twilio Verify — OTP identity verification (patient phone OTP only — see RESEND_API_KEY for admin email OTP)
   TWILIO_VERIFY_SERVICE_SID: str({
     default: '',

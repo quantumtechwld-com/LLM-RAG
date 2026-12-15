@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const mockCreateAppointment = vi.hoisted(() => vi.fn())
+const mockGetAppointmentByProposalId = vi.hoisted(() => vi.fn())
 const mockIsSlotBooked = vi.hoisted(() => vi.fn())
 const mockGetBookedSlotIds = vi.hoisted(() => vi.fn())
 const mockCancelAppointment = vi.hoisted(() => vi.fn())
@@ -18,6 +19,7 @@ const mockGetActiveWaitlistEntriesByPhone = vi.hoisted(() => vi.fn())
 const mockCancelWaitlistEntry = vi.hoisted(() => vi.fn())
 const mockScorePatient = vi.hoisted(() => vi.fn())
 const mockSendReminder = vi.hoisted(() => vi.fn())
+const mockSendPaymentLinkSms = vi.hoisted(() => vi.fn())
 const mockSendWaitlistNotification = vi.hoisted(() => vi.fn())
 const mockSendOtp = vi.hoisted(() => vi.fn())
 const mockVerifyOtp = vi.hoisted(() => vi.fn())
@@ -25,6 +27,7 @@ const mockIsOtpVerified = vi.hoisted(() => vi.fn())
 const mockGetPatientProfile = vi.hoisted(() => vi.fn())
 const mockUpsertPatientProfile = vi.hoisted(() => vi.fn())
 const mockUpdateSessionJourney = vi.hoisted(() => vi.fn())
+const mockGetSessionConsent = vi.hoisted(() => vi.fn())
 const mockQuoteActiveOfferBySelection = vi.hoisted(() => vi.fn())
 const mockConsumeReturnGrantAndCreateAppointment = vi.hoisted(() => vi.fn())
 const MockReturnEligibilityError = vi.hoisted(
@@ -51,6 +54,7 @@ const MockAppointmentSlotConflictError = vi.hoisted(
 vi.mock('../src/repositories/appointment.repository', () => ({
   AppointmentSlotConflictError: MockAppointmentSlotConflictError,
   createAppointment: mockCreateAppointment,
+  getAppointmentByProposalId: mockGetAppointmentByProposalId,
   isSlotBooked: mockIsSlotBooked,
   getBookedSlotIds: mockGetBookedSlotIds,
   cancelAppointment: mockCancelAppointment,
@@ -74,6 +78,7 @@ vi.mock('../src/repositories/waitlist.repository', () => ({
 
 vi.mock('../src/repositories/session.repository', () => ({
   updateSessionJourney: mockUpdateSessionJourney,
+  getSessionConsent: mockGetSessionConsent,
 }))
 
 vi.mock('../src/services/noshow.service', () => ({
@@ -83,6 +88,14 @@ vi.mock('../src/services/noshow.service', () => ({
 vi.mock('../src/services/notification.service', () => ({
   sendReminder: mockSendReminder,
   sendWaitlistNotification: mockSendWaitlistNotification,
+  sendPaymentLinkSms: mockSendPaymentLinkSms,
+}))
+
+const mockCreatePaymentForAppointment = vi.hoisted(() => vi.fn())
+const mockCancelPaymentForAppointment = vi.hoisted(() => vi.fn())
+vi.mock('../src/services/payment/payment.service', () => ({
+  createPaymentForAppointment: mockCreatePaymentForAppointment,
+  cancelPaymentForAppointment: mockCancelPaymentForAppointment,
 }))
 
 const mockGetVerifiedPhoneForSession = vi.hoisted(() => vi.fn())
@@ -150,6 +163,7 @@ vi.mock('../src/logger', () => ({
 }))
 
 import { agendaTool } from '../src/tools/agenda.tool'
+import { AppointmentProposalModel } from '../src/models/appointment-proposal.model'
 import type { ToolCall } from '../src/../../shared/types'
 
 const TENANT = 'test-tenant'
@@ -160,6 +174,8 @@ function call(
   sessionId?: string,
   tenantConfig?: ToolCall['tenantConfig'],
 ): ToolCall {
+  const resolvedSessionId =
+    sessionId ?? (['reservar_consulta', 'confirmar_proposta_consulta', 'invalidar_proposta_consulta'].includes(fn) ? SESSION : undefined)
   const offerSelection = fn === 'reservar_consulta' || fn === 'entrar_na_fila'
     ? { unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo', serviceId: 'first-consultation' }
     : fn === 'buscar_disponibilidade'
@@ -169,14 +185,45 @@ function call(
     function: fn,
     arguments: { ...offerSelection, ...args },
     tenantSlug: TENANT,
-    sessionId,
+    ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
+    actorKey: 'actor-test',
+    channel: 'web',
+    ...(fn === 'confirmar_proposta_consulta'
+      ? {
+          userTurnText: typeof args['confirmacao'] === 'string' ? args['confirmacao'] : '',
+          pendingProposalIdAtTurnStart: typeof args['propostaId'] === 'string' ? args['propostaId'] : '',
+        }
+      : {}),
     ...(tenantConfig ? { tenantConfig } : {}),
   }
 }
 
-beforeEach(() => {
+async function reserveAndConfirm(toolCall: ToolCall): Promise<unknown> {
+  const proposal = await agendaTool.handler(toolCall)
+  if (!proposal || typeof proposal !== 'object') return proposal
+  const proposalId = (proposal as { propostaId?: unknown }).propostaId
+  if (typeof proposalId !== 'string') return proposal
+  return agendaTool.handler({
+    ...toolCall,
+    function: 'confirmar_proposta_consulta',
+    arguments: { propostaId: proposalId, confirmacao: 'sim' },
+    userTurnText: 'sim',
+    pendingProposalIdAtTurnStart: proposalId,
+  })
+}
+
+beforeEach(async () => {
   vi.resetAllMocks()
+  await AppointmentProposalModel.deleteMany({ tenantSlug: TENANT }).exec()
+  mockGetAppointmentByProposalId.mockResolvedValue(null)
+  mockGetSessionConsent.mockResolvedValue(true)
   mockSendReminder.mockResolvedValue(undefined)
+  mockSendPaymentLinkSms.mockResolvedValue(undefined)
+  mockCreatePaymentForAppointment.mockResolvedValue({
+    payment: { expiresAt: new Date(Date.now() + 30 * 60 * 1000) },
+    checkoutUrl: 'https://checkout.example.test/session',
+    instructions: 'Complete o pagamento',
+  })
   mockSendWaitlistNotification.mockResolvedValue(undefined)
   mockMarkNotified.mockResolvedValue(undefined)
   mockUpsertPatientProfile.mockResolvedValue(undefined)
@@ -293,7 +340,7 @@ describe('reservar_consulta', () => {
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: ['Histórico insuficiente — risco base aplicado'] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-123', shortCode: 'appt-123' })
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Ana',
       data: '2026-07-06',
       hora: '09:00',
@@ -311,7 +358,7 @@ describe('reservar_consulta', () => {
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-logged', shortCode: 'appt-logged' })
 
-    await agendaTool.handler(call('reservar_consulta', {
+    await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Paciente Secreto', data: '2026-07-06', hora: '09:00', telefone: '+351912000000',
     }))
 
@@ -327,7 +374,7 @@ describe('reservar_consulta', () => {
     mockScorePatient.mockResolvedValueOnce({ score: 80, risk: 'high', factors: ['Histórico: 3 faltas'] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-456', shortCode: 'appt-456' })
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Carlos',
       data: '2026-07-07',
       hora: '08:00',
@@ -344,7 +391,7 @@ describe('reservar_consulta', () => {
     mockScorePatient.mockResolvedValueOnce({ score: 45, risk: 'medium', factors: ['factor-x'] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-789', shortCode: 'appt-789' })
 
-    await agendaTool.handler(call('reservar_consulta', {
+    await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Diana',
       data: '2026-07-08',
       hora: '10:00',
@@ -356,6 +403,7 @@ describe('reservar_consulta', () => {
   })
 
   it('identifies existing appointments by phone, not by name — warns about a duplicate even when the name differs from the previous booking', async () => {
+    mockGetVerifiedPhoneForSession.mockResolvedValueOnce('+351912000000')
     mockIsSlotBooked.mockResolvedValueOnce(false)
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-999', shortCode: 'appt-999' })
@@ -363,11 +411,11 @@ describe('reservar_consulta', () => {
       { _id: { toString: () => 'appt-old' }, paciente: 'Eduardo Silva', date: '2026-07-06', time: '09:00', status: 'active' },
     ])
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Edu', // nome diferente do usado na marcação anterior com o mesmo telefone
       data: '2026-07-06',
       hora: '09:00',
-      telefone: '+351912000000',
+      telefone: '+351900000001', // O telefone do argumento do LLM nunca é a identidade do utente.
     })) as { sucesso: boolean; aviso_consulta_existente?: { quantidade: number; instrucao_assistente: string } }
 
     expect(result.sucesso).toBe(true)
@@ -377,12 +425,30 @@ describe('reservar_consulta', () => {
     expect(mockGetAppointmentsByPatient).not.toHaveBeenCalled()
   })
 
+  it('ignores a phone number supplied by the LLM when no verified phone is bound to the session', async () => {
+    mockGetVerifiedPhoneForSession.mockResolvedValue(null)
+    const pending = await agendaTool.handler(call('reservar_consulta', {
+      paciente: 'Telefone não verificado',
+      telefone: '+351912000000',
+      data: '2026-07-06',
+      hora: '09:00',
+    })) as { propostaId: string }
+
+    expect(pending.propostaId).toEqual(expect.any(String))
+    const storedProposal = await AppointmentProposalModel.findOne({
+      tenantSlug: TENANT,
+      proposalId: pending.propostaId,
+    }).lean()
+    expect(storedProposal?.telefone).toBeUndefined()
+    expect(mockGetVerifiedPhoneForSession).toHaveBeenCalledWith(TENANT, SESSION)
+  })
+
   it('skips the duplicate-appointment check when no phone is provided (e.g. OTP disabled without telefone) — never identifies by name', async () => {
     mockIsSlotBooked.mockResolvedValueOnce(false)
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-1000', shortCode: 'appt-1000' })
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Sem Telefone',
       data: '2026-07-09',
       hora: '11:00',
@@ -397,7 +463,7 @@ describe('reservar_consulta', () => {
   it('rejects a canonical combination without an active catalog offer', async () => {
     mockQuoteActiveOfferBySelection.mockResolvedValueOnce(null)
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Combinação Inválida',
       data: '2026-07-08',
       hora: '10:00',
@@ -420,7 +486,7 @@ describe('reservar_consulta', () => {
       insurer: null, privatePriceCents: 9500, coverageCents: 0, patientPriceCents: 9500,
     })
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Elegibilidade', data: '2026-07-08', hora: '10:00',
     })) as { error: string }
 
@@ -433,7 +499,8 @@ describe('reservar_consulta', () => {
     mockIsSlotBooked.mockResolvedValueOnce(false)
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockConsumeReturnGrantAndCreateAppointment.mockResolvedValueOnce({ id: 'free-return-1', shortCode: 'free-return-1' })
-    mockQuoteActiveOfferBySelection.mockResolvedValueOnce({
+    mockGetVerifiedPhoneForSession.mockResolvedValue('+351912000000')
+    mockQuoteActiveOfferBySelection.mockResolvedValue({
       offer: {
         id: 'eligible-return', unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo',
         serviceId: 'follow-up', unitName: 'UC Unidade Centro Lisboa', specialtyName: 'Dermatologia',
@@ -443,7 +510,7 @@ describe('reservar_consulta', () => {
       insurer: null, privatePriceCents: 0, coverageCents: 0, patientPriceCents: 0,
     })
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Retorno Elegível', data: '2026-07-08', hora: '10:00', telefone: '+351912000000', serviceId: 'follow-up',
     })) as { sucesso: boolean; consultaId: string }
 
@@ -460,7 +527,8 @@ describe('reservar_consulta', () => {
     mockIsSlotBooked.mockResolvedValueOnce(false)
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockConsumeReturnGrantAndCreateAppointment.mockRejectedValueOnce(new MockReturnEligibilityError())
-    mockQuoteActiveOfferBySelection.mockResolvedValueOnce({
+    mockGetVerifiedPhoneForSession.mockResolvedValue('+351912000000')
+    mockQuoteActiveOfferBySelection.mockResolvedValue({
       offer: {
         id: 'eligible-return', unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo',
         serviceId: 'follow-up', unitName: 'UC Unidade Centro Lisboa', specialtyName: 'Dermatologia',
@@ -470,7 +538,7 @@ describe('reservar_consulta', () => {
       insurer: null, privatePriceCents: 0, coverageCents: 0, patientPriceCents: 0,
     })
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Retorno Recusado', data: '2026-07-08', hora: '10:00', telefone: '+351912000000', serviceId: 'follow-up',
     })) as { error: string }
     expect(result.error).toBe('ELIGIBILITY_REQUIRED')
@@ -482,7 +550,7 @@ describe('reservar_consulta', () => {
     mockIsSlotBooked.mockResolvedValueOnce(false)
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-insurance', shortCode: 'appt-insurance' })
-    mockQuoteActiveOfferBySelection.mockResolvedValueOnce({
+    mockQuoteActiveOfferBySelection.mockResolvedValue({
       offer: {
         id: 'uc-dermatology-miguel-first', unitId: 'uc', specialtyId: 'dermatology',
         professionalId: 'miguel-azevedo', serviceId: 'first-consultation',
@@ -494,7 +562,7 @@ describe('reservar_consulta', () => {
       privatePriceCents: 9500, coverageCents: 6650, patientPriceCents: 2850,
     })
 
-    await agendaTool.handler(call('reservar_consulta', {
+    await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Seguro Parceiro', data: '2026-07-08', hora: '10:00', insurerId: 'vida-plena-premium',
     }))
 
@@ -533,7 +601,7 @@ describe('reservar_consulta', () => {
       patientPriceCents: 9500,
     })
 
-    await agendaTool.handler(
+    await reserveAndConfirm(
       call(
         'reservar_consulta',
         { paciente: 'Paciente BRL', data: '2026-07-08', hora: '10:00' },
@@ -577,13 +645,16 @@ describe('reservar_consulta', () => {
       new MockAppointmentSlotConflictError(TENANT, 'slot-2026-07-06-0900'),
     )
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Pedro',
       data: '2026-07-06',
       hora: '09:00',
     })) as { error: string }
 
-    expect(result.error).toBe('Horário 09:00 em 2026-07-06 já está reservado.')
+    expect(result).toMatchObject({
+      error: 'SLOT_UNAVAILABLE',
+      mensagem: 'Horário 09:00 em 2026-07-06 já está reservado.',
+    })
   })
 
   it('returns an error for a non-existent time slot', async () => {
@@ -605,7 +676,7 @@ describe('reservar_consulta', () => {
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-unit-01', shortCode: 'appt-unit-01' })
 
-    await agendaTool.handler(call('reservar_consulta', {
+    await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Margarida',
       data: '2026-07-08',
       hora: '09:00',
@@ -622,7 +693,7 @@ describe('reservar_consulta', () => {
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-no-unit', shortCode: 'appt-no-unit' })
 
-    await agendaTool.handler(call('reservar_consulta', {
+    await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Bernardo',
       data: '2026-07-08',
       hora: '09:30',
@@ -638,7 +709,7 @@ describe('reservar_consulta', () => {
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-id-visible', shortCode: 'appt-id-visible' })
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Leonor',
       data: '2026-07-09',
       hora: '10:00',
@@ -647,7 +718,7 @@ describe('reservar_consulta', () => {
 
     expect(result.consultaId).toBe('appt-id-visible')
     expect(result.mensagem).toContain('appt-id-visible')
-    expect(result.mensagem).toContain('Unidade Norte')
+    expect(result.mensagem).toContain('UC Unidade Centro Lisboa')
   })
 
   it('returns structured "detalhes" alongside "mensagem" so the final text can be localized (BUG-FIX 2026-07-24)', async () => {
@@ -655,7 +726,7 @@ describe('reservar_consulta', () => {
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-id-detalhes', shortCode: 'appt-id-detalhes' })
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Leonor',
       data: '2026-07-09',
       hora: '10:00',
@@ -667,22 +738,22 @@ describe('reservar_consulta', () => {
       paciente: 'Leonor',
       data: '2026-07-09',
       hora: '10:00',
-      unidade: 'Unidade Norte',
+      unidade: 'UC Unidade Centro Lisboa',
     })
   })
 
-  it('omits "unidade" from "detalhes" when no unidade was provided', async () => {
+  it('uses the canonical catalog unit in confirmation details when no legacy unit was provided', async () => {
     mockIsSlotBooked.mockResolvedValueOnce(false)
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-id-sem-unidade', shortCode: 'appt-id-sem-unidade' })
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Bernardo',
       data: '2026-07-09',
       hora: '11:00',
     })) as { detalhes: { unidade?: string } }
 
-    expect(result.detalhes.unidade).toBeUndefined()
+    expect(result.detalhes.unidade).toBe('UC Unidade Centro Lisboa')
   })
 
   it('persists appointment journey state after a successful booking', async () => {
@@ -692,7 +763,8 @@ describe('reservar_consulta', () => {
     mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-journey-1', shortCode: 'appt-journey-1' })
 
-    await agendaTool.handler(call('reservar_consulta', {
+    mockGetVerifiedPhoneForSession.mockResolvedValue('+351912345678')
+    await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Helena',
       data: '2026-07-10',
       hora: '09:00',
@@ -708,7 +780,7 @@ describe('reservar_consulta', () => {
         currentStage: 'appointment_reserved',
         normalizedPhone: '351912345678',
         isPhoneVerified: true,
-        specialty: 'cardiologia',
+        specialty: 'Dermatologia',
         appointmentReservedAt: expect.any(Date),
       }),
     )
@@ -716,13 +788,13 @@ describe('reservar_consulta', () => {
 
   it('uses the persisted verified phone from the session when telefone is omitted', async () => {
     mockEnv.OTP_ENABLED = true
-    mockGetVerifiedPhoneForSession.mockResolvedValueOnce('+351912345678')
+    mockGetVerifiedPhoneForSession.mockResolvedValue('+351912345678')
     mockIsOtpVerified.mockResolvedValueOnce(true)
     mockIsSlotBooked.mockResolvedValueOnce(false)
     mockScorePatient.mockResolvedValueOnce({ score: 12, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValueOnce({ id: 'appt-session-phone', shortCode: 'appt-session-phone' })
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Ines',
       data: '2026-07-11',
       hora: '10:30',
@@ -1423,9 +1495,357 @@ describe('reservar_consulta — OTP gate (OTP_ENABLED=true)', () => {
 
   beforeEach(() => {
     mockEnv.OTP_ENABLED = true
+    mockGetVerifiedPhoneForSession.mockResolvedValue(PHONE)
     mockIsSlotBooked.mockResolvedValue(false)
     mockScorePatient.mockResolvedValue({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValue({ id: 'appt-otp-001', shortCode: 'appt-otp-001' })
+  })
+
+  describe('reservar_consulta — confirmação explícita pelo paciente', () => {
+    it('requires server-recorded consent before creating a proposal', async () => {
+      mockGetSessionConsent.mockResolvedValueOnce(false)
+
+      const result = await agendaTool.handler(call('reservar_consulta', {
+        paciente: 'Paciente Demonstração',
+        data: '2027-01-11',
+        hora: '09:00',
+      })) as { error?: string }
+
+      expect(result.error).toBe('CONSENT_REQUIRED')
+      expect(mockCreateAppointment).not.toHaveBeenCalled()
+      expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(0)
+    })
+
+    it('rejects shared admin actor keys for patient proposals', async () => {
+      const result = await agendaTool.handler({
+        ...call('reservar_consulta', {
+          paciente: 'Paciente Demonstração',
+          data: '2027-01-11',
+          hora: '09:00',
+        }),
+        actorKey: 'admin:test-tenant:super_admin',
+      }) as { error?: string }
+
+      expect(result.error).toBe('SESSION_BINDING_REQUIRED')
+      expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(0)
+    })
+
+    it('devolve proposta com resumo canónico, sem criar uma consulta', async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2027-01-01T10:00:00.000Z'))
+      mockIsSlotBooked.mockResolvedValueOnce(false)
+      mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+      mockCreateAppointment.mockResolvedValueOnce({ id: 'legacy-appt', shortCode: 'legacy-appt' })
+
+      try {
+        const result = await agendaTool.handler(call('reservar_consulta', {
+          paciente: 'Paciente Demonstração',
+          data: '2027-01-11',
+          hora: '09:00',
+          telefone: '+351912000001',
+        }, SESSION)) as {
+          sucesso: boolean
+          propostaId: string
+          proposta: {
+            resumo: {
+              servico: string
+              profissional: string
+              data: string
+              hora: string
+            }
+            expiresAt: string
+          }
+        }
+
+        expect(result.propostaId).toEqual(expect.any(String))
+        expect(result.proposta.resumo).toEqual({
+          unidade: 'UC Unidade Centro Lisboa',
+          especialidade: 'Dermatologia',
+          servico: 'primeira consulta',
+          profissional: 'Dr Miguel Azevedo',
+          data: '2027-01-11',
+          hora: '09:00',
+        })
+        expect(Date.parse(result.proposta.expiresAt)).toBe(
+          new Date('2027-01-01T10:10:00.000Z').getTime(),
+        )
+        expect(mockCreateAppointment).not.toHaveBeenCalled()
+        expect(mockConsumeReturnGrantAndCreateAppointment).not.toHaveBeenCalled()
+        expect(mockSendReminder).not.toHaveBeenCalled()
+        expect(mockUpsertPatientProfile).not.toHaveBeenCalled()
+        expect(mockUpdateSessionJourney).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('expõe uma confirmação explícita que recebe o ID da proposta, nunca dados de reserva do modelo', async () => {
+      const confirmation = agendaTool.functions.find(
+        (tool) => tool.name === 'confirmar_proposta_consulta',
+      )
+
+      expect(confirmation).toBeDefined()
+      expect(confirmation?.parameters.required).toEqual(
+        expect.arrayContaining(['propostaId', 'confirmacao']),
+      )
+      expect(confirmation?.parameters.properties).toEqual(expect.objectContaining({
+        propostaId: expect.any(Object),
+        confirmacao: expect.any(Object),
+      }))
+      expect(confirmation?.parameters.properties).not.toHaveProperty('telefone')
+    })
+
+    it('consome uma proposta uma única vez perante confirmações concorrentes', async () => {
+      mockIsSlotBooked.mockResolvedValueOnce(false)
+      mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+      mockCreateAppointment.mockResolvedValueOnce({ id: 'legacy-appt', shortCode: 'legacy-appt' })
+
+      const pending = await agendaTool.handler(call('reservar_consulta', {
+        paciente: 'Paciente Demonstração',
+        data: '2027-01-11',
+        hora: '09:00',
+        telefone: '+351912000001',
+      }, SESSION)) as { propostaId?: string }
+      mockCreateAppointment.mockClear()
+
+      const confirmations = await Promise.all([
+        agendaTool.handler(call('confirmar_proposta_consulta', {
+          propostaId: pending.propostaId,
+          confirmacao: 'sim',
+        }, SESSION)),
+        agendaTool.handler(call('confirmar_proposta_consulta', {
+          propostaId: pending.propostaId,
+          confirmacao: 'sim',
+        }, SESSION)),
+      ]) as Array<{ confirmado?: boolean }>
+
+      expect(confirmations.filter((result) => result.confirmado === true)).toHaveLength(1)
+      expect(mockCreateAppointment).toHaveBeenCalledOnce()
+    })
+
+    it('mantém pending_payment e só inicia o fluxo de pagamento depois da confirmação vencedora', async () => {
+      const tenantConfig: NonNullable<ToolCall['tenantConfig']> = {
+        slug: TENANT,
+        persona: { name: 'Bot', systemPrompt: 'test' },
+        llm: { model: 'gpt-4o-mini', temperature: 0, maxTokens: 100 },
+        rag: { topK: 5, namespace: TENANT },
+        ui: { logo: '', primaryColor: '#000000', displayName: 'Bot', locale: 'pt-PT' },
+        payment: {
+          enabled: true,
+          mandatory: true,
+          provider: 'stripe',
+          currency: 'EUR',
+        },
+      }
+
+      const result = await reserveAndConfirm(call('reservar_consulta', {
+        paciente: 'Paciente Demonstração',
+        data: '2027-01-11',
+        hora: '09:00',
+        telefone: '+351900000099',
+      }, SESSION, tenantConfig)) as { sucesso?: boolean; confirmado?: boolean; status?: string }
+
+      expect(result).toMatchObject({ sucesso: true, confirmado: true, status: 'pending_payment' })
+      expect(mockCreateAppointment).toHaveBeenCalledWith(
+        expect.objectContaining({ initialStatus: 'pending_payment' }),
+      )
+      expect(mockCreatePaymentForAppointment).toHaveBeenCalledOnce()
+      expect(mockSendPaymentLinkSms).toHaveBeenCalledOnce()
+      expect(mockSendReminder).not.toHaveBeenCalled()
+    })
+
+    it('revalida o slot e não reserva alternativa quando fica ocupado entre proposta e confirmação', async () => {
+      const pending = await agendaTool.handler(call('reservar_consulta', {
+        paciente: 'Paciente Demonstração',
+        data: '2027-01-11',
+        hora: '09:00',
+      }, SESSION)) as { propostaId?: string }
+      mockCreateAppointment.mockClear()
+      mockIsSlotBooked.mockResolvedValueOnce(true)
+
+      const confirmation = await agendaTool.handler(call('confirmar_proposta_consulta', {
+        propostaId: pending.propostaId,
+        confirmacao: 'sim',
+      }, SESSION)) as { confirmado?: boolean; mensagem?: string }
+
+      expect(confirmation.confirmado).toBe(false)
+      expect(confirmation.mensagem).toContain('já está reservado')
+      expect(mockCreateAppointment).not.toHaveBeenCalled()
+    })
+
+    it('não aceita confirmação quando o turno literal contém ressalva ou mudança', async () => {
+      const pending = await agendaTool.handler(call('reservar_consulta', {
+        paciente: 'Paciente Demonstração',
+        data: '2027-01-11',
+        hora: '09:00',
+      }, SESSION)) as { propostaId?: string }
+      mockCreateAppointment.mockClear()
+
+      const ambiguousCall = {
+        ...call('confirmar_proposta_consulta', {
+          propostaId: pending.propostaId,
+          confirmacao: 'sim',
+        }, SESSION),
+        userTurnText: 'sim, mas prefiro outra hora',
+      }
+      const result = await agendaTool.handler(ambiguousCall) as { confirmado?: boolean; code?: string }
+
+      expect(result).toEqual({ confirmado: false, code: 'CONFIRMATION_NOT_EXPLICIT' })
+      expect(mockCreateAppointment).not.toHaveBeenCalled()
+    })
+
+    it('invalida a seleção anterior antes de criar nova proposta com outra data', async () => {
+      const first = await agendaTool.handler(call('reservar_consulta', {
+        paciente: 'Paciente Demonstração',
+        data: '2027-01-11',
+        hora: '09:00',
+      }, SESSION)) as { propostaId?: string }
+      const second = await agendaTool.handler(call('reservar_consulta', {
+        paciente: 'Paciente Demonstração',
+        data: '2027-01-12',
+        hora: '09:30',
+      }, SESSION)) as { propostaId?: string }
+
+      const oldConfirmation = await agendaTool.handler(call('confirmar_proposta_consulta', {
+        propostaId: first.propostaId,
+        confirmacao: 'sim',
+      }, SESSION)) as { confirmado?: boolean }
+
+      expect(second.propostaId).not.toBe(first.propostaId)
+      expect(oldConfirmation.confirmado).not.toBe(true)
+      expect(mockCreateAppointment).not.toHaveBeenCalled()
+    })
+
+    it('rejeita confirmação de outra sessão ou tenant sem revelar nem consumir a proposta', async () => {
+      mockIsSlotBooked.mockResolvedValueOnce(false)
+      mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+
+      const pending = await agendaTool.handler(call('reservar_consulta', {
+        paciente: 'Paciente Demonstração',
+        data: '2027-01-11',
+        hora: '09:00',
+        telefone: '+351912000001',
+      }, SESSION)) as { propostaId?: string }
+      mockCreateAppointment.mockClear()
+
+      const sessionCall = call('confirmar_proposta_consulta', {
+        propostaId: pending.propostaId,
+        confirmacao: 'sim',
+      }, 'another-session')
+      const tenantCall = {
+        ...call('confirmar_proposta_consulta', {
+          propostaId: pending.propostaId,
+          confirmacao: 'sim',
+        }, SESSION),
+        tenantSlug: 'other-tenant',
+      }
+      const actorCall = {
+        ...call('confirmar_proposta_consulta', {
+          propostaId: pending.propostaId,
+          confirmacao: 'sim',
+        }, SESSION),
+        actorKey: 'different-actor',
+      }
+
+      const results = await Promise.all([
+        agendaTool.handler(sessionCall) as Promise<{ code?: string }>,
+        agendaTool.handler(tenantCall) as Promise<{ code?: string }>,
+        agendaTool.handler(actorCall) as Promise<{ code?: string }>,
+      ])
+
+      expect(results).toEqual([
+        expect.objectContaining({ confirmado: false, code: 'PROPOSAL_NOT_FOUND', error: 'PROPOSAL_NOT_FOUND' }),
+        expect.objectContaining({ confirmado: false, code: 'PROPOSAL_NOT_FOUND', error: 'PROPOSAL_NOT_FOUND' }),
+        expect.objectContaining({ confirmado: false, code: 'PROPOSAL_NOT_FOUND', error: 'PROPOSAL_NOT_FOUND' }),
+      ])
+      expect(mockCreateAppointment).not.toHaveBeenCalled()
+    })
+
+    it('não consome uma proposta expirada após dez minutos', async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2027-01-01T10:00:00.000Z'))
+      mockIsSlotBooked.mockResolvedValueOnce(false)
+      mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+
+      try {
+        const pending = await agendaTool.handler(call('reservar_consulta', {
+          paciente: 'Paciente Demonstração',
+          data: '2027-01-11',
+          hora: '09:00',
+          telefone: '+351912000001',
+        }, SESSION)) as { propostaId?: string }
+        mockCreateAppointment.mockClear()
+        vi.setSystemTime(new Date('2027-01-01T10:10:00.000Z'))
+
+        const result = await agendaTool.handler(call('confirmar_proposta_consulta', {
+          propostaId: pending.propostaId,
+          confirmacao: 'sim',
+        }, SESSION)) as { code?: string }
+
+        expect(result).toMatchObject({
+          confirmado: false,
+          code: 'PROPOSAL_EXPIRED',
+          error: 'PROPOSAL_EXPIRED',
+        })
+        expect(mockCreateAppointment).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it.each(['alterar', 'cancelar'])(
+      'invalida a proposta antiga ao pedir %s',
+      async (motivo) => {
+        mockIsSlotBooked.mockResolvedValueOnce(false)
+        mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+
+        const pending = await agendaTool.handler(call('reservar_consulta', {
+          paciente: 'Paciente Demonstração',
+          data: '2027-01-11',
+          hora: '09:00',
+          telefone: '+351912000001',
+        }, SESSION)) as { propostaId?: string }
+        mockCreateAppointment.mockClear()
+
+        const invalidation = await agendaTool.handler(call('invalidar_proposta_consulta', {
+          propostaId: pending.propostaId,
+          motivo,
+        }, SESSION)) as { invalidada?: boolean }
+        const confirmation = await agendaTool.handler(call('confirmar_proposta_consulta', {
+          propostaId: pending.propostaId,
+          confirmacao: 'sim',
+        }, SESSION)) as { confirmado?: boolean }
+
+        expect(invalidation.invalidada).toBe(true)
+        expect(confirmation.confirmado).not.toBe(true)
+        expect(mockCreateAppointment).not.toHaveBeenCalled()
+      },
+    )
+
+    it('usa o telefone verificado do actor da sessão em vez do telefone fornecido pelo modelo', async () => {
+      mockEnv.OTP_ENABLED = true
+      mockGetVerifiedPhoneForSession.mockResolvedValue('+351912000001')
+      mockIsOtpVerified.mockResolvedValueOnce(true)
+      mockIsSlotBooked.mockResolvedValueOnce(false)
+      mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+
+      const result = await agendaTool.handler(call('reservar_consulta', {
+        paciente: 'Paciente Demonstração',
+        data: '2027-01-11',
+        hora: '09:00',
+        telefone: '+351900000099',
+      }, SESSION))
+
+      const proposalId = (result as { propostaId: string }).propostaId
+      expect(mockIsOtpVerified).toHaveBeenCalledWith(
+        TENANT,
+        SESSION,
+        '+351912000001',
+        '351',
+      )
+      const proposal = await AppointmentProposalModel.findOne({ proposalId }).lean().exec()
+      expect(proposal?.telefone).toBe('+351912000001')
+    })
   })
 
   it('blocks booking and returns OTP_REQUIRED when telefone is missing and session has no verified phone', async () => {
@@ -1496,7 +1916,7 @@ describe('reservar_consulta — OTP gate (OTP_ENABLED=true)', () => {
   it('allows booking when telefone is provided and OTP is verified', async () => {
     mockIsOtpVerified.mockReturnValue(true)
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Jorge Mafra',
       data: SLOT_DATE,
       hora: SLOT_TIME,
@@ -1513,7 +1933,7 @@ describe('reservar_consulta — OTP gate (OTP_ENABLED=true)', () => {
     mockGetVerifiedPhoneForSession.mockReturnValue(PHONE) // session has verified phone
     mockIsOtpVerified.mockReturnValue(true)               // and it's marked verified
 
-    const result = await agendaTool.handler(call('reservar_consulta', {
+    const result = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Jorge Mafra',
       data: SLOT_DATE,
       hora: SLOT_TIME,
@@ -1544,7 +1964,7 @@ describe('reservar_consulta — OTP gate (OTP_ENABLED=true)', () => {
     // In tests, we simulate this by having isOtpVerified return true.
     mockIsOtpVerified.mockReturnValue(true)
 
-    const bookResult = await agendaTool.handler(call('reservar_consulta', {
+    const bookResult = await reserveAndConfirm(call('reservar_consulta', {
       paciente: 'Jorge Mafra',
       data: SLOT_DATE,
       hora: SLOT_TIME,

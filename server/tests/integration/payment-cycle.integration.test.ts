@@ -6,10 +6,16 @@
  * controlável — sem chamadas reais à API Stripe.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { createHash } from 'node:crypto'
 import { AppointmentModel } from '@models/appointment.model'
 import { PaymentModel } from '@models/payment.model'
 import { OperationalCatalogModel } from '@models/operational-catalog.model'
+import { AppointmentProposalModel } from '@models/appointment-proposal.model'
+import { OtpSessionVerificationModel } from '@models/otp-session-verification.model'
+import { SessionModel } from '@models/session.model'
+import { ReturnGrantModel } from '@models/return-grant.model'
 import { agendaTool } from '../../src/tools/agenda.tool'
+import { Types } from 'mongoose'
 import {
   handleWebhook,
   refundPayment,
@@ -26,6 +32,7 @@ const mockVerifySignature = vi.hoisted(() => vi.fn())
 const mockParseWebhookEvent = vi.hoisted(() => vi.fn())
 const mockRefund = vi.hoisted(() => vi.fn())
 const mockSendSmsConfirmation = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockSendPaymentLinkSms = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 
 vi.mock('../../src/services/payment/registry', () => ({
   getPaymentProvider: vi.fn().mockReturnValue({
@@ -39,7 +46,11 @@ vi.mock('../../src/services/payment/registry', () => ({
 
 vi.mock('../../src/services/notification.service', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/services/notification.service')>()
-  return { ...actual, sendManualAppointmentConfirmation: mockSendSmsConfirmation }
+  return {
+    ...actual,
+    sendManualAppointmentConfirmation: mockSendSmsConfirmation,
+    sendPaymentLinkSms: mockSendPaymentLinkSms,
+  }
 })
 
 // env mock — payment.service usa NODE_ENV, PORT e STRIPE_WEBHOOK_SECRET
@@ -84,6 +95,8 @@ const BOOKING_DATE = '2026-09-01' // Tuesday — valid weekday slot
 const BOOKING_TIME = '09:00'
 const PROVIDER_REF = 'cs_test_stub_001'
 const CHECKOUT_URL = 'https://checkout.stripe.com/pay/cs_test_stub_001'
+const SESSION_ID = 'payment-cycle-session'
+const ACTOR_KEY = 'patient:payment-cycle-test'
 
 const paymentConfig: TenantPaymentConfig = {
   enabled: true,
@@ -110,7 +123,34 @@ const tenantConfigNoPayment: TenantConfig = {
 }
 
 function call(fn: string, args: Record<string, unknown> = {}, cfg: TenantConfig = tenantConfigWithPayment): ToolCall {
-  return { function: fn, arguments: args, tenantSlug: TENANT, tenantConfig: cfg }
+  return {
+    function: fn,
+    arguments: args,
+    tenantSlug: TENANT,
+    tenantConfig: cfg,
+    sessionId: SESSION_ID,
+    actorKey: ACTOR_KEY,
+    channel: 'web',
+  }
+}
+
+async function confirmProposal(proposalId: string, cfg: TenantConfig = tenantConfigWithPayment): Promise<unknown> {
+  return agendaTool.handler({
+    ...call('confirmar_proposta_consulta', { propostaId: proposalId, confirmacao: 'sim' }, cfg),
+    userTurnText: 'sim',
+    pendingProposalIdAtTurnStart: proposalId,
+  })
+}
+
+async function reserveAndConfirm(
+  args: Record<string, unknown> = OFFER_ARGS,
+  cfg: TenantConfig = tenantConfigWithPayment,
+): Promise<unknown> {
+  const pending = await agendaTool.handler(call('reservar_consulta', args, cfg))
+  if (!pending || typeof pending !== 'object') return pending
+  const proposalId = (pending as { propostaId?: unknown }).propostaId
+  if (typeof proposalId !== 'string') return pending
+  return confirmProposal(proposalId, cfg)
 }
 
 const OFFER_ARGS = {
@@ -146,13 +186,35 @@ async function seedCatalog(): Promise<void> {
   })
 }
 
+async function seedVerifiedSessionPhone(): Promise<void> {
+  await OtpSessionVerificationModel.create({
+    tenantSlug: TENANT,
+    sessionKey: createHash('sha256').update(SESSION_ID).digest('hex'),
+    normalizedPhone: '351900000099',
+    expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+  })
+}
+
 beforeEach(async () => {
   await Promise.all([
     AppointmentModel.deleteMany({ tenantSlug: TENANT }),
     PaymentModel.deleteMany({ tenantSlug: TENANT }),
+    AppointmentProposalModel.deleteMany({ tenantSlug: TENANT }),
+    OtpSessionVerificationModel.deleteMany({ tenantSlug: TENANT }),
+    SessionModel.deleteMany({ tenantSlug: TENANT }),
+    ReturnGrantModel.deleteMany({ tenantSlug: TENANT }),
     OperationalCatalogModel.deleteMany({ tenantSlug: TENANT }),
   ])
   await seedCatalog()
+  await SessionModel.create({
+    sessionId: SESSION_ID,
+    tenantSlug: TENANT,
+    actorKey: ACTOR_KEY,
+    channel: 'web',
+    consentGiven: true,
+    consentAt: new Date(),
+    messages: [],
+  })
 
   // Default stub behaviour — overridden per test when needed
   mockCreateCheckout.mockResolvedValue({
@@ -162,6 +224,7 @@ beforeEach(async () => {
   } satisfies PaymentCheckoutResult)
   mockVerifySignature.mockReturnValue(true)
   mockRefund.mockResolvedValue({ providerRefundRef: 're_stub_001', status: 'refunded' })
+  mockSendPaymentLinkSms.mockReset().mockResolvedValue(undefined)
 })
 
 afterEach(() => {
@@ -171,10 +234,15 @@ afterEach(() => {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('reservar_consulta com pagamento obrigatório', () => {
-  it('cria appointment em pending_payment e devolve URL curto de checkout', async () => {
-    const result = await agendaTool.handler(call('reservar_consulta', OFFER_ARGS)) as Record<string, unknown>
+  it('cria apenas proposta antes da confirmação e depois devolve dados do checkout', async () => {
+    const pending = await agendaTool.handler(call('reservar_consulta', OFFER_ARGS)) as Record<string, unknown>
+    expect(pending['propostaId']).toEqual(expect.any(String))
+    expect(await AppointmentModel.countDocuments({ tenantSlug: TENANT })).toBe(0)
+    expect(await PaymentModel.countDocuments({ tenantSlug: TENANT })).toBe(0)
 
+    const result = await confirmProposal(pending['propostaId'] as string) as Record<string, unknown>
     expect(result['sucesso']).toBe(true)
+    expect(result['confirmado']).toBe(true)
     expect(result['status']).toBe('pending_payment')
     // URL exibida ao utilizador é o redirect curto (/payments/:tenant/checkout/:shortCode)
     const checkoutUrl = (result['pagamento'] as Record<string, unknown>)['checkoutUrl'] as string
@@ -188,17 +256,125 @@ describe('reservar_consulta com pagamento obrigatório', () => {
     expect(payment?.status).toBe('pending')
     expect(payment?.providerRef).toBe(PROVIDER_REF)
     expect(payment?.amountCents).toBe(5000)
+    const proposalId = pending['propostaId'] as string
+    // Simulate process death after the provider/payment DB write but before proposal finalization.
+    await AppointmentProposalModel.updateOne(
+      { tenantSlug: TENANT, proposalId },
+      {
+        $set: { status: 'confirming', active: true, claimExpiresAt: new Date(0) },
+        $unset: {
+          claimToken: '',
+          appointmentId: '',
+          shortCode: '',
+          appointmentStatus: '',
+          checkoutUrl: '',
+          paymentInstructions: '',
+          paymentExpiryMinutes: '',
+        },
+      },
+    )
+    const retry = await confirmProposal(proposalId) as Record<string, unknown>
+    expect(retry['confirmado']).toBe(true)
+    expect((retry['pagamento'] as Record<string, unknown>)['checkoutUrl']).toBe(checkoutUrl)
+    expect(mockCreateCheckout).toHaveBeenCalledOnce()
   })
 
-  it('cancela o appointment se createCheckout falhar', async () => {
+  it('mantém checkout e slot após falha do SMS e retry reflete pagamento liquidado pelo webhook', async () => {
+    await seedVerifiedSessionPhone()
+    mockSendPaymentLinkSms.mockRejectedValueOnce(new Error('SMS provider unavailable'))
+
+    const pending = await agendaTool.handler(call('reservar_consulta', OFFER_ARGS)) as Record<string, unknown>
+    const proposalId = pending['propostaId']
+    if (typeof proposalId !== 'string') throw new Error('Expected booking proposal')
+
+    const confirmed = await confirmProposal(proposalId) as Record<string, unknown>
+    expect(confirmed['confirmado']).toBe(true)
+    expect(confirmed['status']).toBe('pending_payment')
+    expect(mockSendPaymentLinkSms).toHaveBeenCalledOnce()
+    expect((await AppointmentModel.findOne({ tenantSlug: TENANT }).lean())?.status).toBe('pending_payment')
+    expect((await PaymentModel.findOne({ tenantSlug: TENANT }).lean())?.status).toBe('pending')
+    expect((await AppointmentProposalModel.findOne({ tenantSlug: TENANT, proposalId }).lean())?.status).toBe(
+      'confirmed',
+    )
+
+    mockParseWebhookEvent.mockReturnValue({
+      providerRef: PROVIDER_REF,
+      status: 'paid',
+      rawPayload: {},
+    } satisfies PaymentWebhookEvent)
+    await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
+    expect((await AppointmentModel.findOne({ tenantSlug: TENANT }).lean())?.status).toBe('active')
+    expect((await PaymentModel.findOne({ tenantSlug: TENANT }).lean())?.status).toBe('paid')
+
+    const retry = await confirmProposal(proposalId) as Record<string, unknown>
+    expect(retry['confirmado']).toBe(true)
+    expect(retry['status']).not.toBe('pending_payment')
+    expect(retry['checkoutUrl']).toBeUndefined()
+    expect(retry['pagamento']).toBeUndefined()
+    expect(retry['mensagem']).toContain('Consulta confirmada')
+  })
+
+  describe('retorno gratuito elegível com pagamento obrigatório no tenant', () => {
+    it('cria retorno gratuito activo, consome a grant uma vez e não inicia pagamento', async () => {
+      await OtpSessionVerificationModel.create({
+        tenantSlug: TENANT,
+        sessionKey: createHash('sha256').update(SESSION_ID).digest('hex'),
+        normalizedPhone: '351900000099',
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      })
+      await OperationalCatalogModel.updateOne(
+        { tenantSlug: TENANT, 'offers.id': 'uc-pay-derm-drpay-first' },
+        {
+          $set: {
+            'offers.$.eligibilityRequired': true,
+            'offers.$.returnEligibilityRole': 'eligible_return',
+          },
+        },
+      )
+      await ReturnGrantModel.create({
+        tenantSlug: TENANT,
+        originAppointmentId: new Types.ObjectId(),
+        normalizedPhone: '351900000099',
+        professionalId: 'dr-pay',
+        specialtyId: 'dermatology',
+        attendedAt: new Date(`${BOOKING_DATE}T00:00:00.000Z`),
+        status: 'available',
+      })
+
+      const pending = await agendaTool.handler(call('reservar_consulta', OFFER_ARGS)) as Record<string, unknown>
+      const proposalId = pending['propostaId']
+      expect(typeof proposalId).toBe('string')
+      if (typeof proposalId !== 'string') throw new Error('Expected booking proposal')
+
+      const confirmed = await confirmProposal(proposalId) as Record<string, unknown>
+      const retry = await confirmProposal(proposalId) as Record<string, unknown>
+      expect(confirmed['confirmado']).toBe(true)
+      expect(retry['confirmado']).toBe(true)
+
+      const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
+      expect(appt?.status).toBe('active')
+      expect(appt?.commercialSnapshot?.patientCopaymentCents).toBe(0)
+      expect(await ReturnGrantModel.countDocuments({ tenantSlug: TENANT, status: 'consumed' })).toBe(1)
+      expect(await PaymentModel.countDocuments({ tenantSlug: TENANT })).toBe(0)
+      expect(mockCreateCheckout).not.toHaveBeenCalled()
+    })
+  })
+
+  it('não confirma a proposta quando createCheckout falha e persiste falha idempotente', async () => {
     mockCreateCheckout.mockRejectedValueOnce(new Error('Stripe unavailable'))
 
-    const result = await agendaTool.handler(call('reservar_consulta', OFFER_ARGS)) as Record<string, unknown>
+    const pending = await agendaTool.handler(call('reservar_consulta', OFFER_ARGS)) as Record<string, unknown>
+    const result = await confirmProposal(pending['propostaId'] as string) as Record<string, unknown>
 
     expect(result['error']).toBe('PAYMENT_UNAVAILABLE')
+    expect(result['confirmado']).toBe(false)
 
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
     expect(appt?.status).toBe('cancelled')
+    const failedResult = await confirmProposal(pending['propostaId'] as string) as Record<string, unknown>
+    expect(failedResult['error']).toBe('PAYMENT_UNAVAILABLE')
+    expect(failedResult['confirmado']).toBe(false)
+    expect(mockCreateCheckout).toHaveBeenCalledOnce()
   })
 })
 
@@ -206,7 +382,13 @@ describe('handleWebhook — confirmação de pagamento', () => {
   let appointmentId: string
 
   beforeEach(async () => {
-    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    await OtpSessionVerificationModel.create({
+      tenantSlug: TENANT,
+      sessionKey: createHash('sha256').update(SESSION_ID).digest('hex'),
+      normalizedPhone: '351900000099',
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    })
+    await reserveAndConfirm()
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
     appointmentId = appt!._id.toString()
   })
@@ -288,7 +470,7 @@ describe('handleWebhook — confirmação de pagamento', () => {
 
 describe('refundPayment', () => {
   it('reembolsa um pagamento paid com sucesso', async () => {
-    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    await reserveAndConfirm()
     mockParseWebhookEvent.mockReturnValue({ providerRef: PROVIDER_REF, status: 'paid', rawPayload: {} })
     await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
 
@@ -304,7 +486,7 @@ describe('refundPayment', () => {
   })
 
   it('falha se payment não está paid', async () => {
-    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    await reserveAndConfirm()
 
     await expect(refundPayment(TENANT, PROVIDER_REF, 5000, 'Teste', 'admin')).rejects.toThrow('not in a paid state')
   })
@@ -312,7 +494,7 @@ describe('refundPayment', () => {
 
 describe('expireStalePayments', () => {
   it('cancela appointments cujo prazo de pagamento expirou', async () => {
-    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    await reserveAndConfirm()
 
     // Force expiry by setting expiresAt to the past
     await PaymentModel.updateOne({ tenantSlug: TENANT }, { $set: { expiresAt: new Date(0) } })
@@ -329,7 +511,7 @@ describe('expireStalePayments', () => {
 
 describe('cancelar_consulta com pagamento', () => {
   it('permite cancelar consulta pending_payment — pagamento não foi feito', async () => {
-    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    await reserveAndConfirm()
 
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
     const result = await agendaTool.handler(call('cancelar_consulta', { consultaId: appt!.shortCode })) as Record<string, unknown>
@@ -348,7 +530,7 @@ describe('cancelar_consulta com pagamento', () => {
   })
 
   it('bloqueia cancelamento de consulta active quando tenant tem pagamento', async () => {
-    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    await reserveAndConfirm()
     mockParseWebhookEvent.mockReturnValue({ providerRef: PROVIDER_REF, status: 'paid', rawPayload: {} })
     await handleWebhook(TENANT, 'stub', Buffer.from('body'), {})
 
@@ -364,7 +546,7 @@ describe('cancelar_consulta com pagamento', () => {
 
   it('permite cancelar consulta active quando tenant NÃO tem pagamento', async () => {
     // First book without payment config
-    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS, tenantConfigNoPayment))
+    await reserveAndConfirm(OFFER_ARGS, tenantConfigNoPayment)
 
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
     expect(appt?.status).toBe('active')
@@ -379,7 +561,7 @@ describe('cancelar_consulta com pagamento', () => {
 
 describe('cancelPendingPaymentBooking — libertação imediata ao cancelar no Stripe', () => {
   it('cancela pagamento E appointment imediatamente — slot fica disponível', async () => {
-    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    await reserveAndConfirm()
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
     expect(appt?.status).toBe('pending_payment')
 
@@ -393,7 +575,7 @@ describe('cancelPendingPaymentBooking — libertação imediata ao cancelar no S
   })
 
   it('idempotente — segunda chamada não falha se já cancelado', async () => {
-    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    await reserveAndConfirm()
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
 
     await cancelPendingPaymentBooking(TENANT, appt!._id.toString())
@@ -401,7 +583,7 @@ describe('cancelPendingPaymentBooking — libertação imediata ao cancelar no S
   })
 
   it('não afecta appointment já pago (paid)', async () => {
-    await agendaTool.handler(call('reservar_consulta', OFFER_ARGS))
+    await reserveAndConfirm()
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
 
     // Simular pagamento via webhook

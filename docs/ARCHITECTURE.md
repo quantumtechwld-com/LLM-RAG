@@ -4,6 +4,8 @@ Technical reference for the implemented system.
 For the engine concept and tenant model, see [ENGINE.md](ENGINE.md) and [TENANTS.md](TENANTS.md).
 For security architecture, see [SECURITY.md](SECURITY.md).
 
+> Last updated: 2026-12-15
+
 ---
 
 ## System Purpose
@@ -36,6 +38,8 @@ Demo Engine is a **multi-tenant AI assistant platform**. One running instance se
 │  POST /auth/login|refresh|logout → auth.route.ts               │
 │  GET  /tenant/:slug              → tenant.route.ts             │
 │  POST /chat/:tenant              → authenticate → chat.route   │
+│  POST /chat/:tenant/booking-proposals/:id/confirm              │
+│  POST /chat/:tenant/booking-proposals/:id/invalidate           │
 │  POST /waitlist/:tenant          → authenticate → waitlist.    │
 │  GET  /waitlist/:tenant          → authenticate → waitlist.    │
 │  GET  /admin/:tenant/appointments   → authenticate → admin.    │
@@ -347,6 +351,27 @@ After retrieval, `rag.service.ts` discards any chunk whose similarity score is b
 
 Unique index: `{ sessionId: 1, tenantSlug: 1 }`. Messages are appended with `$push` via `findOneAndUpdate + upsert: true`.
 
+### `AppointmentProposal` model — pending patient booking proposals
+
+A proposal is a short-lived, tenant/session/actor/channel-bound request to book a slot; it is
+not an appointment. `reservar_consulta` stores the proposal only after consent is recorded
+server-side and the selected offer and slot have been checked. The proposal expires after
+**10 minutes** (MongoDB TTL index, with application-level expiry checks).
+
+The scope includes `tenantSlug`, `sessionId`, `actorKey` and `channel` (`web` or `whatsapp`).
+Creating another proposal or changing the requested details invalidates the previous pending
+proposal. Confirmation requires an explicit user action: an unambiguous textual affirmation,
+or the confirm action on the web chat proposal card. The server rechecks the current offer and
+slot at confirmation time. Atomic claims/CAS prevent concurrent confirmations from creating
+duplicate appointments and allow recovery when appointment persistence succeeded before proposal
+finalization.
+
+The web endpoints are `POST /chat/:tenant/booking-proposals/:proposalId/confirm` and
+`POST /chat/:tenant/booking-proposals/:proposalId/invalidate`; WhatsApp uses the supported
+text-confirmation flow. This protocol applies to patient chat, not manual appointment creation
+in Admin. Server-side consent recording is a technical gate; this description does not establish
+legal sufficiency of the consent wording or legal basis.
+
 ### `appointments` collection — scheduled consultations
 
 ```typescript
@@ -465,7 +490,9 @@ interface ToolContract {
 | Function | Description |
 |---|---|
 | `buscar_disponibilidade` | Available slots for a given date (weekdays + Saturday, 08:00–17:30 / 09:00–13:30) |
-| `reservar_consulta` | Books a slot, creates appointment, sends SMS confirmation; resolves display names → canonical IDs |
+| `reservar_consulta` | Validates and stores a short-lived proposal; appointment persistence waits for explicit confirmation |
+| `confirmar_proposta_consulta` | Revalidates the offer and slot, then confirms a patient proposal with idempotent confirmation handling |
+| `invalidar_proposta_consulta` | Invalidates a pending proposal when the patient requests a change or cancellation |
 | `cancelar_consulta` | Cancels a booking, notifies the next waitlist entry |
 | `avaliar_risco_no_show` | Scores a patient 0–100 by no-show history + time factors |
 | `entrar_na_fila` | Adds a patient to the FIFO waitlist with optional date preference (SMS notification) |

@@ -1,7 +1,39 @@
 import { test, expect } from '../fixtures/test'
 import { injectChatToken, setupChatMocks } from '../fixtures/api-mocks'
+import type { Page } from '@playwright/test'
 
 const TENANT = 'cmp'
+
+async function mockBookingProposal(page: Page, proposalId: string, expiresAt?: string): Promise<void> {
+  await page.route(`**/chat/${TENANT}`, (route) =>
+    route.fulfill({
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream',
+        'x-rag-sources': '',
+        'x-session-id': 'session-e2e-booking',
+      },
+      body: [
+        `data: ${JSON.stringify({
+          delta: 'Proposta de marcação: Primeira consulta com Dra. Ana em 2027-01-11 às 09:00.',
+          done: false,
+          proposta: {
+            id: proposalId,
+            resumo: {
+              servico: 'Primeira consulta',
+              profissional: 'Dra. Ana',
+              data: '2027-01-11',
+              hora: '09:00',
+            },
+            ...(expiresAt ? { expiresAt } : {}),
+          },
+        })}`,
+        'data: {"delta":"","done":true}',
+        '',
+      ].join('\n\n'),
+    }),
+  )
+}
 
 /**
  * Chat Page — structural tests
@@ -49,6 +81,202 @@ test.describe('Chat — Página de chat (estrutural)', () => {
     await expect(page.getByText('Olá! Como posso ajudar?')).toBeVisible({ timeout: 5000 })
 
     await expect(page).toHaveScreenshot('chat-with-message.png')
+  })
+
+  test('mostra Confirmar e Alterar associados ao ID da proposta recebida', async ({ page }) => {
+    const proposalId = 'proposal-fixture-01'
+    await mockBookingProposal(page, proposalId)
+    await page.route(`**/chat/${TENANT}/booking-proposals/${proposalId}/confirm`, (route) =>
+      route.fulfill({ status: 200, json: { confirmado: true } }),
+    )
+
+    await page.getByRole('textbox').fill('Quero marcar uma consulta')
+    await page.keyboard.press('Enter')
+
+    await expect(page.getByText('Primeira consulta', { exact: true })).toBeVisible()
+    await expect(page.getByText('Dra. Ana', { exact: true })).toBeVisible()
+    await expect(page.getByText(/11 de janeiro de 2027/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Confirmar' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Alterar' })).toBeVisible()
+    await expect(page.getByRole('status')).toHaveCount(0)
+    const confirmRequestPromise = page.waitForRequest(
+      (request) =>
+        request.url().includes(`/booking-proposals/${proposalId}/confirm`) &&
+        request.method() === 'POST',
+    )
+    await page.getByRole('button', { name: 'Confirmar' }).click()
+
+    const confirmRequest = await confirmRequestPromise
+    expect(confirmRequest.postDataJSON()).toMatchObject({
+      sessionId: 'session-e2e-booking',
+    })
+    await expect(page.getByRole('status')).toHaveText('A marcação foi confirmada pela clínica.')
+    await expect(page.getByRole('button', { name: 'Confirmar' })).toHaveCount(0)
+  })
+
+  test('bloqueia confirmações simultâneas da mesma proposta', async ({ page }) => {
+    const proposalId = 'proposal-double-click'
+    await mockBookingProposal(page, proposalId)
+    let finishConfirmation: () => void = () => undefined
+    const confirmationGate = new Promise<void>((resolve) => {
+      finishConfirmation = resolve
+    })
+    let confirmationRequests = 0
+    await page.route(`**/chat/${TENANT}/booking-proposals/${proposalId}/confirm`, async (route) => {
+      confirmationRequests += 1
+      await confirmationGate
+      await route.fulfill({ status: 200, json: { confirmado: true } })
+    })
+
+    await page.getByRole('textbox').fill('Quero marcar uma consulta')
+    await page.keyboard.press('Enter')
+    const confirmButton = page.getByRole('button', { name: 'Confirmar' })
+    await expect(confirmButton).toBeVisible()
+    await confirmButton.evaluate((element: HTMLButtonElement) => {
+      element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    await expect.poll(() => confirmationRequests).toBe(1)
+    await expect(page.getByRole('region').getByRole('button').first()).toBeDisabled()
+    finishConfirmation()
+    await expect(page.getByRole('status')).toHaveText('A marcação foi confirmada pela clínica.')
+  })
+
+  test('apresenta checkout pendente por CTA seguro e não redirecciona automaticamente', async ({ page }) => {
+    const proposalId = 'proposal-payment'
+    const checkoutUrl = new URL(`/payments/${TENANT}/checkout/ABCDEFG`, page.url()).href
+    await mockBookingProposal(page, proposalId)
+    await page.route(`**/chat/${TENANT}/booking-proposals/${proposalId}/confirm`, (route) =>
+      route.fulfill({
+        status: 200,
+        json: {
+          confirmado: true,
+          status: 'pending_payment',
+          consultaId: 'appointment-123',
+          checkoutUrl,
+          instructions: 'Conclua o pagamento para confirmar a consulta.',
+          expiryMinutes: 20,
+        },
+      }),
+    )
+
+    const chatUrl = page.url()
+    await page.getByRole('textbox').fill('Quero marcar uma consulta')
+    await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: 'Confirmar' }).click()
+
+    await expect(page.getByText('Pré-marcação criada — pagamento pendente')).toBeVisible()
+    await expect(page.getByText('Conclua o pagamento para confirmar a consulta.')).toBeVisible()
+    await expect(page.getByText('O link de pagamento expira em 20 minutos.')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Continuar para pagamento' })).toHaveAttribute(
+      'href',
+      checkoutUrl,
+    )
+    await expect(page).toHaveURL(chatUrl)
+    await expect(page.getByText('A marcação foi confirmada pela clínica.')).toHaveCount(0)
+  })
+
+  test('não expõe checkout externo ou inválido como link navegável', async ({ page }) => {
+    const proposalId = 'proposal-unsafe-payment'
+    await mockBookingProposal(page, proposalId)
+    await page.route(`**/chat/${TENANT}/booking-proposals/${proposalId}/confirm`, (route) =>
+      route.fulfill({
+        status: 200,
+        json: {
+          confirmado: true,
+          status: 'pending_payment',
+          consultaId: 'appointment-unsafe',
+          checkoutUrl: 'https://checkout.attacker.example/session',
+          instructions: 'Contacte a clínica para concluir o pagamento.',
+          expiryMinutes: 15,
+        },
+      }),
+    )
+
+    await page.getByRole('textbox').fill('Quero marcar uma consulta')
+    await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: 'Confirmar' }).click()
+
+    await expect(page.getByRole('alert')).toHaveText(
+      'Não foi possível validar um link de pagamento seguro. Contacte a clínica para concluir o pagamento.',
+    )
+    await expect(page.getByRole('link', { name: 'Continuar para pagamento' })).toHaveCount(0)
+    await expect(page).toHaveURL(/\/cmp$/)
+  })
+
+  test('Alterar invalida a proposta específica antes de continuar a conversa', async ({ page }) => {
+    const proposalId = 'proposal-fixture-02'
+    await mockBookingProposal(page, proposalId)
+    let finishInvalidation: () => void = () => undefined
+    const invalidationGate = new Promise<void>((resolve) => {
+      finishInvalidation = resolve
+    })
+    await page.route(`**/chat/${TENANT}/booking-proposals/${proposalId}/invalidate`, async (route) => {
+      await invalidationGate
+      await route.fulfill({ status: 200, json: { invalidada: true } })
+    })
+
+    let chatRequests = 0
+    page.on('request', (request) => {
+      if (request.url().endsWith(`/chat/${TENANT}`) && request.method() === 'POST') chatRequests += 1
+    })
+    await page.getByRole('textbox').fill('Quero marcar uma consulta')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: 'Alterar' })).toBeVisible({ timeout: 5000 })
+    const invalidateRequestPromise = page.waitForRequest(
+      (request) =>
+        request.url().includes(`/booking-proposals/${proposalId}/invalidate`) &&
+        request.method() === 'POST',
+    )
+    await page.getByRole('button', { name: 'Alterar' }).click()
+
+    const invalidateRequest = await invalidateRequestPromise
+    expect(invalidateRequest.postDataJSON()).toMatchObject({
+      sessionId: 'session-e2e-booking',
+      motivo: 'alterar',
+    })
+    const textarea = page.getByRole('textbox')
+    await textarea.fill('Prefiro outro horário')
+    await expect(page.getByRole('button', { name: 'Enviar mensagem' })).toBeDisabled()
+    await page.keyboard.press('Enter')
+    expect(chatRequests).toBe(1)
+    finishInvalidation()
+    await expect(page.getByRole('button', { name: 'Alterar' })).toHaveCount(0)
+    await page.keyboard.press('Enter')
+    await expect.poll(() => chatRequests).toBe(2)
+  })
+
+  test('trata proposta expirada e horário indisponível sem confirmar pelo texto do assistente', async ({ page }) => {
+    const expiredId = 'proposal-expired'
+    await mockBookingProposal(page, expiredId)
+    await page.route(`**/chat/${TENANT}/booking-proposals/${expiredId}/confirm`, (route) =>
+      route.fulfill({
+        status: 410,
+        json: { error: { code: 'PROPOSAL_EXPIRED', message: 'Expired' } },
+      }),
+    )
+    await page.getByRole('textbox').fill('Quero marcar uma consulta')
+    await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: 'Confirmar' }).click()
+    await expect(page.getByRole('alert')).toHaveText(
+      'Esta proposta expirou. Peça uma nova opção para continuar.',
+    )
+    await expect(page.getByRole('status')).toHaveCount(0)
+
+    await page.getByRole('textbox').fill('Quero tentar outra hora')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: 'Confirmar' })).toBeVisible()
+    await page.route(`**/chat/${TENANT}/booking-proposals/${expiredId}/confirm`, (route) =>
+      route.fulfill({
+        status: 409,
+        json: { error: { code: 'SLOT_UNAVAILABLE', message: 'Slot unavailable' } },
+      }),
+    )
+    await page.getByRole('button', { name: 'Confirmar' }).click()
+    await expect(page.getByRole('alert')).toHaveText(
+      'Este horário já não está disponível. Peça uma nova opção.',
+    )
   })
 
   test('botões de feedback 👍/👎 aparecem após resposta', async ({ page }) => {

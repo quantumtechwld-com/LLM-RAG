@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="last-updated" content="2026-12-15" />
   <title>Demo Engine — Apresentação</title>
   <style>
     :root {
@@ -735,9 +736,11 @@
           <div class="flow-arrow">↓</div>
           <div class="flow-step"><div class="flow-num">4</div><div><h4>Verificação OTP por SMS</h4><p>Pede número de telemóvel com indicativo (+351). Obrigatório para confirmação. Código enviado por SMS via Twilio Verify.</p></div></div>
           <div class="flow-arrow">↓</div>
-          <div class="flow-step"><div class="flow-num">5</div><div><h4><code>reservar_consulta</code></h4><p>Tool call com paciente, data, hora e <code>telefone</code> → cria appointment no MongoDB + <code>sendReminder()</code>.</p></div></div>
+          <div class="flow-step"><div class="flow-num">5</div><div><h4>Apresenta a proposta</h4><p><code>reservar_consulta</code> valida os dados e o slot e apresenta uma proposta; ainda não cria appointment.</p></div></div>
           <div class="flow-arrow">↓</div>
-          <div class="flow-step"><div class="flow-num">6</div><div><h4>Confirma ID ao utente</h4><p>Ana exibe o ID da consulta para eventuais cancelamentos futuros.</p></div></div>
+          <div class="flow-step"><div class="flow-num">6</div><div><h4>Confirmação explícita</h4><p>O utente confirma a proposta por uma afirmação textual inequívoca ou pela acção Confirmar na interface web.</p></div></div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-step"><div class="flow-num">7</div><div><h4>Cria a consulta</h4><p>O servidor revalida o slot, persiste a consulta e apresenta o ID após confirmação bem-sucedida.</p></div></div>
         </div>
       </div>
       <div>

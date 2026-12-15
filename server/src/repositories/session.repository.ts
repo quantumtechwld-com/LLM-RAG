@@ -35,6 +35,59 @@ export interface SessionActorBinding {
   actorKey: string
 }
 
+export async function getSessionConsent(
+  sessionId: string,
+  tenantSlug: string,
+  actorKey: string,
+): Promise<boolean> {
+  const session = await SessionModel.findOne({ sessionId, tenantSlug, actorKey })
+    .select({ consentGiven: 1, _id: 0 })
+    .lean()
+    .exec()
+  return session?.consentGiven === true
+}
+
+export async function recordSessionConsent(input: {
+  sessionId: string
+  tenantSlug: string
+  actorKey: string
+  channel: 'web' | 'whatsapp'
+}): Promise<'created' | 'updated' | 'conflict'> {
+  const existing = await SessionModel.findOne({
+    sessionId: input.sessionId,
+    tenantSlug: input.tenantSlug,
+  })
+    .select({ actorKey: 1, consentGiven: 1, _id: 0 })
+    .lean()
+    .exec()
+  if (existing && existing.actorKey !== input.actorKey) return 'conflict'
+  if (existing?.consentGiven === true) return 'updated'
+
+  try {
+    await SessionModel.findOneAndUpdate(
+      { sessionId: input.sessionId, tenantSlug: input.tenantSlug, actorKey: input.actorKey },
+      {
+        $set: { consentGiven: true, consentAt: new Date(), channel: input.channel },
+        $setOnInsert: {
+          sessionId: input.sessionId,
+          tenantSlug: input.tenantSlug,
+          actorKey: input.actorKey,
+          messages: [],
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    )
+      .select({ _id: 1 })
+      .exec()
+  } catch (error) {
+    if (error && typeof error === 'object' && (error as { code?: number }).code === 11000) {
+      return 'conflict'
+    }
+    throw error
+  }
+  return existing ? 'updated' : 'created'
+}
+
 export interface SessionJourneyState {
   currentStage: SessionJourneyStage
   normalizedPhone?: string

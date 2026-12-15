@@ -36,6 +36,8 @@ export async function routeMessage(
   tools: ToolContract[] | undefined,
   sessionId?: string,
   detectedLanguage?: DetectedLanguage,
+  actorKey?: string,
+  channel?: 'web' | 'whatsapp',
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const agentConfig = config.agent
 
@@ -55,7 +57,7 @@ export async function routeMessage(
       { event: 'agent-router.triage.error', err },
       'Triage failed — falling back to direct chat',
     )
-    return streamChat(compressed, context, config, tools, sessionId, detectedLanguage)
+    return streamChat(compressed, context, config, tools, sessionId, detectedLanguage, actorKey, channel)
   }
 
   // 2b. Sessão com fluxo de identidade/marcação em curso — não confiar cegamente na
@@ -121,6 +123,8 @@ export async function routeMessage(
       classification.intent,
       sessionId,
       detectedLanguage,
+      actorKey,
+      channel,
     )
   }
 

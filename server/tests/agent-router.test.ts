@@ -88,7 +88,17 @@ describe('routeMessage — intent routing', () => {
   it('passes the classified intent to the specialist agent', async () => {
     mockClassifyIntent.mockResolvedValueOnce({ intent: 'scheduling', confidence: 0.9, reasoning: 'booking' })
     await routeMessage(MESSAGES, CONTEXT, BASE_CONFIG, undefined)
-    expect(mockHandleScheduling).toHaveBeenCalledWith(MESSAGES, CONTEXT, BASE_CONFIG, undefined, 'scheduling', undefined, undefined)
+    expect(mockHandleScheduling).toHaveBeenCalledWith(
+      MESSAGES,
+      CONTEXT,
+      BASE_CONFIG,
+      undefined,
+      'scheduling',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    )
   })
 })
 

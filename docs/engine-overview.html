@@ -840,7 +840,7 @@ data: {"delta":"","done":true}</pre>
       <thead><tr><th>Função OpenAI</th><th>O que faz</th></tr></thead>
       <tbody>
         <tr><td><code>buscar_disponibilidade</code></td><td>Lista slots livres para uma data (dias úteis, 08:00–17:30, intervalos de 30 min, janela de 14 dias)</td></tr>
-        <tr><td><code>reservar_consulta</code></td><td>Reserva um slot, cria documento de appointment, envia confirmação SMS</td></tr>
+        <tr><td><code>reservar_consulta</code></td><td>Valida e apresenta uma proposta; só cria appointment após confirmação explícita do paciente</td></tr>
         <tr><td><code>cancelar_consulta</code></td><td>Cancela reserva, notifica automaticamente o próximo da lista de espera</td></tr>
         <tr><td><code>avaliar_risco_no_show</code></td><td>Scoring 0–100 por histórico do paciente (no-shows, cancelamentos, hora da consulta)</td></tr>
         <tr><td><code>entrar_na_fila</code></td><td>Adiciona paciente à lista de espera FIFO com preferência de data opcional</td></tr>
@@ -1183,7 +1183,7 @@ data: {"delta":"","done":true}</code></pre>
 </main>
 
 <footer style="text-align:center;padding:1.5rem 2rem;font-size:12px;color:var(--text-l);border-top:1px solid var(--border)">
-  Demo Engine &nbsp;·&nbsp; Última actualização: 2026-07-14
+  Demo Engine &nbsp;·&nbsp; Última actualização: 2026-12-15
 </footer>
 
 <script>

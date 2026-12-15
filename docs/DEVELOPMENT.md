@@ -3,6 +3,8 @@
 Guide for continuing development. Covers architectural rules, the local development workflow, and feature history.  
 For feature inventory, see [FEATURES.md](FEATURES.md). For tenant config, see [TENANTS.md](TENANTS.md).
 
+> Last updated: 2026-12-15
+
 ---
 
 ## Context
@@ -56,7 +58,7 @@ Every contributor must respect these invariants. They are enforced by TypeScript
 | `services/llm.service.ts` | `streamChat()` — OpenAI streaming + tool call accumulation (depth ≤ 5) |
 | `repositories/chunk.repository.ts` | `saveChunk()`, `findSimilarChunks()` — dual-path (Atlas / in-memory) |
 | `repositories/session.repository.ts` | `getHistory()`, `appendMessage()` — upsert pattern |
-| `routes/chat.route.ts` | `POST /chat/:tenant` — full RAG + LLM + SSE stream |
+| `routes/chat.route.ts` | `POST /chat/:tenant` — full RAG + LLM + SSE stream; proposal confirmation/invalidation endpoints |
 | `routes/tenant.route.ts` | `GET /tenant/:slug` — public UI config only |
 | `scripts/ingest.ts` | CLI: ingest a single text file into a tenant namespace |
 | `scripts/ingest-docs.ts` | CLI: ingest all `.md`/`.txt` from `configs/<slug>/docs/` |
@@ -66,10 +68,12 @@ Every contributor must respect these invariants. They are enforced by TypeScript
 
 | File | Purpose |
 |---|---|
-| `tools/agenda.tool.ts` | 12-function ToolContract: buscar, reservar, cancelar, noshow, fila, OTP, listar opções, calcular data, consultar fila, cancelar fila |
+| `tools/agenda.tool.ts` | Agenda ToolContract: slots, booking proposals and confirmation, cancellation, no-show, waitlist and OTP |
 | `tools/registry.ts` | `getTools(names[])` — lookup table name → ToolContract |
 | `models/appointment.model.ts` | Mongoose schema for scheduled appointments |
 | `repositories/appointment.repository.ts` | CRUD: create, query by slot/date/patient, cancel; `listAppointments(tenant, filters)`, `updateAppointmentStatus(id, tenant, status)` |
+| `models/appointment-proposal.model.ts` | Short-lived patient booking proposal, scoped to tenant/session/actor/channel |
+| `repositories/appointment-proposal.repository.ts` + `services/appointment-proposal.service.ts` | Proposal TTL, invalidation, atomic confirmation claim and recovery |
 | `models/waitlist.model.ts` | Mongoose schema for the FIFO wait queue |
 | `repositories/waitlist.repository.ts` | `addToWaitlist()`, `getNextInQueue()`, `markNotified()` |
 | `routes/waitlist.route.ts` | `POST /waitlist/:tenant` + `GET /waitlist/:tenant` |
@@ -109,7 +113,7 @@ All intent strings, prompts, and persona overlays are fully configurable per ten
 
 Admin page is accessible at `http://localhost:5173/<tenant>/admin`. Authentication follows the same per-tenant `secretHash` opt-in as all other protected routes. In local dev/test, tenants without `secretHash` remain accessible for compatibility; in production they are blocked until explicitly configured.
 
-**`specialistOverlays.scheduling`** in the CMP config injects a multi-step protocol into the scheduling agent's system prompt: OTP identity verification (`enviar_otp` / `verificar_otp`), cross-session profile lookup, slot search (`buscar_disponibilidade`), booking (`reservar_consulta` with `unidade` + `telefone`), and SMS confirmation. The overlay is fully configurable per tenant via `config.agent.specialistOverlays`.
+**`specialistOverlays.scheduling`** in the CMP config injects a multi-step protocol into the scheduling agent's system prompt: OTP identity verification (`enviar_otp` / `verificar_otp`), cross-session profile lookup, slot search (`buscar_disponibilidade`), and a booking proposal (`reservar_consulta` with `unidade` + `telefone`). The server persists the appointment only after explicit patient confirmation and revalidates the slot; subsequent notifications depend on the configured flow. The overlay is fully configurable per tenant via `config.agent.specialistOverlays`.
 
 ### P3 — MongoDB Atlas `$vectorSearch`
 
