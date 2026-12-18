@@ -78,10 +78,12 @@ function formatCurrency(cents: number, currency: string, locale: string): string
   return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(cents / 100)
 }
 
-async function getCurrencyAndLocale(tenantSlug: string): Promise<{ currency: string; locale: string }> {
+async function getCurrencyAndLocale(
+  tenantSlug: string,
+): Promise<{ currency: string; locale: string }> {
   const tenant = await getTenant(tenantSlug)
   if (!tenant.ok) throw tenant.error
-  const currency = tenant.value.payment?.currency ?? 'EUR'
+  const currency = (tenant.value.payment?.currency ?? 'EUR').trim().toUpperCase()
   if (!SUPPORTED_CURRENCIES.has(currency)) {
     throw new AppError(
       ErrorCode.TENANT_CONFIG_INVALID,
@@ -247,8 +249,8 @@ export async function evaluateOperationalResponse(
   let insuranceFact = 'Nenhum seguro foi confirmado para este pedido.'
   if (requestedInsurance) {
     insuranceFact = insurer
-    ? `Seguro parceiro confirmado: ${insuredQuote.insurer?.insurerName}; valor a pagar: ${formatPrice(insuredQuote.patientPriceCents)}.`
-    : `O seguro indicado não é parceiro registado; aplica-se pagamento particular de ${formatPrice(insuredQuote.privatePriceCents)}.`
+      ? `Seguro parceiro confirmado: ${insuredQuote.insurer?.insurerName}; valor a pagar: ${formatPrice(insuredQuote.patientPriceCents)}.`
+      : `O seguro indicado não é parceiro registado; aplica-se pagamento particular de ${formatPrice(insuredQuote.privatePriceCents)}.`
   }
 
   return {
@@ -443,9 +445,7 @@ function assertActiveOfferReferences(
   input: Pick<OfferManagementInput, 'unitId' | 'specialtyId' | 'professionalId' | 'serviceId'>,
 ): void {
   const unit = catalog.units.find((item) => item.id === input.unitId && item.active)
-  const specialty = catalog.specialties.find(
-    (item) => item.id === input.specialtyId && item.active,
-  )
+  const specialty = catalog.specialties.find((item) => item.id === input.specialtyId && item.active)
   const professional = catalog.professionals.find(
     (item) =>
       item.id === input.professionalId &&
@@ -553,9 +553,7 @@ export async function updateOperationalOfferDetails(
     )
   }
   const cancelledWaitlistEntries =
-    changes.active === false
-      ? await cancelWaitlistEntriesForOffer(tenantSlug, offerId)
-      : 0
+    changes.active === false ? await cancelWaitlistEntriesForOffer(tenantSlug, offerId) : 0
   return { offer: updated, cancelledWaitlistEntries }
 }
 

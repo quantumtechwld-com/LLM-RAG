@@ -72,6 +72,16 @@ describe('apiFetch — sem token armazenado (scope admin)', () => {
     const headers = mockFetch.mock.calls[0]?.[1]?.headers as Record<string, string>
     expect(headers?.['Authorization']).toBeUndefined()
   })
+
+  it('desativa o cache HTTP para pedidos administrativos', async () => {
+    const mockFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('{}', { status: 200 }),
+    )
+
+    await apiFetch(TENANT, URL, 'admin')
+
+    expect(mockFetch.mock.calls[0]?.[1]?.cache).toBe('no-store')
+  })
 })
 
 // ─── Requests com token armazenado ───────────────────────────────────────────

@@ -39,6 +39,18 @@ describe('GET /health', () => {
   })
 })
 
+describe('dynamic API cache policy', () => {
+  it('never returns 304 for a knowledge API request with If-None-Match', async () => {
+    const res = await request(app)
+      .get('/knowledge/cmp/catalog/professionals')
+      .set('If-None-Match', '"stale-client-etag"')
+
+    expect(res.status).toBe(200)
+    expect(res.headers.etag).toBeUndefined()
+    expect(res.headers['cache-control']).toContain('no-store')
+  })
+})
+
 describe('404 handler', () => {
   it('returns JSON 404 for unknown GET route', async () => {
     const res = await request(app).get('/rota-que-nao-existe')

@@ -163,6 +163,20 @@ describe('operational catalog', () => {
     }
   })
 
+  it('normalizes catalog currency whitespace and casing', async () => {
+    const config: TenantConfig = {
+      slug: TENANT,
+      persona: { name: 'Bot', systemPrompt: 'test' },
+      llm: { model: 'gpt-4o-mini', temperature: 0, maxTokens: 100 },
+      rag: { topK: 5, namespace: TENANT },
+      ui: { logo: '', primaryColor: '#000000', displayName: 'Bot', locale: 'pt-PT' },
+      payment: { enabled: false, provider: 'stripe', currency: ' eur ' },
+    }
+    vi.mocked(getTenant).mockResolvedValue(ok(config))
+
+    await expect(listManagedOffers(TENANT)).resolves.toMatchObject({ currency: 'EUR' })
+  })
+
   it('surfaces an unavailable tenant config instead of silently formatting prices as EUR', async () => {
     vi.mocked(getTenant).mockResolvedValue(
       err(new AppError(ErrorCode.TENANT_CONFIG_INVALID, 'config missing', 500)),

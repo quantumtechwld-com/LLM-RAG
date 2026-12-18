@@ -128,6 +128,9 @@ export function createApp(): express.Application {
 
   // Trust first proxy (Nginx) — required for express-rate-limit with X-Forwarded-For
   app.set('trust proxy', 1)
+  // API responses are tenant-scoped and may contain changing operational/admin state.
+  // Disable Express validators so authenticated API reads cannot turn into 304 responses.
+  app.disable('etag')
 
   app.use(helmet(getHelmetOptions(env.NODE_ENV)))
   app.use(cors({ origin: env.CORS_ORIGIN }))
@@ -157,6 +160,22 @@ export function createApp(): express.Application {
       },
     }),
   )
+
+  // Never cache authenticated Admin/Knowledge responses or the Google OAuth callback.
+  // This must run before authentication and route handlers so error responses receive the
+  // same policy as successful JSON responses.
+  app.use((req, res, next) => {
+    if (
+      req.path.startsWith('/admin/') ||
+      req.path.startsWith('/knowledge/') ||
+      req.path.startsWith('/integrations/')
+    ) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
+      res.setHeader('Pragma', 'no-cache')
+      res.setHeader('Expires', '0')
+    }
+    next()
+  })
 
   app.get('/health', generalLimiter, (_req, res) => {
     const dbState = mongoose.connection.readyState // 0=disconnected 1=connected 2=connecting 3=disconnecting

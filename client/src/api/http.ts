@@ -38,8 +38,9 @@ export async function apiFetch(
   const headers: Record<string, string> = token
     ? { Authorization: `Bearer ${token}`, ...baseHeaders }
     : { ...baseHeaders }
+  const fetchOptions: RequestInit = scope === 'admin' ? { ...options, cache: 'no-store' } : options
 
-  const res = await fetch(url, { ...options, headers })
+  const res = await fetch(url, { ...fetchOptions, headers })
 
   if (res.status === 401) {
     // Token rejected (expired or invalid) — evict and retry once
@@ -52,7 +53,7 @@ export async function apiFetch(
           Authorization: `Bearer ${newToken}`,
           ...baseHeaders,
         }
-        return fetch(url, { ...options, headers: retryHeaders })
+        return fetch(url, { ...fetchOptions, headers: retryHeaders })
       }
     } else {
       const refreshedToken = await refreshAdminSession(tenant)
@@ -61,7 +62,7 @@ export async function apiFetch(
           Authorization: `Bearer ${refreshedToken}`,
           ...baseHeaders,
         }
-        return fetch(url, { ...options, headers: retryHeaders })
+        return fetch(url, { ...fetchOptions, headers: retryHeaders })
       }
       window.dispatchEvent(new CustomEvent(ADMIN_SESSION_EXPIRED_EVENT, { detail: { tenant } }))
     }
