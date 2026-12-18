@@ -2,9 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [master, main, develop]
   pull_request:
-    branches: [main, develop]
+    branches: [master, main, develop]
+
+env:
+  RELEASE_SHA: ${{ github.sha }}
 
 jobs:
   quality:
@@ -14,16 +17,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate release SHA
+        shell: bash
+        run: test "$RELEASE_SHA" = "$GITHUB_SHA"
+
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '20.20.2'
           cache: 'npm'
-          cache-dependency-path: server/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+            client/package-lock.json
+
+      - name: Install root dependencies
+        run: npm ci --ignore-scripts
 
       - name: Install server dependencies
         working-directory: server
-        run: npm ci
+        run: npm ci --include=dev --ignore-scripts
+
+      - name: Install client dependencies
+        working-directory: client
+        run: npm ci --include=dev --ignore-scripts
 
       - name: Lint
         working-directory: server
@@ -36,6 +53,39 @@ jobs:
       - name: Run tests with coverage
         working-directory: server
         run: npm run test:coverage
+
+      - name: Client lint
+        working-directory: client
+        run: npm run lint
+
+      - name: Client type check
+        working-directory: client
+        run: npm run typecheck
+
+      - name: Client tests
+        working-directory: client
+        run: npm test -- --run
+
+      - name: Server production audit
+        working-directory: server
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Server build
+        working-directory: server
+        run: npm run build
+
+      - name: Client build
+        working-directory: client
+        run: npm run build
+
+      - name: E2E type check
+        run: npm run typecheck:e2e
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Structural E2E
+        run: npm run e2e
 
   secrets-scan:
     name: Secrets Scan

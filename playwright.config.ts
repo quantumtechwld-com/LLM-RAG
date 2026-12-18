@@ -27,6 +27,15 @@ export default defineConfig({
 
   },
 
+  webServer: {
+    command: 'npm run dev --prefix client -- --host 127.0.0.1',
+    url: 'http://127.0.0.1:5173',
+    // Reuse the Docker-served client for smoke; start Vite only when structural
+    // tests run without an existing server (including CI).
+    reuseExistingServer: true,
+    timeout: 120_000,
+  },
+
   snapshotDir: './e2e/snapshots',
   snapshotPathTemplate: '{snapshotDir}/{testFilePath}/{arg}{ext}',
 
