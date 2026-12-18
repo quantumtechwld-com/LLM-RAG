@@ -19,9 +19,13 @@ function createProcessor(
   transcribe: (audio: Buffer, contentType: string) => Promise<string> = vi
     .fn()
     .mockResolvedValue('transcrição fictícia'),
+  lookupMedia: Parameters<typeof createTwilioAudioProcessor>[0]['lookup'] = vi
+    .fn()
+    .mockResolvedValue([{ address: '93.184.216.34', family: 4 }]),
 ) {
   return createTwilioAudioProcessor({
     fetch: fetchMedia,
+    lookup: lookupMedia,
     transcribe,
     accountSid: 'AC-test',
     authToken: 'twilio-test-password',
@@ -95,6 +99,53 @@ describe('createTwilioAudioProcessor', () => {
     expect(fetchMedia.mock.calls[1]?.[0]).toBe('https://media.twiliocdn.com/recording/ME-test')
     expect(fetchMedia.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ redirect: 'manual' }))
     expect(new Headers(fetchMedia.mock.calls[1]?.[1]?.headers).has('authorization')).toBe(false)
+  })
+
+  it.each([
+    '127.0.0.1',
+    '10.0.0.8',
+    '172.16.0.4',
+    '192.168.1.7',
+    '169.254.169.254',
+    '::1',
+    'fc00::8',
+    'fe80::1',
+  ])('bloqueia destino que resolve para endereço privado ou reservado: %s', async (address) => {
+    const fetchMedia = vi.fn<typeof fetch>()
+    const lookupMedia = vi.fn().mockResolvedValue([{ address, family: address.includes(':') ? 6 : 4 }])
+    const processor = createProcessor(fetchMedia, undefined, lookupMedia)
+
+    await expect(
+      processor.process({ mediaUrl: TWILIO_MEDIA_URL, contentType: 'audio/ogg' }),
+    ).rejects.toThrow('rede não permitida')
+    expect(fetchMedia).not.toHaveBeenCalled()
+  })
+
+  it('aceita resolução pública e valida também o IP do redirect', async () => {
+    const fetchMedia = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 307,
+          headers: { location: 'https://media.twiliocdn.com/recording/ME-test' },
+        }),
+      )
+      .mockResolvedValueOnce(audioResponse())
+    const lookupMedia = vi.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }])
+    const processor = createProcessor(fetchMedia, undefined, lookupMedia)
+
+    await expect(
+      processor.process({ mediaUrl: TWILIO_MEDIA_URL, contentType: 'audio/ogg' }),
+    ).resolves.toBe('transcrição fictícia')
+    expect(lookupMedia).toHaveBeenCalledTimes(2)
+    expect(lookupMedia).toHaveBeenNthCalledWith(1, 'api.twilio.com', {
+      all: true,
+      verbatim: true,
+    })
+    expect(lookupMedia).toHaveBeenNthCalledWith(2, 'media.twiliocdn.com', {
+      all: true,
+      verbatim: true,
+    })
   })
 
   it.each([

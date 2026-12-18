@@ -1,5 +1,7 @@
 import OpenAI from 'openai'
 import { toFile } from 'openai/uploads'
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import { env } from '../env'
 import { isSupportedWhatsAppAudioContentType } from './whatsapp-audio.utils'
 
@@ -11,10 +13,7 @@ export {
 const MAX_AUDIO_BYTES = 5_000_000
 const DOWNLOAD_TIMEOUT_MS = 10_000
 const MAX_CONCURRENT_AUDIO = 4
-const ALLOWED_REDIRECT_HOSTS = new Set([
-  'media.twiliocdn.com',
-  's3-external-1.amazonaws.com',
-])
+const ALLOWED_REDIRECT_HOSTS = new Set(['media.twiliocdn.com', 's3-external-1.amazonaws.com'])
 
 export interface WhatsAppAudioInput {
   mediaUrl: string
@@ -33,6 +32,7 @@ export interface WhatsAppInboundMedia {
 
 interface TwilioAudioProcessorDependencies {
   fetch: typeof fetch
+  lookup: typeof lookup
   transcribe: (audio: Buffer, contentType: string) => Promise<unknown>
   accountSid: string
   authToken: string
@@ -63,6 +63,40 @@ function parseTrustedUrl(rawUrl: string, allowedHosts: Set<string>): URL {
   return url
 }
 
+function isBlockedResolvedAddress(address: string): boolean {
+  const normalized = address.toLowerCase()
+  const ipVersion = isIP(normalized)
+  if (ipVersion === 4) {
+    const octets = normalized.split('.').map(Number)
+    const [first, second] = octets
+    return (
+      first === 10 ||
+      first === 127 ||
+      (first === 169 && second === 254) ||
+      (first === 172 && (second ?? -1) >= 16 && (second ?? -1) <= 31) ||
+      (first === 192 && second === 168)
+    )
+  }
+  if (ipVersion !== 6) return true
+
+  if (normalized === '::1') return true
+  if (normalized.startsWith('::ffff:')) {
+    return isBlockedResolvedAddress(normalized.slice('::ffff:'.length))
+  }
+  const firstHextet = Number.parseInt(normalized.split(':')[0] || '0', 16)
+  return firstHextet >= 0xfc00 || (firstHextet >= 0xfe80 && firstHextet <= 0xfebf)
+}
+
+async function assertPublicResolution(hostname: string, resolve: typeof lookup): Promise<void> {
+  const addresses = await resolve(hostname, { all: true, verbatim: true })
+  if (
+    addresses.length === 0 ||
+    addresses.some(({ address }) => isBlockedResolvedAddress(address))
+  ) {
+    throw new Error('Destino de mídia resolve para rede não permitida')
+  }
+}
+
 async function cancelResponseBody(response: Response): Promise<void> {
   if (!response.body) return
   try {
@@ -72,10 +106,7 @@ async function cancelResponseBody(response: Response): Promise<void> {
   }
 }
 
-async function readBoundedBody(
-  response: Response,
-  controller: AbortController,
-): Promise<Buffer> {
+async function readBoundedBody(response: Response, controller: AbortController): Promise<Buffer> {
   const declaredLength = response.headers.get('content-length')
   if (declaredLength !== null) {
     if (!/^\d+$/.test(declaredLength)) {
@@ -145,6 +176,7 @@ export function createTwilioAudioProcessor(
       const deadline = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS)
       let audioBuffer: Buffer | undefined
       try {
+        await assertPublicResolution(initialUrl.hostname, dependencies.lookup)
         const authorization = `Basic ${Buffer.from(
           `${dependencies.accountSid}:${dependencies.authToken}`,
         ).toString('base64')}`
@@ -164,6 +196,7 @@ export function createTwilioAudioProcessor(
             new URL(location, initialUrl).toString(),
             ALLOWED_REDIRECT_HOSTS,
           )
+          await assertPublicResolution(redirectUrl.hostname, dependencies.lookup)
           response = await dependencies.fetch(redirectUrl.toString(), {
             method: 'GET',
             redirect: 'manual',
@@ -218,6 +251,7 @@ async function transcribeWithWhisper(audio: Buffer, contentType: string): Promis
 
 const twilioAudioProcessor = createTwilioAudioProcessor({
   fetch,
+  lookup,
   transcribe: transcribeWithWhisper,
   accountSid: env.TWILIO_ACCOUNT_SID,
   authToken: env.TWILIO_AUTH_TOKEN,
