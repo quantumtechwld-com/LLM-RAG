@@ -301,7 +301,11 @@ export function ProfessionalCalendarConnectionsPanel({
                             type="button"
                             variant="outline"
                             size="sm"
-                            disabled={isActing || statusUnavailable}
+                            // A falha ao consultar o estado não deve impedir uma nova ligação.
+                            // 404 é normal para um profissional ainda não ligado e a API
+                            // normaliza-o para `connection: null`; outros erros ficam visíveis
+                            // como "Estado indisponível", mas o OAuth continua recuperável.
+                            disabled={isActing}
                             onClick={() => void connectProfessional(professional)}
                           >
                             {isActing ? (

@@ -58,6 +58,19 @@ describe('ProfessionalCalendarConnectionsPanel', () => {
     expect(screen.getByText('admin.knowledge.calendar_email_verified')).toBeTruthy()
     expect(screen.getByText('admin.knowledge.calendar_privacy_note')).toBeTruthy()
     expect(screen.getByText('admin.knowledge.calendar_disconnected')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'admin.knowledge.calendar_connect' }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('keeps the connect action enabled when a status lookup fails', async () => {
+    mockedFetchConnection.mockRejectedValue(new Error('status lookup failed'))
+    render(<ProfessionalCalendarConnectionsPanel tenant="tenant-one" />)
+
+    const connectButtons = await screen.findAllByRole('button', {
+      name: 'admin.knowledge.calendar_connect',
+    })
+    expect(connectButtons).toHaveLength(2)
+    expect(connectButtons[0].hasAttribute('disabled')).toBe(false)
+    expect(screen.getAllByText('admin.knowledge.calendar_status_unavailable')).toHaveLength(2)
   })
 
   it('requires confirmation and displays pending remote revocation without claiming it is complete', async () => {

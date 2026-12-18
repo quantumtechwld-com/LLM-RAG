@@ -24,7 +24,18 @@ describe('professional Google Calendar API', () => {
   })
 
   it('treats a 404 status response as disconnected', async () => {
-    mockedApiFetch.mockResolvedValue(new Response(null, { status: 404 }))
+    mockedApiFetch.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: null,
+          error: {
+            code: 'CALENDAR_NOT_CONNECTED',
+            message: 'Calendar não ligado para este profissional.',
+          },
+        }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
 
     await expect(fetchProfessionalCalendarConnection(tenant, professionalId)).resolves.toBeNull()
     expect(mockedApiFetch).toHaveBeenCalledWith(
