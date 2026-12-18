@@ -24,6 +24,9 @@ export const AUDIT_ACTIONS = [
   'payment_created',
   'payment_webhook_processed',
   'payment_reconciliation_required',
+  'whatsapp_handoff_claimed',
+  'whatsapp_handoff_resumed',
+  'whatsapp_human_message_sent',
 ] as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]

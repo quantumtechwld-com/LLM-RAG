@@ -3,6 +3,19 @@ import { Schema, model, type Document } from 'mongoose'
 interface IMessage {
   role: 'user' | 'assistant' | 'system'
   content: string
+  senderType?: 'patient' | 'bot' | 'human'
+  actor?: string
+  messageSid?: string
+  audioTranscribed?: boolean
+  createdAt?: Date
+}
+
+export type HandoffStatus = 'bot' | 'waiting_human' | 'human_active'
+
+export interface ISessionHandoffSummary {
+  intent?: string
+  collectedData?: Record<string, string>
+  transferReason?: string
 }
 
 export type SessionJourneyStage =
@@ -40,6 +53,10 @@ export interface ISession extends Document {
   consentGiven?: boolean // GDPR Art. 7 — consentimento explícito do utilizador
   consentAt?: Date
   channel?: 'web' | 'whatsapp'
+  handoffStatus?: HandoffStatus
+  handoffPausedUntil?: Date
+  handoffAssignedTo?: string
+  handoffSummary?: ISessionHandoffSummary
   createdAt: Date
   updatedAt: Date
 }
@@ -76,6 +93,11 @@ const SessionSchema = new Schema<ISession>(
       {
         role: { type: String, required: true, enum: ['user', 'assistant', 'system'] },
         content: { type: String, required: true },
+        senderType: { type: String, enum: ['patient', 'bot', 'human'] },
+        actor: { type: String },
+        messageSid: { type: String },
+        audioTranscribed: { type: Boolean },
+        createdAt: { type: Date, default: Date.now },
         _id: false,
       },
     ],
@@ -83,6 +105,15 @@ const SessionSchema = new Schema<ISession>(
     consentGiven: { type: Boolean },
     consentAt: { type: Date },
     channel: { type: String, enum: ['web', 'whatsapp'] },
+    handoffStatus: { type: String, enum: ['bot', 'waiting_human', 'human_active'], default: 'bot' },
+    handoffPausedUntil: { type: Date },
+    handoffAssignedTo: { type: String },
+    handoffSummary: {
+      intent: { type: String },
+      collectedData: { type: Map, of: String },
+      transferReason: { type: String },
+      _id: false,
+    },
   },
   { timestamps: true },
 )

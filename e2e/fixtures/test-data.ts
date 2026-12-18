@@ -103,6 +103,38 @@ export const mockWaitlist = [
   },
 ]
 
+export interface MockWhatsAppConversation {
+  sessionId: string
+  tenantSlug: string
+  phone: string
+  handoffStatus: 'bot' | 'waiting_human' | 'human_active'
+  handoffPausedUntil?: string
+  handoffSummary: { intent: string; collectedData: Record<string, string>; transferReason: string }
+  messages: Array<{ role: 'user' | 'assistant' | 'system'; content: string; senderType: 'patient' | 'bot' | 'human'; audioTranscribed?: boolean; actor?: string; createdAt?: string }>
+  lastMessage?: { role: 'user' | 'assistant' | 'system'; content: string; senderType: 'patient' | 'bot' | 'human'; audioTranscribed?: boolean; actor?: string; createdAt?: string }
+  updatedAt: string
+}
+
+export const mockWhatsAppConversations: MockWhatsAppConversation[] = [
+  {
+    sessionId: 'whatsapp:cmp:+351900000099',
+    tenantSlug: 'cmp',
+    phone: '+351900000099',
+    handoffStatus: 'waiting_human',
+    handoffSummary: {
+      intent: 'scheduling',
+      collectedData: { especialidade: 'Cardiologia', data: '2026-12-20' },
+      transferReason: 'O paciente pediu confirmação humana.',
+    },
+    messages: [
+      { role: 'user', content: 'Envio um áudio com os detalhes.', senderType: 'patient', audioTranscribed: true, createdAt: '2026-12-17T10:00:00.000Z' },
+      { role: 'assistant', content: 'A sua mensagem foi encaminhada para a recepção.', senderType: 'bot', createdAt: '2026-12-17T10:00:01.000Z' },
+    ],
+    lastMessage: { role: 'user', content: 'Envio um áudio com os detalhes.', senderType: 'patient', audioTranscribed: true },
+    updatedAt: '2026-12-17T10:00:01.000Z',
+  },
+]
+
 // ─── Analytics ────────────────────────────────────────────────────────────────
 
 export const mockAnalytics = {

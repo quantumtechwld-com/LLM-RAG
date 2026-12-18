@@ -10,6 +10,8 @@ import {
   mockPatients,
   mockTenantConfig,
   mockPayments,
+  mockWhatsAppConversations,
+  type MockWhatsAppConversation,
 } from './test-data'
 
 /**
@@ -70,9 +72,11 @@ export async function injectChatToken(page: Page, tenant: string): Promise<void>
 
 // ─── Route mocks ─────────────────────────────────────────────────────────────
 
-export async function setupAdminMocks(page: Page, tenant: string): Promise<void> {
+export async function setupAdminMocks(page: Page, tenant: string, options: { whatsappEnabled?: boolean } = {}): Promise<void> {
   const t = tenant
   let calendarConnected = true
+  let whatsappEnabled = options.whatsappEnabled ?? true
+  const conversations: MockWhatsAppConversation[] = structuredClone(mockWhatsAppConversations)
 
   // Tenant config — required by useTenantLocale hook (i18n locale + config)
   // mockTenantConfig sem ui.locale → i18n mantém 'pt' → strings PT nos testes
@@ -279,6 +283,71 @@ export async function setupAdminMocks(page: Page, tenant: string): Promise<void>
   await page.route(`**/admin/${t}/payments/*/settle-balance`, (route) =>
     route.fulfill({ status: 200, json: { data: mockPayments[0] } }),
   )
+
+  // P1.6 — WhatsApp human handoff. State is kept in the mock to exercise the
+  // same master-detail transitions as the real API.
+  await page.route(`**/admin/${t}/conversations`, async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const filter = url.searchParams.get('status')
+    const filtered = filter ? conversations.filter((item) => item.handoffStatus === filter) : conversations
+    if (request.method() === 'GET') {
+      return route.fulfill({ status: 200, json: { tenant: t, conversations: filtered, total: filtered.length, page: 1, limit: 20 } })
+    }
+    return route.fulfill({ status: 405, json: { error: { message: 'Método não suportado' } } })
+  })
+  await page.route(`**/admin/${t}/conversations/*`, async (route) => {
+    const request = route.request()
+    const segments = new URL(request.url()).pathname.split('/').filter(Boolean)
+    const isDetailGet = request.method() === 'GET'
+    const sessionId = decodeURIComponent(segments[segments.length - (isDetailGet ? 1 : 2)] ?? '')
+    const action = isDetailGet ? '' : segments[segments.length - 1]
+    // The fixture contains one conversation; keeping the lookup tolerant of URL
+    // encoding differences makes the mock exercise the UI contract, not routing.
+    const conversation = conversations.find((item) => item.sessionId === sessionId) ?? conversations[0]
+    if (!conversation) return route.fulfill({ status: 404, json: { error: { message: 'Conversa não encontrada' } } })
+    if (request.method() === 'GET') return route.fulfill({ status: 200, json: { tenant: t, conversation } })
+    if (action === 'claim') {
+      conversation.handoffStatus = 'human_active'
+      conversation.handoffPausedUntil = '2026-12-18T18:00:00.000Z'
+      return route.fulfill({ status: 200, json: { conversation } })
+    }
+    if (action === 'resume-bot') {
+      conversation.handoffStatus = 'bot'
+      delete conversation.handoffPausedUntil
+      return route.fulfill({ status: 200, json: { conversation } })
+    }
+    if (action === 'messages') {
+      if (!whatsappEnabled) return route.fulfill({ status: 502, json: { error: { message: 'WhatsApp está desactivado; nenhuma mensagem foi enviada' } } })
+      const payload = request.postDataJSON() as { body: string }
+      conversation.messages.push({ role: 'assistant', content: payload.body, senderType: 'human', actor: 'recepcao@e2e.test' })
+      conversation.lastMessage = conversation.messages[conversation.messages.length - 1]
+      return route.fulfill({ status: 201, json: { delivered: true, messageSids: ['SM-e2e-human'] } })
+    }
+    return route.fulfill({ status: 405, json: { error: { message: 'Método não suportado' } } })
+  })
+  // Explicit action routes keep the state-transition mocks independent from
+  // URL encoding details in session IDs.
+  await page.route(`**/admin/${t}/conversations/*/claim`, async (route) => {
+    const conversation = conversations[0]
+    conversation.handoffStatus = 'human_active'
+    conversation.handoffPausedUntil = '2026-12-18T18:00:00.000Z'
+    return route.fulfill({ status: 200, json: { conversation } })
+  })
+  await page.route(`**/admin/${t}/conversations/*/resume-bot`, async (route) => {
+    const conversation = conversations[0]
+    conversation.handoffStatus = 'bot'
+    delete conversation.handoffPausedUntil
+    return route.fulfill({ status: 200, json: { conversation } })
+  })
+  await page.route(`**/admin/${t}/conversations/*/messages`, async (route) => {
+    if (!whatsappEnabled) return route.fulfill({ status: 502, json: { error: { message: 'WhatsApp está desactivado; nenhuma mensagem foi enviada' } } })
+    const conversation = conversations[0]
+    const payload = route.request().postDataJSON() as { body: string }
+    conversation.messages.push({ role: 'assistant', content: payload.body, senderType: 'human', actor: 'recepcao@e2e.test' })
+    conversation.lastMessage = conversation.messages[conversation.messages.length - 1]
+    return route.fulfill({ status: 201, json: { delivered: true, messageSids: ['SM-e2e-human'] } })
+  })
 }
 
 // ─── Chat mocks ───────────────────────────────────────────────────────────────

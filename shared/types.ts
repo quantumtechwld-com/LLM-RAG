@@ -103,6 +103,11 @@ export interface TenantAgentConfig {
   catalogDisambiguationMemory?: boolean
 }
 
+export interface TenantWhatsAppConfig {
+  /** Exact tenant-scoped env var containing the official WhatsApp sender. */
+  fromEnv?: string
+}
+
 export interface TenantCatalogLabels {
   entity?: string    // e.g. 'especialidade' (default) — how a catalog "specialty" is called for this tenant
   provider?: string  // e.g. 'profissional' (default) — how a catalog "professional" is called for this tenant
@@ -122,6 +127,7 @@ export interface TenantConfig {
   ui: TenantUI
   tools?: string[]
   agent?: TenantAgentConfig
+  whatsapp?: TenantWhatsAppConfig
   notifications?: TenantNotificationTemplates
   secretHash?: string // bcrypt hash of the tenant secret — when set, JWT auth is required
   /**
@@ -268,6 +274,10 @@ export type MessageRole = 'user' | 'assistant' | 'system'
 export interface Message {
   role: MessageRole
   content: string
+  senderType?: 'patient' | 'bot' | 'human'
+  actor?: string
+  messageSid?: string
+  audioTranscribed?: boolean
 }
 
 // ─── API Shapes ────────────────────────────────────────────────────────────────

@@ -1,4 +1,3 @@
-import twilio from 'twilio'
 import { env } from '../env'
 import { logger } from '../logger'
 import { getTenant } from '@services/tenant.service'
@@ -14,6 +13,7 @@ import {
   findOrCreateWhatsAppSession,
   getSessionConsent,
   recordSessionConsent,
+  getWhatsAppHandoff,
 } from '@repositories/session.repository'
 import { toE164 } from '@services/otp.service'
 import { transcribeWhatsAppAudio } from '@services/whatsapp-audio.service'
@@ -32,8 +32,8 @@ import {
 } from '@services/appointment-proposal.service'
 import type { ProposalScope } from '@repositories/appointment-proposal.repository'
 import { confirmProposalAtTransportBoundary } from '../tools/agenda.tool'
+import { sendTenantWhatsAppMessage } from './whatsapp-outbound.service'
 
-const MAX_WHATSAPP_LENGTH = 1600
 const AUDIO_FALLBACK =
   'Não consegui processar o áudio. Por favor, envie a mensagem por texto ou um áudio curto.'
 const WHATSAPP_CONSENT_ACCEPTANCE = 'aceito o tratamento dos meus dados pessoais'
@@ -64,31 +64,8 @@ async function collectResponse(gen: AsyncGenerator<ChatChunk>): Promise<string> 
   return result.trim()
 }
 
-// Splits text at word boundaries to stay within WhatsApp's message size limit
-function splitMessage(text: string): string[] {
-  if (text.length <= MAX_WHATSAPP_LENGTH) return [text]
-  const parts: string[] = []
-  let remaining = text
-  while (remaining.length > MAX_WHATSAPP_LENGTH) {
-    const boundary = remaining.lastIndexOf(' ', MAX_WHATSAPP_LENGTH)
-    const cutAt = boundary > MAX_WHATSAPP_LENGTH / 2 ? boundary : MAX_WHATSAPP_LENGTH
-    parts.push(remaining.slice(0, cutAt).trim())
-    remaining = remaining.slice(cutAt).trim()
-  }
-  if (remaining) parts.push(remaining)
-  return parts
-}
-
-async function sendWhatsAppReply(to: string, body: string): Promise<void> {
-  const client = twilio(env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN)
-  const parts = splitMessage(body)
-  for (const part of parts) {
-    await client.messages.create({
-      from: `whatsapp:${env.TWILIO_WHATSAPP_FROM}`,
-      to,
-      body: part,
-    })
-  }
+async function sendWhatsAppReply(tenantSlug: string, to: string, body: string): Promise<void> {
+  await sendTenantWhatsAppMessage(tenantSlug, to.replace(/^whatsapp:/i, ''), body)
 }
 
 export async function processWhatsAppMessage(
@@ -112,7 +89,7 @@ export async function processWhatsAppMessage(
     const { sessionId, actorKey } = await findOrCreateWhatsAppSession(tenantSlug, normalizedPhone)
     if (!(await getSessionConsent(sessionId, tenantSlug, actorKey))) {
       if (!isWhatsAppConsentAcceptance(body)) {
-        await sendWhatsAppReply(from, getWhatsAppConsentText(tenantSlug))
+        await sendWhatsAppReply(tenantSlug, from, getWhatsAppConsentText(tenantSlug))
         return
       }
       const consent = await recordSessionConsent({
@@ -122,20 +99,22 @@ export async function processWhatsAppMessage(
         channel: 'whatsapp',
       })
       if (consent === 'conflict') {
-        await sendWhatsAppReply(from, 'Não foi possível validar esta sessão. Contacte a clínica.')
+        await sendWhatsAppReply(tenantSlug, from, 'Não foi possível validar esta sessão. Contacte a clínica.')
         return
       }
-      await appendMessage(sessionId, tenantSlug, actorKey, { role: 'user', content: body })
+      await appendMessage(sessionId, tenantSlug, actorKey, { role: 'user', content: body, senderType: 'patient', messageSid })
       const accepted = 'Consentimento registado. Como posso ajudar com a sua marcação?'
-      await appendMessage(sessionId, tenantSlug, actorKey, { role: 'assistant', content: accepted })
-      await sendWhatsAppReply(from, accepted)
+      await appendMessage(sessionId, tenantSlug, actorKey, { role: 'assistant', content: accepted, senderType: 'bot' })
+      await sendWhatsAppReply(tenantSlug, from, accepted)
       return
     }
 
     let userContent = body
+    let audioTranscribed = false
     if (media && media.numMedia > 0) {
       if (!env.WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED) {
         await sendWhatsAppReply(
+          tenantSlug,
           from,
           'O processamento de áudio está desativado. Por favor, envie a sua mensagem por texto.',
         )
@@ -146,13 +125,13 @@ export async function processWhatsAppMessage(
         media.items.length !== 1 ||
         !isSupportedWhatsAppAudioContentType(media.items[0]?.contentType ?? '')
       ) {
-        await sendWhatsAppReply(from, AUDIO_FALLBACK)
+        await sendWhatsAppReply(tenantSlug, from, AUDIO_FALLBACK)
         return
       }
 
       const attachment = media.items[0]
       if (!attachment) {
-        await sendWhatsAppReply(from, AUDIO_FALLBACK)
+        await sendWhatsAppReply(tenantSlug, from, AUDIO_FALLBACK)
         return
       }
 
@@ -164,15 +143,25 @@ export async function processWhatsAppMessage(
           { ...logCtx, errorName: error instanceof Error ? error.name : 'UnknownError' },
           'WhatsApp audio could not be transcribed',
         )
-        await sendWhatsAppReply(from, AUDIO_FALLBACK)
+        await sendWhatsAppReply(tenantSlug, from, AUDIO_FALLBACK)
         return
       }
 
       if (transcript.trim().length === 0) {
-        await sendWhatsAppReply(from, AUDIO_FALLBACK)
+        await sendWhatsAppReply(tenantSlug, from, AUDIO_FALLBACK)
         return
       }
       userContent = combineWhatsAppTextAndTranscript(body, transcript)
+      audioTranscribed = true
+    }
+
+    const handoff = await getWhatsAppHandoff(sessionId, tenantSlug)
+    if (handoff && handoff.status !== 'bot') {
+      await appendMessage(sessionId, tenantSlug, actorKey, {
+        role: 'user', content: userContent, senderType: 'patient', messageSid,
+        ...(audioTranscribed ? { audioTranscribed: true } : {}),
+      })
+      return
     }
 
     const history = await getHistory(sessionId, tenantSlug)
@@ -212,18 +201,18 @@ export async function processWhatsAppMessage(
             : resultData['code'] === 'PROPOSAL_EXPIRED'
               ? 'A proposta expirou. Podemos preparar uma nova opção.'
               : 'Não foi possível confirmar a proposta. Podemos preparar uma nova opção.'
-        await appendMessage(sessionId, tenantSlug, actorKey, lastUserMessage)
-        await appendMessage(sessionId, tenantSlug, actorKey, { role: 'assistant', content: response })
-        await sendWhatsAppReply(from, response)
+        await appendMessage(sessionId, tenantSlug, actorKey, { ...lastUserMessage, senderType: 'patient', messageSid })
+        await appendMessage(sessionId, tenantSlug, actorKey, { role: 'assistant', content: response, senderType: 'bot' })
+        await sendWhatsAppReply(tenantSlug, from, response)
         return
       }
 
       const state = await invalidatePendingForNewUserTurn(proposalScope, userContent)
       if (state === 'confirming') {
         const response = 'A confirmação anterior ainda está a ser processada. Não iniciei outra alteração.'
-        await appendMessage(sessionId, tenantSlug, actorKey, lastUserMessage)
-        await appendMessage(sessionId, tenantSlug, actorKey, { role: 'assistant', content: response })
-        await sendWhatsAppReply(from, response)
+        await appendMessage(sessionId, tenantSlug, actorKey, { ...lastUserMessage, senderType: 'patient', messageSid })
+        await appendMessage(sessionId, tenantSlug, actorKey, { role: 'assistant', content: response, senderType: 'bot' })
+        await sendWhatsAppReply(tenantSlug, from, response)
         return
       }
     }
@@ -232,7 +221,7 @@ export async function processWhatsAppMessage(
     const assembly = await assembleContext(userContent, tenantSlug, config)
     if (assembly.injectionDetected) {
       logger.warn({ ...logCtx }, 'Prompt injection detectado — mensagem WhatsApp rejeitada')
-      await sendWhatsAppReply(from, 'Não foi possível processar a sua mensagem.')
+      await sendWhatsAppReply(tenantSlug, from, 'Não foi possível processar a sua mensagem.')
       return
     }
 
@@ -243,12 +232,13 @@ export async function processWhatsAppMessage(
       allowAvailabilityToolDeferral: hasAgendaTool,
     })
     if (operationalGuardrail.kind === 'fallback') {
-      await appendMessage(sessionId, tenantSlug, actorKey, lastUserMessage)
+      await appendMessage(sessionId, tenantSlug, actorKey, { ...lastUserMessage, senderType: 'patient', messageSid, ...(audioTranscribed ? { audioTranscribed: true } : {}) })
       await appendMessage(sessionId, tenantSlug, actorKey, {
         role: 'assistant',
         content: operationalGuardrail.message,
+        senderType: 'bot',
       })
-      await sendWhatsAppReply(from, operationalGuardrail.message)
+      await sendWhatsAppReply(tenantSlug, from, operationalGuardrail.message)
       logger.info({ ...logCtx, sessionId }, 'Operational fallback sent via WhatsApp')
       return
     }
@@ -289,7 +279,7 @@ export async function processWhatsAppMessage(
 
     if (!generatorResult.ok) {
       logger.error({ ...logCtx, err: generatorResult.error }, 'Agent pipeline error')
-      await sendWhatsAppReply(from, 'Ocorreu um erro. Por favor tente novamente.')
+      await sendWhatsAppReply(tenantSlug, from, 'Ocorreu um erro. Por favor tente novamente.')
       return
     }
 
@@ -299,10 +289,15 @@ export async function processWhatsAppMessage(
       return
     }
 
-    await appendMessage(sessionId, tenantSlug, actorKey, lastUserMessage)
-    await appendMessage(sessionId, tenantSlug, actorKey, { role: 'assistant', content: response })
+    const beforeSendHandoff = await getWhatsAppHandoff(sessionId, tenantSlug)
+    if (beforeSendHandoff && beforeSendHandoff.status !== 'bot') {
+      await appendMessage(sessionId, tenantSlug, actorKey, { ...lastUserMessage, senderType: 'patient', messageSid, ...(audioTranscribed ? { audioTranscribed: true } : {}) })
+      return
+    }
+    await appendMessage(sessionId, tenantSlug, actorKey, { ...lastUserMessage, senderType: 'patient', messageSid, ...(audioTranscribed ? { audioTranscribed: true } : {}) })
+    await appendMessage(sessionId, tenantSlug, actorKey, { role: 'assistant', content: response, senderType: 'bot' })
 
-    await sendWhatsAppReply(from, response)
+    await sendWhatsAppReply(tenantSlug, from, response)
     logger.info({ ...logCtx, sessionId, responseLength: response.length }, 'WhatsApp reply sent')
   } catch (err) {
     logger.error(
@@ -310,7 +305,7 @@ export async function processWhatsAppMessage(
       'Unhandled error processing WhatsApp message',
     )
     try {
-      await sendWhatsAppReply(from, 'Ocorreu um erro inesperado. Por favor tente mais tarde.')
+      await sendWhatsAppReply(tenantSlug, from, 'Ocorreu um erro inesperado. Por favor tente mais tarde.')
     } catch (replyError) {
       logger.warn(
         {

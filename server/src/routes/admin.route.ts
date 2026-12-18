@@ -56,6 +56,14 @@ import {
 } from '@services/professional-absence.service'
 import { paginationQueryFields, resolvePagination } from '@core/pagination'
 import { cancelPaymentForAppointment } from '@services/payment/payment.service'
+import {
+  getWhatsAppConversation,
+  getWhatsAppHandoff,
+  listWhatsAppConversations,
+  setWhatsAppHandoff,
+  appendMessage,
+} from '@repositories/session.repository'
+import { sendTenantWhatsAppMessage } from '@services/whatsapp-outbound.service'
 
 const QUERY_STATUSES = ['active', 'attended', 'no_show', 'cancelled', 'pending_payment'] as const
 const UPDATE_STATUSES = ['active', 'attended', 'no_show', 'cancelled'] as const
@@ -93,6 +101,15 @@ const PatientsQuerySchema = z.object(paginationQueryFields)
 const UsersQuerySchema = z.object(paginationQueryFields)
 
 const AbsencesQuerySchema = z.object(paginationQueryFields)
+
+const ConversationsQuerySchema = z.object({
+  status: z.enum(['bot', 'waiting_human', 'human_active']).optional(),
+  ...paginationQueryFields,
+})
+
+const HumanMessageSchema = z.object({
+  body: z.string().trim().min(1, 'A mensagem não pode estar vazia').max(16000, 'Mensagem demasiado longa'),
+})
 
 const CreateUserBodySchema = z.object({
   email: z.string().email(),
@@ -1027,6 +1044,133 @@ router.delete(
     })
 
     res.status(204).send()
+  }),
+)
+
+// P1.6 — WhatsApp human handoff. Every lookup and mutation is scoped by both
+// tenant and sessionId; the browser never supplies a destination phone number.
+router.get(
+  '/conversations',
+  requireRole('tenant_editor'),
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const tenant = req.params['tenant'] ?? ''
+    const query = ConversationsQuerySchema.safeParse(req.query)
+    if (!query.success) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Filtro de conversas inválido.' } })
+      return
+    }
+    const page = query.data.page ?? 1
+    const limit = query.data.limit ?? 20
+    const data = await listWhatsAppConversations(tenant, query.data.status, page, limit)
+    res.json({ tenant, ...data, page, limit })
+  }),
+)
+
+router.get(
+  '/conversations/:sessionId',
+  requireRole('tenant_editor'),
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const tenant = req.params['tenant'] ?? ''
+    const sessionId = req.params['sessionId'] ?? ''
+    const conversation = await getWhatsAppConversation(sessionId, tenant)
+    if (!conversation) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Conversa não encontrada.' } })
+      return
+    }
+    res.json({ tenant, conversation })
+  }),
+)
+
+router.post(
+  '/conversations/:sessionId/claim',
+  requireRole('tenant_editor'),
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const tenant = req.params['tenant'] ?? ''
+    const sessionId = req.params['sessionId'] ?? ''
+    const actor = resolveActor(res)
+    const conversation = await getWhatsAppConversation(sessionId, tenant)
+    if (!conversation) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Conversa não encontrada.' } })
+      return
+    }
+    const updated = await setWhatsAppHandoff(sessionId, tenant, 'human_active', actor, conversation.handoffSummary ?? {
+      transferReason: 'Assumido pela recepção',
+    })
+    if (!updated) {
+      res.status(409).json({
+        error: {
+          code: 'HANDOFF_ALREADY_CLAIMED',
+          message: 'O atendimento foi assumido por outra pessoa ou expirou durante a operação.',
+        },
+      })
+      return
+    }
+    await AuditLogModel.create({ tenant, action: 'whatsapp_handoff_claimed', source: sessionId, actor, details: { ttlHours: 8 } })
+    res.json({ conversation: updated })
+  }),
+)
+
+router.post(
+  '/conversations/:sessionId/resume-bot',
+  requireRole('tenant_editor'),
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const tenant = req.params['tenant'] ?? ''
+    const sessionId = req.params['sessionId'] ?? ''
+    const actor = resolveActor(res)
+    const conversation = await setWhatsAppHandoff(sessionId, tenant, 'bot', actor)
+    if (!conversation) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Conversa não encontrada.' } })
+      return
+    }
+    await AuditLogModel.create({ tenant, action: 'whatsapp_handoff_resumed', source: sessionId, actor, details: {} })
+    res.json({ conversation })
+  }),
+)
+
+router.post(
+  '/conversations/:sessionId/messages',
+  requireRole('tenant_editor'),
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const tenant = req.params['tenant'] ?? ''
+    const sessionId = req.params['sessionId'] ?? ''
+    const body = HumanMessageSchema.safeParse(req.body)
+    if (!body.success) {
+      res.status(400).json({ error: { code: 'BAD_REQUEST', message: body.error.issues[0]?.message ?? 'Mensagem inválida.' } })
+      return
+    }
+    const conversation = await getWhatsAppConversation(sessionId, tenant)
+    if (!conversation) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Conversa não encontrada.' } })
+      return
+    }
+    const handoff = await getWhatsAppHandoff(sessionId, tenant)
+    if (!handoff || handoff.status !== 'human_active') {
+      res.status(409).json({
+        error: {
+          code: 'HANDOFF_NOT_ACTIVE',
+          message: 'Assuma o atendimento antes de enviar uma mensagem.',
+        },
+      })
+      return
+    }
+    const to = conversation.actorKey.replace(/^whatsapp:/, '')
+    const actor = resolveActor(res)
+    let sent: { messageSids: string[] }
+    try {
+      sent = await sendTenantWhatsAppMessage(tenant, to, body.data.body)
+    } catch (error) {
+      res.status(502).json({ error: { code: 'WHATSAPP_SEND_FAILED', message: error instanceof Error ? error.message : 'Falha ao enviar mensagem WhatsApp.' } })
+      return
+    }
+    await appendMessage(sessionId, tenant, conversation.actorKey, {
+      role: 'assistant',
+      content: body.data.body,
+      senderType: 'human',
+      actor,
+      ...(sent.messageSids[0] ? { messageSid: sent.messageSids[0] } : {}),
+    })
+    await AuditLogModel.create({ tenant, action: 'whatsapp_human_message_sent', source: sessionId, actor, details: { segments: sent.messageSids.length, length: body.data.body.length } })
+    res.status(201).json({ delivered: true, messageSids: sent.messageSids })
   }),
 )
 

@@ -406,6 +406,27 @@ Ver [ADR-014](adr/014-whatsapp-audio-processing.md) para a decisão, alternativa
 
 ---
 
+### F31 — Handoff humano leve no Admin (P1 item 6 — piloto WhatsApp)
+
+**Estado:** implementado na branch `feat/whatsapp-audio`; não activado em produção.
+
+| Capacidade | Comportamento |
+|---|---|
+| Canal do piloto | Apenas WhatsApp; sem CometChat, Twilio Conversations ou chat web. |
+| Aba Atendimentos | Master-detail por tenant, com filtros Bot, Aguardando humano, Humano ativo e Todos. |
+| Resumo | Intenção, dados recolhidos e motivo do transbordo persistidos de forma determinística, sem chamada LLM adicional. |
+| Pausa/retoma | `Assumir atendimento` pausa o bot por TTL atómico de 8 horas; `Retomar Bot` reabre o processamento automático. |
+| Mensagens durante pausa | São persistidas no histórico, mas não geram resposta do bot. |
+| Áudio | A transcrição é mantida no histórico e identificada visualmente como “Áudio transcrito”. |
+| Envio da recepção | Usa o número oficial do tenant através de uma variável de ambiente referenciada no `config.json`; texto vazio ou demasiado longo é rejeitado/segmentado. |
+| Segurança | `tenant_editor` ou superior, isolamento por `tenantSlug + sessionId`, auditoria de assumir/retomar/enviar e bloqueio externo quando `WHATSAPP_ENABLED=false`. |
+| Falha Twilio | Erro é devolvido à recepção; a mensagem não é gravada como entregue. |
+
+O piloto não constitui activação de tenant nem configuração de credenciais reais. Ver a nota de
+escopo piloto no [ADR-013](adr/013-human-handoff-twilio-conversations.md#nota-de-escopo-do-piloto-p1-item-6).
+
+---
+
 ### F31 — Proposta de marcação com confirmação explícita (P1 item 2, 2026-12-15)
 
 `reservar_consulta` valida os dados e a disponibilidade, mas grava primeiro uma **proposta**,

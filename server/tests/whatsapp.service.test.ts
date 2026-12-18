@@ -12,6 +12,7 @@ const mockAppendMessage = vi.hoisted(() => vi.fn())
 const mockFindOrCreate = vi.hoisted(() => vi.fn())
 const mockGetSessionConsent = vi.hoisted(() => vi.fn())
 const mockRecordSessionConsent = vi.hoisted(() => vi.fn())
+const mockGetWhatsAppHandoff = vi.hoisted(() => vi.fn())
 const mockTranscribeWhatsAppAudio = vi.hoisted(() => vi.fn())
 const mockLogWarn = vi.hoisted(() => vi.fn())
 const mockLogError = vi.hoisted(() => vi.fn())
@@ -31,11 +32,13 @@ vi.mock('../src/repositories/session.repository', () => ({
   findOrCreateWhatsAppSession: mockFindOrCreate,
   getSessionConsent: mockGetSessionConsent,
   recordSessionConsent: mockRecordSessionConsent,
+  getWhatsAppHandoff: mockGetWhatsAppHandoff,
 }))
 const mockEnv = vi.hoisted(() => ({
   WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED: true,
-  TWILIO_ACCOUNT_SID: '',
-  TWILIO_AUTH_TOKEN: '',
+  WHATSAPP_ENABLED: true,
+  TWILIO_ACCOUNT_SID: 'AC-test',
+  TWILIO_AUTH_TOKEN: 'token-test',
   TWILIO_WHATSAPP_FROM: '',
 }))
 vi.mock('../src/env', () => ({ env: mockEnv }))
@@ -58,6 +61,7 @@ function makeConfig(overrides: Partial<TenantConfig> = {}): TenantConfig {
     llm: { model: 'gpt-4o-mini', temperature: 0.7, maxTokens: 512 },
     rag: { topK: 5, namespace: 'demo' },
     ui: { logo: '/logo.svg', primaryColor: '#000', placeholder: '?', displayName: 'Bot' },
+    whatsapp: { fromEnv: 'TWILIO_DEMO_WHATSAPP_FROM' },
     ...overrides,
   }
 }
@@ -75,6 +79,8 @@ describe('processWhatsAppMessage', () => {
     mockEnv.WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED = true
     mockFindOrCreate.mockResolvedValue({ sessionId: 'whatsapp:demo:351912000001', actorKey: 'whatsapp:+351912000001' })
     mockGetSessionConsent.mockResolvedValue(true)
+    mockGetWhatsAppHandoff.mockResolvedValue({ status: 'bot' })
+    process.env['TWILIO_DEMO_WHATSAPP_FROM'] = '+351210000000'
     mockRecordSessionConsent.mockResolvedValue('updated')
     mockGetHistory.mockResolvedValue([])
     mockAppendMessage.mockResolvedValue('created')
@@ -91,6 +97,26 @@ describe('processWhatsAppMessage', () => {
       expect.objectContaining({ to: 'whatsapp:+351912000001', body: 'Olá!' }),
     )
     expect(mockAppendMessage).toHaveBeenCalledTimes(2)
+  })
+
+  it('não envia resposta do bot se a receção assumir durante a geração', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    mockGetWhatsAppHandoff
+      .mockResolvedValueOnce({ status: 'bot' })
+      .mockResolvedValueOnce({ status: 'human_active', pausedUntil: new Date(Date.now() + 60_000) })
+    mockStreamChat.mockResolvedValue({ ok: true, value: makeGenerator(['Resposta gerada antes do takeover']) })
+
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Olá', 'MM-TAKEOVER-1')
+
+    expect(mockGetWhatsAppHandoff).toHaveBeenCalledTimes(2)
+    expect(mockMessagesCreate).not.toHaveBeenCalled()
+    expect(mockAppendMessage).toHaveBeenCalledTimes(1)
+    expect(mockAppendMessage).toHaveBeenCalledWith(
+      'whatsapp:demo:351912000001',
+      'demo',
+      'whatsapp:+351912000001',
+      expect.objectContaining({ role: 'user', content: 'Olá', senderType: 'patient' }),
+    )
   })
 
   it('não responde quando tenant não existe', async () => {

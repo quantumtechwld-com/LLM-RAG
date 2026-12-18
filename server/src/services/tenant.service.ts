@@ -66,6 +66,11 @@ export const TenantConfigSchema = z.object({
       toolIntents: z.array(z.string()).optional(),
     })
     .optional(),
+  whatsapp: z
+    .object({
+      fromEnv: z.string().regex(/^TWILIO_[A-Z0-9_]+_WHATSAPP_FROM$/).optional(),
+    })
+    .optional(),
   notifications: z
     .object({
       appointmentConfirmed: z.string().optional(),
@@ -114,6 +119,20 @@ export const TenantConfigSchema = z.object({
   const payment = tenant.payment
   const stripe = payment?.stripe
   const referencesPresent = Boolean(stripe?.secretKeyEnv || stripe?.webhookSecretEnv)
+  const whatsappFromEnv = tenant.whatsapp?.fromEnv
+  if (whatsappFromEnv) {
+    const whatsappSuffix = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tenant.slug)
+      ? tenant.slug.toUpperCase().replace(/-/g, '_')
+      : ''
+    const expectedWhatsAppEnv = whatsappSuffix ? `TWILIO_${whatsappSuffix}_WHATSAPP_FROM` : ''
+    if (whatsappFromEnv !== expectedWhatsAppEnv) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['whatsapp', 'fromEnv'],
+        message: 'Must reference the tenant-specific WhatsApp sender variable',
+      })
+    }
+  }
   if (!referencesPresent) return
 
   const suffix = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tenant.slug)

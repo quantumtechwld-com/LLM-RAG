@@ -20,6 +20,61 @@ export interface FeedbackItem {
   createdAt: string
 }
 
+export type WhatsAppHandoffStatus = 'bot' | 'waiting_human' | 'human_active'
+export interface WhatsAppConversationMessage {
+  role: 'user' | 'assistant' | 'system'
+  content: string
+  senderType?: 'patient' | 'bot' | 'human'
+  actor?: string
+  audioTranscribed?: boolean
+  createdAt?: string
+}
+export interface WhatsAppConversation {
+  sessionId: string
+  tenantSlug: string
+  phone: string
+  handoffStatus: WhatsAppHandoffStatus
+  handoffPausedUntil?: string
+  handoffAssignedTo?: string
+  handoffSummary?: { intent?: string; collectedData?: Record<string, string>; transferReason?: string }
+  messages?: WhatsAppConversationMessage[]
+  lastMessage?: WhatsAppConversationMessage
+  updatedAt: string
+}
+
+export async function fetchWhatsAppConversations(tenant: string, status?: WhatsAppHandoffStatus): Promise<{ conversations: WhatsAppConversation[]; total: number }> {
+  const query = status ? `?status=${encodeURIComponent(status)}` : ''
+  const res = await apiFetch(tenant, `/api/admin/${tenant}/conversations${query}`, 'admin')
+  if (!res.ok) throw new Error(`Erro ao carregar atendimentos: ${res.status}`)
+  return (await res.json()) as { conversations: WhatsAppConversation[]; total: number }
+}
+
+export async function fetchWhatsAppConversation(tenant: string, sessionId: string): Promise<WhatsAppConversation> {
+  const res = await apiFetch(tenant, `/api/admin/${tenant}/conversations/${encodeURIComponent(sessionId)}`, 'admin')
+  if (!res.ok) throw new Error(`Erro ao carregar conversa: ${res.status}`)
+  return ((await res.json()) as { conversation: WhatsAppConversation }).conversation
+}
+
+export async function claimWhatsAppConversation(tenant: string, sessionId: string): Promise<void> {
+  const res = await apiFetch(tenant, `/api/admin/${tenant}/conversations/${encodeURIComponent(sessionId)}/claim`, 'admin', { method: 'POST' })
+  if (!res.ok) throw new Error(`Erro ao assumir atendimento: ${res.status}`)
+}
+
+export async function resumeWhatsAppBot(tenant: string, sessionId: string): Promise<void> {
+  const res = await apiFetch(tenant, `/api/admin/${tenant}/conversations/${encodeURIComponent(sessionId)}/resume-bot`, 'admin', { method: 'POST' })
+  if (!res.ok) throw new Error(`Erro ao retomar bot: ${res.status}`)
+}
+
+export async function sendWhatsAppHumanMessage(tenant: string, sessionId: string, body: string): Promise<void> {
+  const res = await apiFetch(tenant, `/api/admin/${tenant}/conversations/${encodeURIComponent(sessionId)}/messages`, 'admin', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body }),
+  })
+  if (!res.ok) {
+    const data = (await res.json().catch(() => null)) as { error?: { message?: string } } | null
+    throw new Error(data?.error?.message ?? `Erro ao enviar mensagem: ${res.status}`)
+  }
+}
+
 export interface AppointmentOfferSnapshot {
   unitName: string
   specialtyName: string

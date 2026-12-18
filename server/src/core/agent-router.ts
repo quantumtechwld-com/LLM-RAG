@@ -6,6 +6,7 @@ import { compressHistory } from '../services/memory.service'
 import { escalate } from '../services/escalation.service'
 import { streamChat } from '../services/llm.service'
 import { getSessionJourney } from '@repositories/session.repository'
+import { setWhatsAppHandoff } from '@repositories/session.repository'
 import { logger } from '../logger'
 import type { TenantConfig, Message, ChatChunk, ToolContract } from '@shared/types'
 import type { Result } from './result'
@@ -97,6 +98,12 @@ export async function routeMessage(
     (classification.confidence < threshold || classification.intent === escalationIntent) &&
     agentConfig?.escalationPhone
   ) {
+    if (channel === 'whatsapp' && sessionId) {
+      await setWhatsAppHandoff(sessionId, config.slug, 'waiting_human', 'bot', {
+        intent: classification.intent,
+        transferReason: classification.reasoning,
+      })
+    }
     escalate(compressed, classification, agentConfig.escalationPhone, config).catch(
       (err: unknown) =>
         logger.error({ event: 'agent-router.escalation.error', err }, 'Escalation failed'),

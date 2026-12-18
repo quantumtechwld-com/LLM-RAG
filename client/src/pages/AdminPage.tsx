@@ -91,6 +91,7 @@ import {
   type AppointmentOffer,
 } from '@api/admin'
 import { PaymentsTab } from './PaymentsTab'
+import { ConversationsTab } from './admin/ConversationsTab'
 import { lazy, Suspense } from 'react'
 const AiInsights = lazy(() => import('./admin/dashboard/AiInsights'))
 
@@ -421,7 +422,7 @@ function NoShowBadge({ risk, factors }: Readonly<{ risk?: string; factors?: stri
   )
 }
 
-type AdminTab = 'dashboard' | 'appointments' | 'waitlist' | 'analytics' | 'feedback' | 'knowledge' | 'patients' | 'users' | 'audit' | 'absences' | 'payments'
+type AdminTab = 'dashboard' | 'appointments' | 'conversations' | 'waitlist' | 'analytics' | 'feedback' | 'knowledge' | 'patients' | 'users' | 'audit' | 'absences' | 'payments'
 
 const SUPER_ADMIN_ONLY_TABS: ReadonlySet<AdminTab> = new Set<AdminTab>(['users', 'audit'])
 
@@ -453,6 +454,7 @@ const AUDIT_ACTIONS: ReadonlyArray<AuditAction> = [
 const ADMIN_NAV_ITEMS: ReadonlyArray<{ key: AdminTab; icon: LucideIcon }> = [
   { key: 'dashboard', icon: LayoutDashboard },
   { key: 'appointments', icon: CalendarClock },
+  { key: 'conversations', icon: MessageSquare },
   { key: 'waitlist', icon: ListOrdered },
   { key: 'analytics', icon: BarChart3 },
   { key: 'feedback', icon: MessageSquare },
@@ -790,6 +792,8 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
       void loadAnalytics()
     } else if (tab === 'appointments') {
       void loadAppointments()
+    } else if (tab === 'conversations') {
+      setLoading(false)
     } else if (tab === 'waitlist') {
       void loadWaitlist()
     } else if (tab === 'analytics') {
@@ -1274,6 +1278,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
   const tabLabels: Record<AdminTab, string> = {
     dashboard: t('admin.tabs.dashboard'),
     appointments: t('admin.tabs.appointments'),
+    conversations: 'Atendimentos',
     waitlist: t('admin.tabs.waitlist'),
     analytics: t('admin.tabs.analytics'),
     feedback: t('admin.tabs.feedback'),
@@ -1402,6 +1407,7 @@ function Admin({ tenant, onLogout }: Readonly<{ tenant: string; onLogout: () => 
             </AlertDialog>
           </div>
         )}
+        {tab === 'conversations' && <ConversationsTab tenant={tenant} />}
 
         {appointmentActionMsg && tab === 'appointments' && (
           <div className={`text-sm px-4 py-2 rounded border mb-4 ${appointmentActionMsg.startsWith('Erro') ? 'bg-red-50 border-red-200 text-red-700' : 'bg-green-50 border-green-200 text-green-700'}`}>
