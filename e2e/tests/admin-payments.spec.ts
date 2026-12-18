@@ -61,7 +61,7 @@ test.describe('Admin — Tab Pagamentos', () => {
     await expect(page.getByText('Confirma que o saldo em dívida')).toBeVisible()
 
     // Confirm the action
-    const confirmButton = page.getByRole('alertdialog').locator('[data-slot="button"]').filter({ hasText: 'Confirmar liquidação' })
+    const confirmButton = page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar liquidação', exact: true })
     await expect(confirmButton).toHaveCount(1)
     await confirmButton.click()
 

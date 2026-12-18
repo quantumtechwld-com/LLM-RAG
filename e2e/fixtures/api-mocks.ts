@@ -10,6 +10,7 @@ import {
   mockPatients,
   mockTenantConfig,
   mockPayments,
+  E2E_FIXED_NOW,
   mockWhatsAppConversations,
   type MockWhatsAppConversation,
 } from './test-data'
@@ -76,6 +77,7 @@ export async function setupAdminMocks(page: Page, tenant: string, options: { wha
   const t = tenant
   let calendarConnected = true
   let whatsappEnabled = options.whatsappEnabled ?? true
+  const payments = structuredClone(mockPayments) as Array<(typeof mockPayments)[number] & { balancePaidAt?: string }>
   const conversations: MockWhatsAppConversation[] = structuredClone(mockWhatsAppConversations)
 
   // Tenant config — required by useTenantLocale hook (i18n locale + config)
@@ -278,11 +280,16 @@ export async function setupAdminMocks(page: Page, tenant: string, options: { wha
 
   // Payments (TASK-08)
   await page.route(`**/admin/${t}/payments**`, (route) =>
-    route.fulfill({ status: 200, json: { data: mockPayments, total: mockPayments.length, page: 1, limit: 20 } }),
+    route.fulfill({ status: 200, json: { data: payments, total: payments.length, page: 1, limit: 20 } }),
   )
-  await page.route(`**/admin/${t}/payments/*/settle-balance`, (route) =>
-    route.fulfill({ status: 200, json: { data: mockPayments[0] } }),
-  )
+  await page.route(`**/admin/${t}/payments/*/settle-balance`, async (route) => {
+    const paymentPath = new URL(route.request().url()).pathname.split('/').filter(Boolean)
+    const paymentId = paymentPath[paymentPath.length - 2]
+    const payment = payments.find((item) => item._id === paymentId)
+    if (!payment) return route.fulfill({ status: 404, json: { error: { message: 'Pagamento não encontrado' } } })
+    payment.balancePaidAt = E2E_FIXED_NOW
+    return route.fulfill({ status: 200, json: { data: payment } })
+  })
 
   // P1.6 — WhatsApp human handoff. State is kept in the mock to exercise the
   // same master-detail transitions as the real API.

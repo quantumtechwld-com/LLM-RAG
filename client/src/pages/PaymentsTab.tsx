@@ -217,12 +217,13 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
                           </AlertDialogHeader>
                           <AlertDialogFooter>
                             <AlertDialogClose>{t('common.cancel', 'Cancelar')}</AlertDialogClose>
-                            <AlertDialogClose>
-                              {/* TASK08-004: use p._id from closure directly, no settlingTarget state needed */}
-                              <Button onClick={() => void handleSettle(p._id)}>
-                                {t('admin.payments.settle_confirm_action', 'Confirmar liquidação')}
-                              </Button>
-                            </AlertDialogClose>
+                            <AlertDialogClose
+                              render={
+                                <Button onClick={() => void handleSettle(p._id)}>
+                                  {t('admin.payments.settle_confirm_action', 'Confirmar liquidação')}
+                                </Button>
+                              }
+                            />
                           </AlertDialogFooter>
                         </AlertDialogContent>
                       </AlertDialog>

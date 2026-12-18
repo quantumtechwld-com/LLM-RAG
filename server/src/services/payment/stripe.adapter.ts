@@ -161,7 +161,7 @@ export class StripeAdapter implements PaymentProviderAdapter {
 
     if (event.type === 'checkout.session.completed' ||
       event.type === 'checkout.session.async_payment_succeeded') {
-      const session = event.data.object as Stripe.Checkout.Session
+      const session = event.data.object
       result.providerRef = session.id
       result.status = session.payment_status === 'paid' ? 'paid' : 'pending'
       if (session.amount_total !== null) result.amountCents = session.amount_total
@@ -187,7 +187,7 @@ export class StripeAdapter implements PaymentProviderAdapter {
         }
       }
     } else if (event.type === 'checkout.session.expired') {
-      const session = event.data.object as Stripe.Checkout.Session
+      const session = event.data.object
       result.providerRef = session.id
       result.status = 'expired'
       if (session.amount_total !== null) result.amountCents = session.amount_total
@@ -198,7 +198,7 @@ export class StripeAdapter implements PaymentProviderAdapter {
       event.type === 'payment_intent.payment_failed') {
       result.status = 'pending'
       if (event.type === 'payment_intent.payment_failed') {
-        const intent = event.data.object as Stripe.PaymentIntent
+        const intent = event.data.object
         result.providerRef = intent.metadata?.['checkoutSessionId'] ?? intent.id
         result.paymentIntentId = intent.id
         if (intent.metadata?.['tenantSlug']) result.tenantSlug = intent.metadata['tenantSlug']
@@ -206,7 +206,7 @@ export class StripeAdapter implements PaymentProviderAdapter {
         result.amountCents = intent.amount
         result.currency = intent.currency.toUpperCase()
       } else {
-        const session = event.data.object as Stripe.Checkout.Session
+        const session = event.data.object
         result.providerRef = session.id
         if (session.metadata?.['tenantSlug']) result.tenantSlug = session.metadata['tenantSlug']
         if (session.metadata?.['appointmentId']) result.appointmentId = session.metadata['appointmentId']

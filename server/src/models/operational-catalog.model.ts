@@ -70,7 +70,7 @@ const CatalogItemSchema = new Schema<ICatalogUnit>(
     timezone: {
       type: String,
       validate: {
-        validator: (value: string | undefined) => value === undefined || isValidIanaTimezone(value),
+        validator: (value: string | undefined): boolean => value === undefined || isValidIanaTimezone(value),
         message: 'Unit timezone must be a valid IANA timezone',
       },
     },

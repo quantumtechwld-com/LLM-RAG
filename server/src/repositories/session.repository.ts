@@ -1,5 +1,10 @@
 import { SessionModel } from '@models/session.model'
-import type { HandoffStatus, ISessionJourney, SessionJourneyStage } from '@models/session.model'
+import type {
+  HandoffStatus,
+  ISessionHandoffSummary,
+  ISessionJourney,
+  SessionJourneyStage,
+} from '@models/session.model'
 import type { Message } from '@shared/types'
 
 export async function findOrCreateWhatsAppSession(
@@ -316,12 +321,24 @@ export interface WhatsAppConversationListItem {
   updatedAt: Date
 }
 
+interface WhatsAppSessionRecord {
+  sessionId: string
+  tenantSlug: string
+  actorKey: string
+  messages: Message[]
+  handoffStatus?: HandoffStatus
+  handoffPausedUntil?: Date
+  handoffAssignedTo?: string
+  handoffSummary?: ISessionHandoffSummary
+  updatedAt: Date
+}
+
 function effectiveHandoffStatus(status: HandoffStatus | undefined, pausedUntil: Date | undefined): HandoffStatus {
   if (status === 'human_active' && pausedUntil && pausedUntil.getTime() <= Date.now()) return 'waiting_human'
   return status ?? 'bot'
 }
 
-function mapConversation(doc: any): WhatsAppConversationListItem {
+function mapConversation(doc: WhatsAppSessionRecord): WhatsAppConversationListItem {
   const status = effectiveHandoffStatus(doc.handoffStatus, doc.handoffPausedUntil)
   const lastMessage = doc.messages?.[doc.messages.length - 1]
   return {
@@ -351,14 +368,14 @@ export async function listWhatsAppConversations(
     ]
   } else if (status) filter.handoffStatus = status
   const [docs, total] = await Promise.all([
-    SessionModel.find(filter).sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit).lean().exec(),
+    SessionModel.find(filter).sort({ updatedAt: -1 }).skip((page - 1) * limit).limit(limit).lean<WhatsAppSessionRecord[]>().exec(),
     SessionModel.countDocuments(filter),
   ])
   return { conversations: docs.map(mapConversation), total }
 }
 
-export async function getWhatsAppConversation(sessionId: string, tenantSlug: string): Promise<any | null> {
-  return SessionModel.findOne({ sessionId, tenantSlug, channel: 'whatsapp' }).lean().exec()
+export async function getWhatsAppConversation(sessionId: string, tenantSlug: string): Promise<WhatsAppSessionRecord | null> {
+  return SessionModel.findOne({ sessionId, tenantSlug, channel: 'whatsapp' }).lean<WhatsAppSessionRecord>().exec()
 }
 
 export async function setWhatsAppHandoff(
@@ -367,7 +384,7 @@ export async function setWhatsAppHandoff(
   nextStatus: HandoffStatus,
   actor: string,
   summary?: { intent?: string; collectedData?: Record<string, string>; transferReason?: string },
-): Promise<any | null> {
+): Promise<WhatsAppSessionRecord | null> {
   const update: Record<string, unknown> = {
     handoffStatus: nextStatus,
     handoffAssignedTo: nextStatus === 'human_active' ? actor : undefined,
@@ -387,7 +404,7 @@ export async function setWhatsAppHandoff(
     { sessionId, tenantSlug, channel: 'whatsapp', ...eligibleFilter },
     { $set: update, ...(nextStatus !== 'human_active' ? { $unset: { handoffAssignedTo: 1, handoffPausedUntil: 1 } } : {}) },
     { new: true },
-  ).lean().exec()
+  ).lean<WhatsAppSessionRecord>().exec()
 }
 
 export async function getWhatsAppHandoff(sessionId: string, tenantSlug: string): Promise<{ status: HandoffStatus; pausedUntil?: Date } | null> {

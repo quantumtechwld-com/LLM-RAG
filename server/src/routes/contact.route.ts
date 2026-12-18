@@ -80,10 +80,8 @@ const copy = {
   },
 } as const
 
-type Lang = keyof typeof copy
-
 function leadHtml(data: z.infer<typeof DemoRequestSchema>): string {
-  const t = copy[data.lang as Lang]
+  const t = copy[data.lang]
   const utmLink = `${LANDING_URL}?utm_source=email&utm_medium=transactional&utm_campaign=demo-confirmation&utm_content=cta-button`
   return `<!DOCTYPE html>
 <html lang="${data.lang}">
@@ -117,7 +115,7 @@ function leadHtml(data: z.infer<typeof DemoRequestSchema>): string {
 
 function adminHtml(data: z.infer<typeof DemoRequestSchema>): string {
   const ts = new Date().toISOString().replace('T', ' ').substring(0, 19) + ' UTC'
-  const row = (label: string, value: string) =>
+  const row = (label: string, value: string): string =>
     `<tr><td style="color:#71717a;font-size:13px;padding:5px 20px 5px 0;vertical-align:top;white-space:nowrap">${label}</td><td style="color:#18181b;font-size:13px;padding:5px 0">${value}</td></tr>`
   return `<!DOCTYPE html>
 <html><head><meta charset="UTF-8"></head>
@@ -146,7 +144,7 @@ contactRouter.post(
     }
 
     const data = parsed.data
-    const t = copy[data.lang as Lang]
+    const t = copy[data.lang]
 
     const [leadSent, adminSent] = await Promise.all([
       sendEmail(data.email, t.subject, leadHtml(data)),

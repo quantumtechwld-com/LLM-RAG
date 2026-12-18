@@ -95,7 +95,7 @@ async function issueNextOffer(
 ): Promise<WaitlistOfferCandidate | null> {
   const offer = released.offer
   if (!offer || !released.slotId) return null
-  while (true) {
+  while (released.slotId) {
     if (!(await slotIsAvailable(tenantSlug, offer, released.date, released.time, released.slotId))) {
       logger.info(
         { event: 'waitlist.offer.skipped_unavailable', tenantSlug, sourceId, date: released.date },
@@ -167,6 +167,7 @@ async function issueNextOffer(
       'Falha de SMS; a vaga será oferecida ao próximo paciente elegível',
     )
   }
+  return null
 }
 
 async function runClaimedPromotion(
