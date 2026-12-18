@@ -1,6 +1,6 @@
-import { type ClientSession, type Types } from 'mongoose'
+import { type ClientSession, type QueryFilter, type Types } from 'mongoose'
 import { AppointmentModel, type IAppointment } from '@models/appointment.model'
-import { ReturnGrantModel } from '@models/return-grant.model'
+import { ReturnGrantModel, type IReturnGrant } from '@models/return-grant.model'
 import { AuditLogModel } from '@models/audit-log.model'
 import {
   AppointmentSlotConflictError,
@@ -77,18 +77,19 @@ export async function consumeReturnGrantAndCreateAppointment(input: {
     }
   }
 
-  const grant = await ReturnGrantModel.findOneAndUpdate(
-    {
+  const grantFilter: QueryFilter<IReturnGrant> = {
       tenantSlug: input.tenantSlug,
       normalizedPhone: input.normalizedPhone,
       professionalId: input.professionalId,
       specialtyId: input.specialtyId,
       attendedAt: { $gte: minimumAttendedAt, $lte: input.returnAt },
       $or: [
-        { status: 'available' },
-        ...(proposalId ? [{ status: 'consumed', consumedByProposalId: proposalId }] : []),
+        { status: 'available' as const },
+        ...(proposalId ? [{ status: 'consumed' as const, consumedByProposalId: proposalId }] : []),
       ],
-    },
+    }
+  const grant = await ReturnGrantModel.findOneAndUpdate(
+    grantFilter,
     {
       $set: {
         status: 'consumed',
@@ -111,7 +112,7 @@ export async function consumeReturnGrantAndCreateAppointment(input: {
       if (isActiveSlotConflict(error)) {
         // restore grant to available so the patient can retry with a different slot
         await ReturnGrantModel.updateOne(
-          { _id: grant._id },
+          { _id: (grant as IReturnGrant)._id },
           { $set: { status: 'available' }, $unset: { consumedAt: '' } },
         ).exec()
         throw new AppointmentSlotConflictError(input.tenantSlug, input.appointment.slotId)

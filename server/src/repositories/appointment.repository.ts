@@ -87,7 +87,7 @@ export function isShortCodeConflict(error: unknown): boolean {
 
 async function queueCalendarOperationForExistingAppointment(
   tenantSlug: string,
-  appointmentId: unknown,
+  appointmentId: Types.ObjectId,
   operation: 'upsert' | 'delete',
 ): Promise<void> {
   try {
@@ -282,7 +282,7 @@ export async function updateWaitlistPromotion(
 
 async function queueCalendarMoveForExistingAppointment(
   tenantSlug: string,
-  appointmentId: unknown,
+  appointmentId: Types.ObjectId,
   previousProfessionalId: string,
 ): Promise<void> {
   try {
@@ -592,7 +592,7 @@ export async function activatePendingPaymentAppointment(
   const updated = await AppointmentModel.findOneAndUpdate(
     { _id: id, tenantSlug, status: 'pending_payment' },
     { $set: { status: 'active' } },
-    { new: false },
+    { new: false, updatePipeline: true },
   )
     .select('_id calendarSync')
     .lean()
@@ -694,7 +694,7 @@ export async function cancelAppointment(
   const doc = await AppointmentModel.findOneAndUpdate(
     filter,
     atomicCancellationUpdate(),
-    { new: false },
+    { new: false, updatePipeline: true },
   )
     .lean()
     .exec()
@@ -760,7 +760,7 @@ export async function cancelAppointmentByDetails(
   const doc = await AppointmentModel.findOneAndUpdate(
     filter,
     atomicCancellationUpdate(),
-    { new: false },
+    { new: false, updatePipeline: true },
   )
     .lean()
     .exec()

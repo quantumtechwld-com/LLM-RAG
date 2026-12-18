@@ -85,8 +85,8 @@ const PaymentSchema = new Schema<IPayment>(
       min: 0,
       validate: {
         // required when isDeposit is true
-        validator: function (this: IPayment, v: number | undefined): boolean {
-          return !this.isDeposit || v != null
+        validator: function (v: number | undefined): boolean {
+          return !(this as IPayment).isDeposit || v != null
         },
         message: 'totalAmountCents is required when isDeposit is true',
       },
@@ -95,8 +95,8 @@ const PaymentSchema = new Schema<IPayment>(
       type: Number,
       min: 0,
       validate: {
-        validator: function (this: IPayment, v: number | undefined): boolean {
-          return !this.isDeposit || v != null
+        validator: function (v: number | undefined): boolean {
+          return !(this as IPayment).isDeposit || v != null
         },
         message: 'balanceDueCents is required when isDeposit is true',
       },

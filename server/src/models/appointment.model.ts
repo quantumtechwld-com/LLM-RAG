@@ -281,9 +281,8 @@ AppointmentSchema.index(
 // probabilidade de colisão a praticamente zero); o índice único acima continua a ser a garantia
 // definitiva contra corridas concorrentes — os repositórios que chamam `.create()` fazem retry
 // nesse cenário residual (ver `isShortCodeConflict` em appointment.repository.ts).
-AppointmentSchema.pre('validate', async function (next) {
+AppointmentSchema.pre('validate', async function () {
   if (this.shortCode) {
-    next()
     return
   }
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -294,11 +293,10 @@ AppointmentSchema.pre('validate', async function (next) {
     })
     if (!exists) {
       this.shortCode = candidate
-      next()
       return
     }
   }
-  next(new Error('Não foi possível gerar um código curto único para a consulta.'))
+  throw new Error('Não foi possível gerar um código curto único para a consulta.')
 })
 
 export const AppointmentModel = model<IAppointment>('Appointment', AppointmentSchema)

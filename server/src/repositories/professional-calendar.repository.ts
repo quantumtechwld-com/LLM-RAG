@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
+import { Types, type QueryFilter } from 'mongoose'
 import {
   ProfessionalCalendarConnectionModel,
   ProfessionalCalendarOAuthStateModel,
   type IProfessionalCalendarConnection,
   type IEncryptedCalendarSecret,
 } from '@models/professional-calendar.model'
-import { AppointmentModel } from '@models/appointment.model'
+import { AppointmentModel, type IAppointment } from '@models/appointment.model'
 
 export interface NewCalendarOAuthState {
   state: string
@@ -17,7 +18,7 @@ export interface NewCalendarOAuthState {
 }
 
 export interface CalendarSyncJob {
-  _id: unknown
+  _id: Types.ObjectId
   tenantSlug: string
   professionalId: string
   paciente?: string
@@ -513,7 +514,7 @@ export async function disconnectProfessionalAppointments(
 
 export async function markCalendarSyncDisconnected(
   tenantSlug: string,
-  appointmentId: unknown,
+  appointmentId: Types.ObjectId,
 ): Promise<void> {
   await AppointmentModel.updateOne(
     { _id: appointmentId, tenantSlug, 'calendarSync.status': 'processing' },
@@ -530,7 +531,7 @@ export async function markCalendarSyncDisconnected(
 
 export async function requeueCalendarSyncClaim(input: {
   tenantSlug: string
-  appointmentId: unknown
+  appointmentId: Types.ObjectId
   attempts: number
   now: Date
 }): Promise<void> {
@@ -625,7 +626,7 @@ export async function claimCalendarSyncAppointment(input: {
   maxAttempts: number
   includePatientDetails: boolean
 }): Promise<CalendarSyncJob | null> {
-  const candidateFilter = {
+  const candidateFilter: QueryFilter<IAppointment> = {
     tenantSlug: input.tenantSlug,
     'calendarSync.attempts': { $lt: input.maxAttempts },
     $or: [
@@ -748,7 +749,7 @@ export async function failExhaustedCalendarSyncLeases(input: {
 
 export async function markCalendarSyncSucceeded(
   tenantSlug: string,
-  appointmentId: unknown,
+  appointmentId: Types.ObjectId,
   eventId?: string,
 ): Promise<void> {
   const updated = await AppointmentModel.updateOne(
@@ -785,7 +786,7 @@ export async function markCalendarSyncSucceeded(
 
 export async function markCalendarSyncMoved(
   tenantSlug: string,
-  appointmentId: unknown,
+  appointmentId: Types.ObjectId,
   previousProfessionalId: string,
 ): Promise<void> {
   await AppointmentModel.updateOne(
@@ -814,7 +815,7 @@ export async function markCalendarSyncMoved(
 
 export async function markCalendarSyncFailed(input: {
   tenantSlug: string
-  appointmentId: unknown
+  appointmentId: Types.ObjectId
   attempts: number
   nextAttemptAt?: Date
 }): Promise<void> {

@@ -144,7 +144,7 @@ async function findSimilarChunksLocal(
     .map((chunk) => ({
       text: chunk.text,
       namespace: chunk.namespace,
-      metadata: (chunk.metadata as Record<string, unknown>) ?? {},
+      metadata: chunk.metadata ?? {},
       score: dotProduct(queryEmbedding, chunk.embedding),
     }))
     .sort((a, b) => b.score - a.score)
@@ -371,7 +371,7 @@ export async function findSimilarDraftChunksBySource(
     .map((chunk) => ({
       text: chunk.text,
       namespace: chunk.namespace,
-      metadata: (chunk.metadata as Record<string, unknown>) ?? {},
+      metadata: chunk.metadata ?? {},
       score: dotProduct(queryEmbedding, chunk.embedding),
     }))
     .sort((a, b) => b.score - a.score)

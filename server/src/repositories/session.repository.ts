@@ -1,6 +1,8 @@
 import { SessionModel } from '@models/session.model'
+import type { QueryFilter } from 'mongoose'
 import type {
   HandoffStatus,
+  ISession,
   ISessionHandoffSummary,
   ISessionJourney,
   SessionJourneyStage,
@@ -391,7 +393,7 @@ export async function setWhatsAppHandoff(
     handoffPausedUntil: nextStatus === 'human_active' ? new Date(Date.now() + 8 * 60 * 60 * 1000) : undefined,
   }
   if (summary) update.handoffSummary = summary
-  const eligibleFilter = nextStatus === 'human_active'
+  const eligibleFilter: QueryFilter<ISession> = nextStatus === 'human_active'
     ? {
         $or: [
           { handoffStatus: { $in: ['bot', 'waiting_human'] } },
