@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Known non-secret generic-api-key false positives in privacy UI and deployment documentation"
+paths = [
+  '''^client/src/pages/PrivacyPage\.tsx$''',
+  '''^docs/DEPLOYMENT\.md$''',
+]
