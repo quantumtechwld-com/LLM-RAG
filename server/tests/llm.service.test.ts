@@ -56,6 +56,73 @@ function makeToolCallStream(toolName: string, argumentsStr: string) {
 beforeEach(() => { mockCreate.mockReset() })
 
 describe('streamChat', () => {
+  it('passes the SSE abort signal to the OpenAI request', async () => {
+    mockCreate.mockResolvedValueOnce(makeStream(null))
+    const controller = new AbortController()
+
+    const result = await streamChat(MESSAGES, '', CONFIG, undefined, undefined, undefined, undefined, undefined, controller.signal)
+
+    expect(result.ok).toBe(true)
+    expect(mockCreate.mock.calls[0]?.[1]).toEqual({ signal: controller.signal })
+  })
+
+  it('stops before executing a tool when the signal is already aborted', async () => {
+    mockCreate.mockResolvedValueOnce(makeToolCallStream('buscar_agenda', '{}'))
+    const controller = new AbortController()
+    const handler = vi.fn().mockResolvedValue({ ok: true })
+    const tool = {
+      name: 'agenda',
+      functions: [{ name: 'buscar_agenda', description: 'Busca a agenda', parameters: {} }],
+      handler,
+    }
+
+    const result = await streamChat(MESSAGES, '', CONFIG, [tool], undefined, undefined, undefined, undefined, controller.signal)
+    if (!result.ok) throw new Error('expected ok result')
+    controller.abort()
+    await collect(result.value)
+
+    expect(handler).not.toHaveBeenCalled()
+    expect(mockCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not start a second OpenAI round after a running tool observes abort', async () => {
+    mockCreate.mockResolvedValueOnce(makeToolCallStream('buscar_agenda', '{}'))
+    const controller = new AbortController()
+    let release!: () => void
+    const toolFinished = new Promise<void>((resolve) => { release = resolve })
+    const handler = vi.fn(async () => {
+      await toolFinished
+      return { ok: true }
+    })
+    const tool = {
+      name: 'agenda',
+      functions: [{ name: 'buscar_agenda', description: 'Busca a agenda', parameters: {} }],
+      handler,
+    }
+
+    const result = await streamChat(MESSAGES, '', CONFIG, [tool], undefined, undefined, undefined, undefined, controller.signal)
+    if (!result.ok) throw new Error('expected ok result')
+    const collecting = collect(result.value)
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
+    controller.abort()
+    release()
+    await collecting
+
+    expect(mockCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it('interrupts retry backoff after abort without starting another OpenAI attempt', async () => {
+    mockCreate.mockRejectedValue(new Error('temporary failure'))
+    const controller = new AbortController()
+    const request = streamChat(MESSAGES, '', CONFIG, undefined, undefined, undefined, undefined, undefined, controller.signal)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    controller.abort()
+    const result = await request
+
+    expect(result.ok).toBe(false)
+    expect(mockCreate).toHaveBeenCalledTimes(1)
+  })
+
   it('returns Ok with a generator on success', async () => {
     mockCreate.mockResolvedValueOnce(makeStream('Olá', ' mundo', null))
 

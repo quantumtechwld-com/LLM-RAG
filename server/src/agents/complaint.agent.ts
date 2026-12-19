@@ -17,11 +17,22 @@ export function handleComplaint(
   intent: string = 'complaint',
   sessionId?: string,
   detectedLanguage?: DetectedLanguage,
+  signal?: AbortSignal,
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const overlay = config.agent?.specialistOverlays?.[intent] ?? DEFAULT_OVERLAY
   const agentConfig: TenantConfig = {
     ...config,
     persona: { ...config.persona, systemPrompt: config.persona.systemPrompt + overlay },
   }
-  return streamChat(messages, context, agentConfig, undefined, sessionId, detectedLanguage)
+  return streamChat(
+    messages,
+    context,
+    agentConfig,
+    undefined,
+    sessionId,
+    detectedLanguage,
+    undefined,
+    undefined,
+    signal,
+  )
 }

@@ -23,11 +23,22 @@ export function handleScheduling(
   detectedLanguage?: DetectedLanguage,
   actorKey?: string,
   channel?: 'web' | 'whatsapp',
+  signal?: AbortSignal,
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const overlay = config.agent?.specialistOverlays?.[intent] ?? DEFAULT_OVERLAY
   const agentConfig: TenantConfig = {
     ...config,
     persona: { ...config.persona, systemPrompt: config.persona.systemPrompt + overlay },
   }
-  return streamChat(messages, context, agentConfig, tools, sessionId, detectedLanguage, actorKey, channel)
+  return streamChat(
+    messages,
+    context,
+    agentConfig,
+    tools,
+    sessionId,
+    detectedLanguage,
+    actorKey,
+    channel,
+    signal,
+  )
 }

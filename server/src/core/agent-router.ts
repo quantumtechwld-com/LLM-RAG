@@ -39,6 +39,7 @@ export async function routeMessage(
   detectedLanguage?: DetectedLanguage,
   actorKey?: string,
   channel?: 'web' | 'whatsapp',
+  signal?: AbortSignal,
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const agentConfig = config.agent
 
@@ -47,18 +48,44 @@ export async function routeMessage(
 
   // 1. Compress history if it exceeds the token budget
   const maxTokens = agentConfig?.memoryMaxTokens ?? DEFAULT_MEMORY_MAX_TOKENS
-  const compressed = await compressHistory(messages, config, maxTokens)
+  const compressed = signal
+    ? await compressHistory(messages, config, maxTokens, signal)
+    : await compressHistory(messages, config, maxTokens)
 
   // 2. Classify intent — fall back to direct chat if triage itself fails
   let classification
   try {
-    classification = await classifyIntent(compressed, config)
+    classification = signal
+      ? await classifyIntent(compressed, config, signal)
+      : await classifyIntent(compressed, config)
   } catch (err) {
+    if (signal?.aborted) throw err
     logger.error(
       { event: 'agent-router.triage.error', err },
       'Triage failed — falling back to direct chat',
     )
-    return streamChat(compressed, context, config, tools, sessionId, detectedLanguage, actorKey, channel)
+    return signal
+      ? streamChat(
+          compressed,
+          context,
+          config,
+          tools,
+          sessionId,
+          detectedLanguage,
+          actorKey,
+          channel,
+          signal,
+        )
+      : streamChat(
+          compressed,
+          context,
+          config,
+          tools,
+          sessionId,
+          detectedLanguage,
+          actorKey,
+          channel,
+        )
   }
 
   // 2b. Sessão com fluxo de identidade/marcação em curso — não confiar cegamente na
@@ -122,30 +149,63 @@ export async function routeMessage(
 
   // 4. Route to specialist agent based on intent
   if (toolIntents.includes(classification.intent)) {
-    return handleScheduling(
-      compressed,
-      context,
-      config,
-      tools,
-      classification.intent,
-      sessionId,
-      detectedLanguage,
-      actorKey,
-      channel,
-    )
+    return signal
+      ? handleScheduling(
+          compressed,
+          context,
+          config,
+          tools,
+          classification.intent,
+          sessionId,
+          detectedLanguage,
+          actorKey,
+          channel,
+          signal,
+        )
+      : handleScheduling(
+          compressed,
+          context,
+          config,
+          tools,
+          classification.intent,
+          sessionId,
+          detectedLanguage,
+          actorKey,
+          channel,
+        )
   }
 
   if (classification.intent === 'complaint' || classification.intent === escalationIntent) {
-    return handleComplaint(
-      compressed,
-      context,
-      config,
-      classification.intent,
-      sessionId,
-      detectedLanguage,
-    )
+    return signal
+      ? handleComplaint(
+          compressed,
+          context,
+          config,
+          classification.intent,
+          sessionId,
+          detectedLanguage,
+          signal,
+        )
+      : handleComplaint(
+          compressed,
+          context,
+          config,
+          classification.intent,
+          sessionId,
+          detectedLanguage,
+        )
   }
 
   // Default: faq handler (covers 'faq' and any unknown/custom intent)
-  return handleFAQ(compressed, context, config, classification.intent, sessionId, detectedLanguage)
+  return signal
+    ? handleFAQ(
+        compressed,
+        context,
+        config,
+        classification.intent,
+        sessionId,
+        detectedLanguage,
+        signal,
+      )
+    : handleFAQ(compressed, context, config, classification.intent, sessionId, detectedLanguage)
 }

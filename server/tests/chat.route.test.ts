@@ -215,6 +215,17 @@ describe('POST /chat/:tenant — SSE streaming', () => {
     expect(res.headers['content-type']).toContain('text/event-stream')
   })
 
+  it('keeps the OpenAI signal active after a normal SSE completion', async () => {
+    const res = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'Olá' }] })
+
+    expect(res.status).toBe(200)
+    const signal = mockChatCreate.mock.calls[0]?.[1]?.signal as AbortSignal | undefined
+    expect(signal).toBeInstanceOf(AbortSignal)
+    expect(signal?.aborted).toBe(false)
+  })
+
   it('sets X-Session-Id header on the response', async () => {
     const res = await request(app)
       .post(`/chat/${TENANT}`)

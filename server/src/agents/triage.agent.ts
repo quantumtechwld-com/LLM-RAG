@@ -56,6 +56,7 @@ Reply with ONLY valid JSON, no markdown:
 export async function classifyIntent(
   messages: Message[],
   config: TenantConfig,
+  signal?: AbortSignal,
 ): Promise<ClassificationResult> {
   const validIntents = (config.agent?.intents ?? DEFAULT_INTENTS).map((i) => i.name)
   const fallbackIntent = config.agent?.fallbackIntent ?? 'faq'
@@ -73,13 +74,16 @@ export async function classifyIntent(
   const triageModel = config.agent?.triageModel ?? config.llm.model
 
   const startedAt = Date.now()
-  const response = await openai.chat.completions.create({
-    model: triageModel,
-    temperature: 0,
-    max_tokens: 150,
-    messages: openaiMessages,
-    response_format: { type: 'json_object' },
-  })
+  const response = await openai.chat.completions.create(
+    {
+      model: triageModel,
+      temperature: 0,
+      max_tokens: 150,
+      messages: openaiMessages,
+      response_format: { type: 'json_object' },
+    },
+    { signal },
+  )
   const durationMs = Date.now() - startedAt
   logger.info(
     { event: 'llm.call', stage: 'triage', model: triageModel, durationMs },
