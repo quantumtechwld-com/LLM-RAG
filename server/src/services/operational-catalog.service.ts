@@ -9,7 +9,7 @@ import {
   type OperationalOfferUpdate,
 } from '@repositories/operational-catalog.repository'
 import { cancelWaitlistEntriesForOffer } from '@repositories/waitlist.repository'
-import { isReferenced, isReferencedWithAliases } from '@utils/catalog-text-matcher'
+import { isReferenced, resolveCatalogCandidates } from '@utils/catalog-text-matcher'
 import { getTenant } from './tenant.service'
 import type { CatalogOffersResponse } from '@shared/types'
 
@@ -38,6 +38,7 @@ export interface OfferQuote {
 export type OperationalResponseGuardrail =
   | { kind: 'not-operational' }
   | { kind: 'fallback'; message: string }
+  | { kind: 'ambiguous'; context: string }
   | { kind: 'confirmed'; context: string }
   | { kind: 'deferred-to-tool'; context: string }
 
@@ -128,22 +129,69 @@ export async function evaluateOperationalResponse(
     return { kind: 'fallback', message: OPERATIONAL_FALLBACK }
   }
 
-  const unit = catalog.units.find(
-    (candidate) =>
-      candidate.active && isReferencedWithAliases(message, candidate.id, candidate.name),
-  )
-  const specialty = catalog.specialties.find(
-    (candidate) =>
-      candidate.active && isReferencedWithAliases(message, candidate.id, candidate.name),
-  )
-  const professional = catalog.professionals.find(
-    (candidate) =>
-      candidate.active && isReferencedWithAliases(message, candidate.id, candidate.name),
-  )
-  const service = catalog.services.find(
-    (candidate) =>
-      candidate.active && isReferencedWithAliases(message, candidate.id, candidate.name),
-  )
+  const unitResolution = resolveCatalogCandidates(catalog.units, message, { inputType: 'message' })
+  const specialtyResolution = resolveCatalogCandidates(catalog.specialties, message, {
+    inputType: 'message',
+  })
+  const professionalResolution = resolveCatalogCandidates(catalog.professionals, message, {
+    inputType: 'message',
+  })
+  const serviceResolution = resolveCatalogCandidates(catalog.services, message, {
+    inputType: 'message',
+  })
+
+  const ambiguousResolutions = [
+    {
+      label: 'unidades',
+      candidates: unitResolution.candidates,
+      ambiguous: unitResolution.ambiguous,
+    },
+    {
+      label: 'especialidades',
+      candidates: specialtyResolution.candidates,
+      ambiguous: specialtyResolution.ambiguous,
+    },
+    {
+      label: 'profissionais',
+      candidates: professionalResolution.candidates,
+      ambiguous: professionalResolution.ambiguous,
+    },
+    {
+      label: 'serviços',
+      candidates: serviceResolution.candidates,
+      ambiguous: serviceResolution.ambiguous,
+    },
+  ].filter((entry) => entry.ambiguous)
+
+  if (ambiguousResolutions.length > 0) {
+    return {
+      kind: 'ambiguous',
+      context: [
+        'DESAMBIGUAÇÃO OBRIGATÓRIA DO CATÁLOGO OPERACIONAL:',
+        ...ambiguousResolutions.map((entry) => {
+          const details = entry.candidates.map((candidate) => {
+            if (entry.label !== 'profissionais') return candidate.name
+            const professional = candidate as (typeof catalog.professionals)[number]
+            const specialtyName = catalog.specialties.find(
+              (s) => s.id === professional.specialtyId,
+            )?.name
+            const unitNames = catalog.units
+              .filter((u) => professional.unitIds.includes(u.id))
+              .map((u) => u.name)
+              .join(', ')
+            return `${professional.name}${specialtyName ? ` — ${specialtyName}` : ''}${unitNames ? ` (${unitNames})` : ''}`
+          })
+          return `Candidatos de ${entry.label}: ${details.join('; ')}.`
+        }),
+        'Não escolha nenhum candidato sozinho. Peça ao utilizador que esclareça a opção pretendida antes de responder ou agendar.',
+      ].join('\n'),
+    }
+  }
+
+  const unit = unitResolution.matches[0]
+  const specialty = specialtyResolution.matches[0]
+  const professional = professionalResolution.matches[0]
+  const service = serviceResolution.matches[0]
 
   if (!unit || !specialty || !professional || !service) {
     if (specialty) {

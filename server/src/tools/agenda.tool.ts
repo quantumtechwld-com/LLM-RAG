@@ -34,10 +34,7 @@ import {
   updateSessionJourney,
 } from '@repositories/session.repository'
 import { scorePatient } from '@services/noshow.service'
-import {
-  sendReminder,
-  sendPaymentLinkSms,
-} from '@services/notification.service'
+import { sendReminder, sendPaymentLinkSms } from '@services/notification.service'
 import {
   sendOtp,
   verifyOtp,
@@ -55,7 +52,7 @@ import {
   promoteWaitlistAfterCancellation,
   releaseWaitlistOfferForRetry,
 } from '@services/waitlist-automatic.service'
-import { matchesCatalogFilter, isExactCatalogMatch } from '@utils/catalog-text-matcher'
+import { matchesCatalogFilter, resolveCatalogCandidates } from '@utils/catalog-text-matcher'
 import { env } from '../env'
 import { generateSlotsForDate, type Slot } from '@utils/appointment-slots'
 import {
@@ -734,7 +731,9 @@ async function createReservationRecord(
       consultaId: created.id,
       shortCode: created.shortCode,
       status: needsPayment ? 'pending_payment' : 'active',
-      paymentAmountCents: isReturnEligible ? 0 : reservation.commercialSnapshot.patientCopaymentCents,
+      paymentAmountCents: isReturnEligible
+        ? 0
+        : reservation.commercialSnapshot.patientCopaymentCents,
       unitName: quote.offer.unitName,
       specialtyName: quote.offer.specialtyName,
       noShowScore: noShowScore.score,
@@ -796,9 +795,18 @@ async function handleReservarConsulta(
 ): Promise<unknown> {
   const proposalScope = getProposalScope(call)
   if (!proposalScope) {
-    return { error: 'SESSION_BINDING_REQUIRED', mensagem: 'Não foi possível vincular a proposta à sessão actual.' }
+    return {
+      error: 'SESSION_BINDING_REQUIRED',
+      mensagem: 'Não foi possível vincular a proposta à sessão actual.',
+    }
   }
-  if (!(await getSessionConsent(proposalScope.sessionId, proposalScope.tenantSlug, proposalScope.actorKey))) {
+  if (
+    !(await getSessionConsent(
+      proposalScope.sessionId,
+      proposalScope.tenantSlug,
+      proposalScope.actorKey,
+    ))
+  ) {
     return {
       error: 'CONSENT_REQUIRED',
       mensagem: 'É necessário aceitar o tratamento de dados antes de solicitar uma marcação.',
@@ -806,7 +814,10 @@ async function handleReservarConsulta(
   }
   const previousProposal = await invalidateCurrentProposal(proposalScope)
   if (previousProposal === 'confirming') {
-    return { error: 'PROPOSAL_CONFIRMATION_IN_PROGRESS', mensagem: 'A confirmação anterior ainda está a ser processada.' }
+    return {
+      error: 'PROPOSAL_CONFIRMATION_IN_PROGRESS',
+      mensagem: 'A confirmação anterior ainda está a ser processada.',
+    }
   }
 
   const parsedInput = parseReservarConsultaInput(args, call.tenantSlug)
@@ -998,8 +1009,7 @@ async function handleConfirmarPropostaConsulta(
   if (!(await getSessionConsent(scope.sessionId, scope.tenantSlug, scope.actorKey))) {
     return { confirmado: false, code: 'CONSENT_REQUIRED' }
   }
-  const proposalWasPendingAtStart =
-    call.pendingProposalIdAtTurnStart === parsed.data.propostaId
+  const proposalWasPendingAtStart = call.pendingProposalIdAtTurnStart === parsed.data.propostaId
   if (
     !call.explicitProposalConfirmation &&
     (!proposalWasPendingAtStart || !isUnambiguousProposalAffirmation(call.userTurnText))
@@ -1038,7 +1048,9 @@ async function handleConfirmarPropostaConsulta(
                 call.tenantConfig?.phoneCountryCode ?? '351',
               ))
             ) {
-              throw new Error('A verificação de identidade expirou. Verifique novamente o telefone.')
+              throw new Error(
+                'A verificação de identidade expirou. Verifique novamente o telefone.',
+              )
             }
           }
           const quoteResult = resolveOfferForReservation(
@@ -1137,8 +1149,14 @@ async function handleConfirmarPropostaConsulta(
           }
           const paymentConfig = call.tenantConfig?.payment
           if (appointment.status === 'pending_payment') {
-            if (!paymentConfig?.enabled || !paymentConfig.mandatory || appointment.paymentAmountCents === undefined) {
-              const error = new Error('Mandatory payment configuration unavailable') as Error & { code: string }
+            if (
+              !paymentConfig?.enabled ||
+              !paymentConfig.mandatory ||
+              appointment.paymentAmountCents === undefined
+            ) {
+              const error = new Error('Mandatory payment configuration unavailable') as Error & {
+                code: string
+              }
               error.code = 'PAYMENT_UNAVAILABLE'
               throw error
             }
@@ -1179,7 +1197,7 @@ async function handleConfirmarPropostaConsulta(
                   60_000,
               ),
             )
-            if (proposal.telefone && checkoutUrl && await claimEffect('paymentSms')) {
+            if (proposal.telefone && checkoutUrl && (await claimEffect('paymentSms'))) {
               try {
                 await sendPaymentLinkSms({
                   paciente: proposal.paciente,
@@ -1250,10 +1268,12 @@ async function handleConfirmarPropostaConsulta(
     )
     return {
       confirmado: false,
-      error: error instanceof ProposalConfirmationFailure ? error.code : 'PROPOSAL_CONFIRMATION_FAILED',
-      mensagem: error instanceof ProposalConfirmationFailure
-        ? error.message
-        : 'A confirmação não pôde ser concluída.',
+      error:
+        error instanceof ProposalConfirmationFailure ? error.code : 'PROPOSAL_CONFIRMATION_FAILED',
+      mensagem:
+        error instanceof ProposalConfirmationFailure
+          ? error.message
+          : 'A confirmação não pôde ser concluída.',
     }
   }
 
@@ -1262,13 +1282,15 @@ async function handleConfirmarPropostaConsulta(
       ...confirmation,
       confirmado: false,
       error: confirmation.code,
-      mensagem: confirmation.code === 'PAYMENT_UNAVAILABLE'
-        ? 'Não foi possível iniciar o pagamento. O horário foi libertado. Tente novamente com uma nova proposta.'
-        : confirmation.mensagem ?? (confirmation.code === 'SLOT_UNAVAILABLE'
-          ? 'O horário já não está disponível. Escolha outro horário.'
-          : confirmation.code === 'PROPOSAL_CONFIRMATION_IN_PROGRESS'
-            ? 'A confirmação ainda está a ser processada.'
-            : 'A confirmação não pôde ser concluída.'),
+      mensagem:
+        confirmation.code === 'PAYMENT_UNAVAILABLE'
+          ? 'Não foi possível iniciar o pagamento. O horário foi libertado. Tente novamente com uma nova proposta.'
+          : (confirmation.mensagem ??
+            (confirmation.code === 'SLOT_UNAVAILABLE'
+              ? 'O horário já não está disponível. Escolha outro horário.'
+              : confirmation.code === 'PROPOSAL_CONFIRMATION_IN_PROGRESS'
+                ? 'A confirmação ainda está a ser processada.'
+                : 'A confirmação não pôde ser concluída.')),
     }
   }
   if (confirmation.status === 'pending_payment') {
@@ -1321,7 +1343,10 @@ export async function confirmProposalAtTransportBoundary(
   explicitAction = false,
 ): Promise<unknown> {
   return handleConfirmarPropostaConsulta(
-    { propostaId: proposalId, confirmacao: call.userTurnText ?? (explicitAction ? 'structured-action' : '') },
+    {
+      propostaId: proposalId,
+      confirmacao: call.userTurnText ?? (explicitAction ? 'structured-action' : ''),
+    },
     {
       ...call,
       explicitProposalConfirmation: explicitAction,
@@ -1364,7 +1389,8 @@ async function handleRecusarVagaListaEspera(
     return {
       recusada: false,
       error: 'CODIGO_NAO_CONFIRMADO',
-      mensagem: 'Para recusar, escreva RECUSAR seguido do código exato de 8 dígitos recebido por SMS.',
+      mensagem:
+        'Para recusar, escreva RECUSAR seguido do código exato de 8 dígitos recebido por SMS.',
     }
   }
   const result = await declineWaitlistOffer(call.tenantSlug, parsed.data.codigo)
@@ -1409,7 +1435,8 @@ async function handleAceitarVagaListaEspera(
     return {
       sucesso: false,
       error: 'OFERTA_INVALIDA_OU_EXPIRADA',
-      mensagem: 'Este código é inválido, já foi utilizado ou expirou. Peça uma nova vaga disponível.',
+      mensagem:
+        'Este código é inválido, já foi utilizado ou expirou. Peça uma nova vaga disponível.',
     }
   }
   const offer = claimResult.offer
@@ -1422,7 +1449,12 @@ async function handleAceitarVagaListaEspera(
     serviceId: offer.serviceId ?? '',
   }
   if (Object.values(selection).some((value) => !value)) {
-    await closeWaitlistOfferAsUnavailable(call.tenantSlug, offer.id, claimId, offer.promotionSourceId)
+    await closeWaitlistOfferAsUnavailable(
+      call.tenantSlug,
+      offer.id,
+      claimId,
+      offer.promotionSourceId,
+    )
     return {
       sucesso: false,
       error: 'OFERTA_INDISPONIVEL',
@@ -1437,7 +1469,12 @@ async function handleAceitarVagaListaEspera(
     selection.professionalId,
   )
   if ('error' in slot) {
-    await closeWaitlistOfferAsUnavailable(call.tenantSlug, offer.id, claimId, offer.promotionSourceId)
+    await closeWaitlistOfferAsUnavailable(
+      call.tenantSlug,
+      offer.id,
+      claimId,
+      offer.promotionSourceId,
+    )
     return {
       sucesso: false,
       error: 'VAGA_JA_INDISPONIVEL',
@@ -1449,7 +1486,12 @@ async function handleAceitarVagaListaEspera(
     await quoteActiveOfferBySelection(call.tenantSlug, selection),
   )
   if ('error' in quoted || quoted.offer.id !== offer.offeredOfferId) {
-    await closeWaitlistOfferAsUnavailable(call.tenantSlug, offer.id, claimId, offer.promotionSourceId)
+    await closeWaitlistOfferAsUnavailable(
+      call.tenantSlug,
+      offer.id,
+      claimId,
+      offer.promotionSourceId,
+    )
     return {
       sucesso: false,
       error: 'OFERTA_INDISPONIVEL',
@@ -1474,18 +1516,17 @@ async function handleAceitarVagaListaEspera(
     date: input.data,
     time: input.hora,
   })
-  const reservation = await createReservationRecord(
-    call,
-    quoted,
-    input,
-    slot.slot.id,
-    assessment,
-  )
+  const reservation = await createReservationRecord(call, quoted, input, slot.slot.id, assessment)
   if ('error' in reservation) {
     const occupied =
       reservation.error.startsWith('Horário ') && reservation.error.includes('já está reservado')
     if (occupied) {
-      await closeWaitlistOfferAsUnavailable(call.tenantSlug, offer.id, claimId, offer.promotionSourceId)
+      await closeWaitlistOfferAsUnavailable(
+        call.tenantSlug,
+        offer.id,
+        claimId,
+        offer.promotionSourceId,
+      )
       return {
         sucesso: false,
         error: 'VAGA_JA_INDISPONIVEL',
@@ -1538,7 +1579,8 @@ async function handleAceitarVagaListaEspera(
         status: 'pending_payment',
         consultaId: reservation.shortCode,
         ...(checkoutUrl ? { checkoutUrl } : {}),
-        mensagem: 'A vaga foi aceite e está reservada enquanto aguarda pagamento. Use o link enviado por SMS para concluir.',
+        mensagem:
+          'A vaga foi aceite e está reservada enquanto aguarda pagamento. Use o link enviado por SMS para concluir.',
       }
     } catch (error) {
       logger.error(
@@ -1553,7 +1595,8 @@ async function handleAceitarVagaListaEspera(
         sucesso: true,
         status: 'pending_payment',
         consultaId: reservation.shortCode,
-        mensagem: 'A vaga foi aceite, mas o checkout não ficou disponível. O horário será libertado automaticamente se o pagamento não for concluído.',
+        mensagem:
+          'A vaga foi aceite, mas o checkout não ficou disponível. O horário será libertado automaticamente se o pagamento não for concluído.',
       }
     }
   }
@@ -2172,14 +2215,8 @@ function resolveCatalogFilter<T extends { id: string; name: string; active: bool
   items: T[],
   filter: string | undefined,
 ): { matches: T[]; ambiguous: boolean } {
-  const activeItems = items.filter((item) => item.active)
-  if (!filter) return { matches: activeItems, ambiguous: false }
-
-  const matches = activeItems.filter((item) => matchesCatalogFilter(filter, item.id, item.name))
-  const exactMatches = matches.filter((item) => isExactCatalogMatch(filter, item.id, item.name))
-  const resolved = exactMatches.length > 0 ? exactMatches : matches
-
-  return { matches: resolved, ambiguous: resolved.length > 1 }
+  const resolved = resolveCatalogCandidates(items, filter)
+  return { matches: resolved.matches, ambiguous: resolved.ambiguous }
 }
 
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type -- retorno é um DTO literal, tipar explicitamente duplicaria a forma sem benefício real
@@ -2661,7 +2698,8 @@ export const agendaTool: ToolContract = {
     },
     {
       name: 'invalidar_proposta_consulta',
-      description: 'Invalida uma proposta pendente quando o paciente pede para alterar ou cancelar.',
+      description:
+        'Invalida uma proposta pendente quando o paciente pede para alterar ou cancelar.',
       parameters: {
         type: 'object',
         properties: {
@@ -2847,7 +2885,8 @@ export const agendaTool: ToolContract = {
           codigo: {
             type: 'string',
             pattern: '^\\d{8}$',
-            description: 'Código de 8 dígitos exatamente como recebido por SMS e escrito no turno atual.',
+            description:
+              'Código de 8 dígitos exatamente como recebido por SMS e escrito no turno atual.',
           },
         },
         required: ['codigo'],

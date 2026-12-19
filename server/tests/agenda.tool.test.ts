@@ -1417,6 +1417,47 @@ describe('listar_opcoes_agenda', () => {
     })
   })
 
+  it.each([
+    ['cardiologista', 'cardiology', 'Cardiologia'],
+    ['dermatologista', 'dermatology', 'Dermatologia'],
+    ['pediatra', 'pediatrics', 'Pediatria'],
+  ])('resolves the specialty alias %s to the canonical %s', async (alias, specialtyId, specialtyName) => {
+    const hasSpecialty = CATALOG_FIXTURE.specialties.some((specialty) => specialty.id === specialtyId)
+    const hasProfessional = CATALOG_FIXTURE.professionals.some(
+      (professional) => professional.specialtyId === specialtyId,
+    )
+    const hasOffer = CATALOG_FIXTURE.offers.some((offer) => offer.specialtyId === specialtyId)
+    const aliasCatalog = {
+      ...CATALOG_FIXTURE,
+      specialties: hasSpecialty
+        ? CATALOG_FIXTURE.specialties
+        : [...CATALOG_FIXTURE.specialties, { id: specialtyId, name: specialtyName, active: true }],
+      professionals: [
+        ...CATALOG_FIXTURE.professionals,
+        ...(hasProfessional
+          ? []
+          : [{ id: `${specialtyId}-doctor`, name: 'Dr Alias Teste', specialtyId, unitIds: ['uc'], active: true }]),
+      ],
+      offers: [
+        ...CATALOG_FIXTURE.offers,
+        ...(hasOffer
+          ? []
+          : [{
+              id: `uc-${specialtyId}-first`, unitId: 'uc', specialtyId,
+              professionalId: `${specialtyId}-doctor`, serviceId: 'first-consultation', priceCents: 9000,
+              eligibilityRequired: false, returnEligibilityRole: 'none', active: true,
+            }]),
+      ],
+    }
+    mockGetOperationalCatalog.mockResolvedValueOnce(aliasCatalog)
+
+    const result = await agendaTool.handler(call('listar_opcoes_agenda', {
+      unidade: 'uc', especialidade: alias,
+    })) as { ofertas: { specialtyId: string }[] }
+
+    expect(result.ofertas.some((offer) => offer.specialtyId === specialtyId)).toBe(true)
+  })
+
   it('instructs asking the patient AND falling back to the first professional when no preference exists, when more than one active professional matches', async () => {
     mockGetOperationalCatalog.mockResolvedValueOnce(CATALOG_FIXTURE)
 
@@ -1463,6 +1504,18 @@ describe('listar_opcoes_agenda', () => {
   it('rejects non-string filter values via Zod validation', async () => {
     const result = await agendaTool.handler(call('listar_opcoes_agenda', { unidade: 123 })) as { error: string }
     expect(result.error).toBeTruthy()
+  })
+
+  it('returns explicit valid options when a catalog filter has no match', async () => {
+    mockGetOperationalCatalog.mockResolvedValueOnce(CATALOG_FIXTURE)
+
+    const result = await agendaTool.handler(call('listar_opcoes_agenda', {
+      unidade: '不存在', especialidade: 'cardiologista',
+    })) as { unidades: { id: string }[]; especialidades: { id: string }[]; mensagem: string }
+
+    expect(result.unidades.map((unit) => unit.id)).toEqual(['uc', 'un'])
+    expect(result.especialidades.map((specialty) => specialty.id)).toEqual(['dermatology', 'psychology'])
+    expect(result.mensagem).toContain('Nenhuma unidade ativa corresponde')
   })
 })
 

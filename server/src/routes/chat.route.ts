@@ -348,7 +348,9 @@ async function resolveOperationalContext(
   }
 
   const guardrailContext =
-    operationalGuardrail.kind === 'confirmed' || operationalGuardrail.kind === 'deferred-to-tool'
+    operationalGuardrail.kind === 'ambiguous' ||
+    operationalGuardrail.kind === 'confirmed' ||
+    operationalGuardrail.kind === 'deferred-to-tool'
       ? operationalGuardrail.context
       : undefined
 
@@ -502,14 +504,12 @@ router.post(
       return
     }
     if (current.status === 'confirming') {
-      res
-        .status(409)
-        .json({
-          error: {
-            code: 'PROPOSAL_CONFIRMATION_IN_PROGRESS',
-            message: 'Proposal confirmation is in progress',
-          },
-        })
+      res.status(409).json({
+        error: {
+          code: 'PROPOSAL_CONFIRMATION_IN_PROGRESS',
+          message: 'Proposal confirmation is in progress',
+        },
+      })
       return
     }
     const invalidated = await invalidateProposal(scope, proposalId.data)
@@ -586,11 +586,9 @@ router.post(
     }
 
     if (chatContext.injectionDetected) {
-      res
-        .status(422)
-        .json({
-          error: { code: 'CONTENT_REJECTED', message: 'Mensagem contém conteúdo não permitido' },
-        })
+      res.status(422).json({
+        error: { code: 'CONTENT_REJECTED', message: 'Mensagem contém conteúdo não permitido' },
+      })
       return
     }
 

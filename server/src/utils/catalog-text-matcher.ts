@@ -58,6 +58,120 @@ const SPECIALTY_ALIASES: Record<string, string> = {
   pneumologista: 'pneumologia',
 }
 
+export type CatalogResolutionStatus = 'matched' | 'ambiguous' | 'not_found'
+export type CatalogMatchKind = 'exact' | 'alias' | 'partial' | 'none'
+
+export interface CatalogResolution<T> {
+  status: CatalogResolutionStatus
+  ambiguous: boolean
+  candidates: T[]
+  matches: T[]
+  matchedBy: CatalogMatchKind
+}
+
+export type CatalogResolutionInput = 'filter' | 'message'
+
+function aliasMatchesFilter(filter: string, name: string): boolean {
+  const normalizedFilter = normalizeCatalogText(filter)
+  const normalizedName = normalizeCatalogText(name)
+  const target = SPECIALTY_ALIASES[normalizedFilter]
+  if (!target) return false
+  const escapedTarget = target.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
+  return new RegExp(String.raw`\b${escapedTarget}\b`).test(normalizedName)
+}
+
+function messagePartiallyReferences(message: string, id: string, name: string): boolean {
+  if (isReferenced(message, id, name)) return true
+
+  const messageTokens = new Set(normalizeCatalogText(message).split(/\s+/).filter(Boolean))
+  return normalizeCatalogText(name)
+    .split(/\s+/)
+    .some((token) => token.length >= 3 && messageTokens.has(token))
+}
+
+/**
+ * Resolves catalog candidates with one precedence rule shared by agenda and informational
+ * guardrails: exact ID/name, then a known specialty alias, then a normalized partial match.
+ * For message mode, exact means the canonical ID/name is explicitly referenced in the message;
+ * partial mode additionally accepts a shared meaningful token, but never silently selects one
+ * candidate when several remain.
+ */
+export function resolveCatalogCandidates<T extends { id: string; name: string }>(
+  items: readonly T[],
+  input: string | undefined,
+  options: { activeOnly?: boolean; inputType?: CatalogResolutionInput } = {},
+): CatalogResolution<T> {
+  const candidates =
+    options.activeOnly === false
+      ? [...items]
+      : items.filter((item) => {
+          return 'active' in item ? Boolean((item as T & { active?: boolean }).active) : true
+        })
+  const notFound = (matchedBy: CatalogMatchKind = 'none'): CatalogResolution<T> => ({
+    status: 'not_found',
+    ambiguous: false,
+    candidates: [],
+    matches: [],
+    matchedBy,
+  })
+
+  if (!input) {
+    return {
+      status:
+        candidates.length > 1 ? 'ambiguous' : candidates.length === 1 ? 'matched' : 'not_found',
+      ambiguous: candidates.length > 1,
+      candidates,
+      matches: candidates,
+      matchedBy: candidates.length > 0 ? 'partial' : 'none',
+    }
+  }
+
+  const inputType = options.inputType ?? 'filter'
+  const exact = candidates.filter((item) =>
+    inputType === 'message'
+      ? isReferenced(input, item.id, item.name)
+      : isExactCatalogMatch(input, item.id, item.name),
+  )
+  if (exact.length > 0) {
+    return {
+      status: exact.length > 1 ? 'ambiguous' : 'matched',
+      ambiguous: exact.length > 1,
+      candidates: exact,
+      matches: exact,
+      matchedBy: 'exact',
+    }
+  }
+
+  const aliases = candidates.filter((item) =>
+    inputType === 'message'
+      ? isReferencedWithAliases(input, item.id, item.name)
+      : aliasMatchesFilter(input, item.name),
+  )
+  if (aliases.length > 0) {
+    return {
+      status: aliases.length > 1 ? 'ambiguous' : 'matched',
+      ambiguous: aliases.length > 1,
+      candidates: aliases,
+      matches: aliases,
+      matchedBy: 'alias',
+    }
+  }
+
+  const partial = candidates.filter((item) =>
+    inputType === 'message'
+      ? messagePartiallyReferences(input, item.id, item.name)
+      : matchesCatalogFilter(input, item.id, item.name),
+  )
+  if (partial.length === 0) return notFound('partial')
+  return {
+    status: partial.length > 1 ? 'ambiguous' : 'matched',
+    ambiguous: partial.length > 1,
+    candidates: partial,
+    matches: partial,
+    matchedBy: 'partial',
+  }
+}
+
 /**
  * Extends `isReferenced` with a Portuguese medical alias table: a message that contains
  * a professional denomination (e.g. "cardiologista") is treated as a reference to the

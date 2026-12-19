@@ -12,6 +12,7 @@ import {
   isReferencedWithAliases,
   matchEntityFromQuestion,
   isExactCatalogMatch,
+  resolveCatalogCandidates,
   type MatchableCatalog,
 } from '@utils/catalog-text-matcher'
 
@@ -134,5 +135,53 @@ describe('isExactCatalogMatch', () => {
 
   it('é false para um fragmento genuinamente parcial que não é igual a nada', () => {
     expect(isExactCatalogMatch('quiatria', 'esp-psiquiatria', 'Psiquiatria')).toBe(false)
+  })
+})
+
+describe('resolveCatalogCandidates — unified precedence', () => {
+  const specialties = [
+    { id: 'psychiatry', name: 'Psiquiatria', active: true },
+    { id: 'child-psychiatry', name: 'Pedopsiquiatria', active: true },
+    { id: 'pediatrics', name: 'Pediatria', active: true },
+    { id: 'cardiology', name: 'Cardiologia', active: true },
+  ]
+
+  it('uses exact name before a partial collision', () => {
+    const result = resolveCatalogCandidates(specialties, 'Psiquiatria')
+    expect(result).toMatchObject({ status: 'matched', matchedBy: 'exact', ambiguous: false })
+    expect(result.matches.map((item) => item.id)).toEqual(['psychiatry'])
+  })
+
+  it('resolves specialty aliases without colliding with longer specialty names', () => {
+    expect(resolveCatalogCandidates(specialties, 'pediatra').matches.map((item) => item.id)).toEqual([
+      'pediatrics',
+    ])
+    expect(resolveCatalogCandidates(specialties, 'psiquiatra').matches.map((item) => item.id)).toEqual([
+      'psychiatry',
+    ])
+    expect(resolveCatalogCandidates(specialties, 'cardiologista').matches.map((item) => item.id)).toEqual([
+      'cardiology',
+    ])
+  })
+
+  it('returns all partial candidates as ambiguous instead of selecting the first', () => {
+    const result = resolveCatalogCandidates(
+      [
+        { id: 'ana-1', name: 'Dra Ana Silva', active: true },
+        { id: 'ana-2', name: 'Dra Ana Santos', active: true },
+      ],
+      'Ana',
+    )
+    expect(result.status).toBe('ambiguous')
+    expect(result.candidates.map((item) => item.id)).toEqual(['ana-1', 'ana-2'])
+  })
+
+  it('returns an explicit not_found state', () => {
+    expect(resolveCatalogCandidates(specialties, 'endocrinologia')).toMatchObject({
+      status: 'not_found',
+      matchedBy: 'partial',
+      candidates: [],
+      matches: [],
+    })
   })
 })

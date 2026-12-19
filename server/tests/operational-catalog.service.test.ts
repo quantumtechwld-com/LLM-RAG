@@ -423,4 +423,43 @@ describe('evaluateOperationalResponse — catalog present (regression)', () => {
       expect(guardrail.context).toContain('Dr Miguel Azevedo')
     }
   })
+
+  it('returns all homonymous professionals with differentiating specialty context', async () => {
+    await upsertOperationalCatalog(TENANT, {
+      ...clinicaDemoCatalog,
+      professionals: [
+        ...clinicaDemoCatalog.professionals,
+        { id: 'ana-general', name: 'Dra Ana Silva', specialtyId: 'general-practice', unitIds: ['uc'], active: true },
+        { id: 'ana-dermatology', name: 'Dra Ana Silva', specialtyId: 'dermatology', unitIds: ['uc'], active: true },
+      ],
+    })
+
+    const guardrail = await evaluateOperationalResponse(TENANT, 'quais profissionais são a Dra Ana?')
+
+    expect(guardrail.kind).toBe('ambiguous')
+    if (guardrail.kind === 'ambiguous') {
+      expect(guardrail.context).toContain('Dra Ana Silva')
+      expect(guardrail.context).toContain('Clínica Geral')
+      expect(guardrail.context).toContain('Dermatologia')
+    }
+  })
+
+  it('returns ambiguous units for a partial informational match instead of selecting one', async () => {
+    await upsertOperationalCatalog(TENANT, {
+      ...clinicaDemoCatalog,
+      units: [
+        ...clinicaDemoCatalog.units,
+        { id: 'uc-lisboa-centro', name: 'Unidade Lisboa Centro', active: true },
+        { id: 'uc-lisboa-norte', name: 'Unidade Lisboa Norte', active: true },
+      ],
+    })
+
+    const guardrail = await evaluateOperationalResponse(TENANT, 'qual unidade tem atendimento em Lisboa?')
+
+    expect(guardrail.kind).toBe('ambiguous')
+    if (guardrail.kind === 'ambiguous') {
+      expect(guardrail.context).toContain('Unidade Lisboa Centro')
+      expect(guardrail.context).toContain('Unidade Lisboa Norte')
+    }
+  })
 })
