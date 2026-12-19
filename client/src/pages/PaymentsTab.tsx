@@ -37,6 +37,25 @@ function formatDate(iso: string | undefined, locale: string): string {
   return new Date(iso).toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
+function formatExpiration(
+  expiresAt: string | null | undefined,
+  status: string,
+  locale: string,
+  expiredLabel: string,
+): string {
+  if (!expiresAt) return '—'
+  const date = new Date(expiresAt)
+  if (Number.isNaN(date.getTime())) return '—'
+  if (status === 'expired' || date.getTime() <= Date.now()) return expiredLabel
+  return new Intl.DateTimeFormat(locale, {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}
+
 interface Props {
   tenant: string
   locale: string
@@ -144,6 +163,7 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
                 <TableHead>{t('admin.payments.col_method', 'Método')}</TableHead>
                 <TableHead>{t('admin.payments.col_amount', 'Valor')}</TableHead>
                 <TableHead>{t('admin.payments.col_status', 'Estado')}</TableHead>
+                <TableHead>{t('admin.payments.col_expiration', 'Expiração')}</TableHead>
                 {/* deposit columns — only when any payment is a deposit */}
                 {hasDeposit && (
                   <>
@@ -182,6 +202,14 @@ export function PaymentsTab({ tenant, locale }: Readonly<Props>): JSX.Element {
                         </>
                       )}
                     </div>
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    {formatExpiration(
+                      p.expiresAt,
+                      p.status,
+                      locale,
+                      t('admin.payments.status_expired', 'Expirado'),
+                    )}
                   </TableCell>
                   {hasDeposit && (
                     <>

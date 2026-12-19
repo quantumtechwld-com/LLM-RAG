@@ -891,6 +891,7 @@ export interface PaymentItem {
   humanFollowUpRequired?: boolean
   humanFollowUpReason?: string
   paidAt?: string
+  expiresAt?: string | null
   createdAt: string
   appointment?: { paciente?: string; date?: string; time?: string; shortCode?: string }
 }

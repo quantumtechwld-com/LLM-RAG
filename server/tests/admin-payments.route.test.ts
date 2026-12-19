@@ -88,6 +88,18 @@ describe('GET /admin/:tenant/payments', () => {
     expect(res.body.data).toHaveLength(2)
   })
 
+  it('serializes expiresAt for pending payments in the JSON response', async () => {
+    const expiresAt = new Date('2026-12-20T12:00:00.000Z')
+    await seedPayment({ status: 'pending', expiresAt })
+
+    const res = await request(app)
+      .get(`/admin/${TENANT}/payments`)
+      .set('Authorization', await adminToken())
+
+    expect(res.status).toBe(200)
+    expect(res.body.data[0].expiresAt).toBe(expiresAt.toISOString())
+  })
+
   it('does not populate a linked appointment from another tenant', async () => {
     const foreignAppointment = await AppointmentModel.create({
       tenantSlug: 'other-payment-tenant',
