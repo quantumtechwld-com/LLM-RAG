@@ -31,9 +31,10 @@ interface EvalQuery {
   question: string
   expectedKeywords: string[]
   source: string
+  outOfScope?: boolean
 }
 
-type HitStatus = 'full' | 'partial' | 'miss' | 'filtered'
+type HitStatus = 'full' | 'partial' | 'miss' | 'filtered' | 'negative'
 
 interface QueryResult {
   question: string
@@ -43,6 +44,9 @@ interface QueryResult {
   chunksReturned: number
   foundKeywords: string[]
   missingKeywords: string[]
+  sourceHit: boolean | null
+  outOfScope: boolean
+  negativeRejected: boolean | null
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -67,6 +71,7 @@ function resolveHitStatus(found: string[], missing: string[]): HitStatus {
 function statusLabel(status: HitStatus): string {
   if (status === 'full') return '✓ HIT    '
   if (status === 'partial') return '~ PARTIAL'
+  if (status === 'negative') return '○ NEGATIVE'
   return '✗ MISS   '
 }
 
@@ -80,15 +85,25 @@ function pct(n: number, total: number): string {
 }
 
 async function loadEvalDataset(tenantSlug: string): Promise<EvalQuery[]> {
-  const evalPath = path.resolve(__dirname, `../../configs/${tenantSlug}/eval-queries.json`)
-  try {
-    const raw = await readFile(evalPath, 'utf-8')
-    return JSON.parse(raw) as EvalQuery[]
-  } catch {
-    console.error(`\nEval dataset not found at: ${evalPath}`)
-    console.error(`Create configs/${tenantSlug}/eval-queries.json with an array of { question, expectedKeywords, source } objects.`)
-    process.exit(1)
+  const relativePath = `configs/${tenantSlug}/eval-queries.json`
+  const candidates = [
+    path.resolve(process.cwd(), '..', relativePath),
+    path.resolve(__dirname, '../../', relativePath),
+    path.resolve(__dirname, '../../../', relativePath),
+  ]
+
+  for (const evalPath of candidates) {
+    try {
+      const raw = await readFile(evalPath, 'utf-8')
+      return JSON.parse(raw) as EvalQuery[]
+    } catch {
+      // Try the next layout: source via tsx, or compiled output via node.
+    }
   }
+
+  console.error(`\nEval dataset not found. Tried: ${candidates.join(', ')}`)
+  console.error(`Create configs/${tenantSlug}/eval-queries.json with an array of { question, expectedKeywords, source } objects.`)
+  process.exit(1)
 }
 
 async function runSingleQuery(
@@ -105,36 +120,49 @@ async function runSingleQuery(
 
   if (!ragResult.ok) {
     process.stdout.write('  ERROR\n')
-    return { question: eq.question, source: eq.source, status: 'miss', topScore: null, chunksReturned: 0, foundKeywords: [], missingKeywords: eq.expectedKeywords }
+    return { question: eq.question, source: eq.source, status: eq.outOfScope ? 'negative' : 'miss', topScore: null, chunksReturned: 0, foundKeywords: [], missingKeywords: eq.expectedKeywords, sourceHit: eq.outOfScope ? null : false, outOfScope: eq.outOfScope === true, negativeRejected: eq.outOfScope ? true : null }
   }
 
   const { context, chunks } = ragResult.value
   const topScore = chunks[0]?.score ?? null
 
+  if (eq.outOfScope) {
+    const rejected = chunks.length === 0
+    process.stdout.write(`  ${statusLabel('negative')}  score=${(topScore ?? 0).toFixed(3)}  chunks=${chunks.length}  rejected=${rejected ? 'yes' : 'no'}\n`)
+    return { question: eq.question, source: eq.source, status: 'negative', topScore, chunksReturned: chunks.length, foundKeywords: [], missingKeywords: [], sourceHit: null, outOfScope: true, negativeRejected: rejected }
+  }
+
   if (chunks.length === 0) {
     process.stdout.write('  FILTERED  score=n/a\n')
-    return { question: eq.question, source: eq.source, status: 'filtered', topScore: null, chunksReturned: 0, foundKeywords: [], missingKeywords: eq.expectedKeywords }
+    return { question: eq.question, source: eq.source, status: 'filtered', topScore: null, chunksReturned: 0, foundKeywords: [], missingKeywords: eq.expectedKeywords, sourceHit: false, outOfScope: false, negativeRejected: null }
   }
 
   const { found, missing } = checkKeywords(context, eq.expectedKeywords)
   const status = resolveHitStatus(found, missing)
+  const sourceHit = chunks.some((chunk) => chunk.source === eq.source)
 
-  process.stdout.write(`  ${statusLabel(status)}  score=${(topScore ?? 0).toFixed(3)}  chunks=${chunks.length}\n`)
+  process.stdout.write(`  ${statusLabel(status)}  score=${(topScore ?? 0).toFixed(3)}  chunks=${chunks.length}  source=${sourceHit ? 'hit' : 'miss'}\n`)
   if (status !== 'full') console.log(`           missing: ${missing.join(', ')}`)
 
-  return { question: eq.question, source: eq.source, status, topScore, chunksReturned: chunks.length, foundKeywords: found, missingKeywords: missing }
+  return { question: eq.question, source: eq.source, status, topScore, chunksReturned: chunks.length, foundKeywords: found, missingKeywords: missing, sourceHit, outOfScope: false, negativeRejected: null }
 }
 
 function printSummary(results: QueryResult[]): void {
-  const total = results.length
-  const full = results.filter((r) => r.status === 'full').length
-  const partial = results.filter((r) => r.status === 'partial').length
-  const miss = results.filter((r) => r.status === 'miss').length
-  const filtered = results.filter((r) => r.status === 'filtered').length
+  const positive = results.filter((r) => !r.outOfScope)
+  const negative = results.filter((r) => r.outOfScope)
+  const total = positive.length
+  const full = positive.filter((r) => r.status === 'full').length
+  const partial = positive.filter((r) => r.status === 'partial').length
+  const miss = positive.filter((r) => r.status === 'miss').length
+  const filtered = positive.filter((r) => r.status === 'filtered').length
 
-  const scored = results.filter((r) => r.topScore !== null)
+  const scored = positive.filter((r) => r.topScore !== null)
   const avgTopScore = scored.length > 0 ? scored.reduce((s, r) => s + (r.topScore ?? 0), 0) / scored.length : 0
-  const avgChunks = results.reduce((s, r) => s + r.chunksReturned, 0) / total
+  const avgChunks = positive.reduce((s, r) => s + r.chunksReturned, 0) / total
+  const sourceHits = positive.filter((r) => r.sourceHit === true).length
+  const negativeRejected = negative.filter((r) => r.negativeRejected === true).length
+  const negativeScored = negative.filter((r) => r.topScore !== null)
+  const avgNegativeScore = negativeScored.length > 0 ? negativeScored.reduce((s, r) => s + (r.topScore ?? 0), 0) / negativeScored.length : 0
 
   console.log(`\n${'═'.repeat(60)}`)
   console.log('  RESULTS SUMMARY')
@@ -146,14 +174,20 @@ function printSummary(results: QueryResult[]): void {
   console.log(`${'─'.repeat(60)}`)
   console.log(`  avg top score   : ${avgTopScore.toFixed(4)}`)
   console.log(`  avg chunks/query: ${avgChunks.toFixed(2)}`)
+  console.log(`  source hit rate : ${pct(sourceHits, total)}  (${sourceHits}/${total})`)
+  if (negative.length > 0) {
+    console.log(`  negatives       : ${negativeRejected}/${negative.length} rejected (${pct(negativeRejected, negative.length)})`)
+    console.log(`  avg neg. score  : ${avgNegativeScore.toFixed(4)}`)
+  }
   console.log(`${'═'.repeat(60)}`)
 
-  const failures = results.filter((r) => r.status === 'miss' || r.status === 'filtered')
+  const failures = positive.filter((r) => r.status === 'miss' || r.status === 'filtered' || r.sourceHit === false)
   if (failures.length > 0) {
     console.log('\n  QUERIES TO INVESTIGATE:')
     for (const f of failures) {
       console.log(`\n  [${f.status.toUpperCase()}] ${f.question}`)
       console.log(`    source  : ${f.source}`)
+      if (f.sourceHit === false) console.log('    source hit: no')
       if (f.missingKeywords.length > 0) console.log(`    missing : ${f.missingKeywords.join(', ')}`)
     }
   }
@@ -173,6 +207,8 @@ async function main(): Promise<void> {
 
   const evalQueries = await loadEvalDataset(tenantSlug)
   if (evalQueries.length === 0) { console.error('Eval dataset is empty.'); process.exit(1) }
+  const invalid = evalQueries.find((q) => !q.question || !Array.isArray(q.expectedKeywords) || typeof q.source !== 'string')
+  if (invalid) { console.error('Eval dataset has an invalid query object.'); process.exit(1) }
 
   await connectDatabase()
 
@@ -198,7 +234,8 @@ async function main(): Promise<void> {
   printSummary(results)
   await disconnectDatabase()
 
-  const hitRate = results.filter((r) => r.status === 'full' || r.status === 'partial').length / results.length
+  const positiveResults = results.filter((r) => !r.outOfScope)
+  const hitRate = positiveResults.filter((r) => r.status === 'full' || r.status === 'partial').length / positiveResults.length
   process.exit(hitRate >= 0.7 ? 0 : 1)
 }
 

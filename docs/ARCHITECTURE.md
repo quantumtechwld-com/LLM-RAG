@@ -799,13 +799,13 @@ Correcção de fonte existente:
 
 ### P6 — RAG Evaluation Script ✅
 
-`scripts/eval-rag.ts` measures retrieval quality against a labelled dataset without any external service:
+`scripts/eval-rag.ts` measures retrieval quality against a labelled dataset using the configured embedding API, but without LLM answer generation:
 
 ```bash
 npm run eval:rag -- clinica-demo
 ```
 
-Requires documents already ingested (`npm run ingest:docs -- clinica-demo`). Reads `configs/<slug>/eval-queries.json` — an array of `{ question, expectedKeywords[], source }` objects. For each query it calls `rag.service.query()`, checks whether expected keywords appear in the retrieved context, and reports:
+Requires documents already ingested (`npm run ingest:docs -- clinica-demo`). Reads `configs/<slug>/eval-queries.json` — an array of `{ question, expectedKeywords[], source }` objects. Queries may set `outOfScope: true` with empty keywords/source to calibrate rejection. For each query it calls `rag.service.query()`, checks whether expected keywords appear in the retrieved context, verifies whether the labelled source is among the returned chunks, and reports:
 
 | Metric | Description |
 |---|---|
@@ -815,8 +815,10 @@ Requires documents already ingested (`npm run ingest:docs -- clinica-demo`). Rea
 | `Filtered` | All chunks discarded by `minScore` |
 | `avg top score` | Mean similarity score of the best chunk per query |
 | `avg chunks/query` | Mean number of chunks passing the threshold |
+| `source hit rate` | Positive queries whose labelled source was retrieved |
+| `negative reject` | Out-of-scope queries returning no chunks after `minScore` |
 
-Exits with code `1` if combined hit rate (full + partial) is below 70% — suitable for CI gating. Dataset for `clinica-demo` ships in `configs/clinica-demo/eval-queries.json` (20 queries covering all 6 knowledge documents).
+Exits with code `1` if the positive-query hit rate (full + partial) is below 70% — suitable for CI gating. The TypeScript build includes the script at `server/dist/server/scripts/eval-rag.js`. Dataset for `clinica-demo` ships in `configs/clinica-demo/eval-queries.json` (20 queries covering all 6 knowledge documents). The `cmp` baseline recorded on 2026-12-19 was 92% positive hit rate (12 full + 11 partial of 25), 96% source hit rate, 36 chunks, `topK=5`, `minScore=0.25`; five out-of-scope queries rejected 3/5, showing that negative calibration remains necessary before raising `minScore`.
 
 ### P4 — JWT Authentication ✅
 
