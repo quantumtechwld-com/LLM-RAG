@@ -387,6 +387,64 @@ describe('Google Calendar profissional — integração', () => {
     expect(missingRevoke.body.error.code).toBe('CALENDAR_NOT_CONNECTED')
   })
 
+  it('devolve lista vazia no endpoint de estados em lote', async () => {
+    const token = generateTokens(TENANT, 'knowledge_manager', { email: ADMIN_EMAIL }).accessToken
+    const response = await request(app)
+      .get(`/admin/${TENANT}/calendar/professionals`)
+      .set('Authorization', `Bearer ${token}`)
+
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual({ data: [], error: null })
+    expect(response.headers['cache-control']).toContain('no-store')
+  })
+
+  it('devolve estados de vários profissionais do tenant sem segredos', async () => {
+    const token = generateTokens(TENANT, 'knowledge_manager', { email: ADMIN_EMAIL }).accessToken
+    await ProfessionalCalendarConnectionModel.create([
+      {
+        tenantSlug: TENANT,
+        professionalId: PROFESSIONAL,
+        email: 'one@example.test',
+        emailVerified: true,
+        encryptedRefreshToken: {
+          version: 'v1',
+          keyId: 'test-key-v1',
+          nonce: Buffer.alloc(12).toString('base64'),
+          tag: Buffer.alloc(16).toString('base64'),
+          ciphertext: Buffer.alloc(32).toString('base64'),
+        },
+      },
+      {
+        tenantSlug: OTHER_TENANT,
+        professionalId: NEXT_PROFESSIONAL,
+        email: 'other@example.test',
+        emailVerified: true,
+        encryptedRefreshToken: {
+          version: 'v1',
+          keyId: 'test-key-v1',
+          nonce: Buffer.alloc(12).toString('base64'),
+          tag: Buffer.alloc(16).toString('base64'),
+          ciphertext: Buffer.alloc(32).toString('base64'),
+        },
+      },
+    ])
+
+    const response = await request(app)
+      .get(`/admin/${TENANT}/calendar/professionals`)
+      .set('Authorization', `Bearer ${token}`)
+
+    expect(response.status).toBe(200)
+    expect(response.body.data).toHaveLength(1)
+    expect(response.body.data[0]).toMatchObject({
+      professionalId: PROFESSIONAL,
+      connected: true,
+      email: 'one@example.test',
+      emailVerified: true,
+    })
+    expect(JSON.stringify(response.body)).not.toContain('encryptedRefreshToken')
+    expect(JSON.stringify(response.body)).not.toContain(Buffer.alloc(32).toString('base64'))
+  })
+
   it('devolve estado connected apenas com email verificado e status de revogação pendente', async () => {
     const fetchMock = vi.mocked(fetch)
     const token = await connectProfessional(fetchMock)

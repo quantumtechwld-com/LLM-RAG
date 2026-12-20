@@ -1,12 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiFetch } from './http'
 import {
+  fetchProfessionalCalendarConnections,
   fetchProfessionalCalendarConnection,
   revokeProfessionalCalendarConnection,
   startProfessionalCalendarConnection,
 } from './admin'
 
-vi.mock('./http', () => ({ apiFetch: vi.fn() }))
+vi.mock('./http', () => ({
+  apiFetch: vi.fn(),
+  readJsonResponse: async (response: Response) => {
+    const text = await response.text()
+    if (!text.trim()) return null
+    try {
+      return JSON.parse(text) as unknown
+    } catch {
+      return null
+    }
+  },
+}))
 
 const mockedApiFetch = vi.mocked(apiFetch)
 const tenant = 'tenant-one'
@@ -21,6 +33,31 @@ const status = {
 describe('professional Google Calendar API', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('loads all Calendar statuses through one batch request', async () => {
+    mockedApiFetch.mockResolvedValue(
+      new Response(JSON.stringify({ data: [{ professionalId, ...status }], error: null }), {
+        status: 200,
+      }),
+    )
+
+    await expect(fetchProfessionalCalendarConnections(tenant)).resolves.toEqual([
+      { professionalId, ...status },
+    ])
+    expect(mockedApiFetch).toHaveBeenCalledWith(
+      tenant,
+      `/api/admin/${tenant}/calendar/professionals`,
+      'admin',
+    )
+  })
+
+  it('does not throw JSON syntax errors for empty or HTML error bodies', async () => {
+    mockedApiFetch.mockResolvedValue(new Response('<html>503</html>', { status: 503 }))
+
+    await expect(fetchProfessionalCalendarConnections(tenant)).rejects.toThrow(
+      'Erro ao carregar ligações ao Google Calendar: 503',
+    )
   })
 
   it('treats a 404 status response as disconnected', async () => {

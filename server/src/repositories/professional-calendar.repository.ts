@@ -305,6 +305,28 @@ export async function findProfessionalCalendarConnectionSummary(
     : null
 }
 
+export async function listProfessionalCalendarConnectionSummaries(tenantSlug: string): Promise<
+  Array<{
+    professionalId: string
+    email: string
+    emailVerified: boolean
+    connectedAt: Date
+    status?: IProfessionalCalendarConnection['status']
+  }>
+> {
+  const connections = await ProfessionalCalendarConnectionModel.find({ tenantSlug })
+    .select('professionalId email emailVerified connectedAt status')
+    .lean()
+    .exec()
+  return connections.map((connection) => ({
+    professionalId: connection.professionalId,
+    email: connection.email,
+    emailVerified: connection.emailVerified,
+    connectedAt: connection.connectedAt,
+    ...(connection.status ? { status: connection.status } : {}),
+  }))
+}
+
 export async function listProfessionalCalendarConnections(
   tenantSlugs: string[],
   afterId: string | undefined,

@@ -1,4 +1,4 @@
-import { apiFetch } from './http'
+import { apiFetch, readJsonResponse } from './http'
 import type {
   CatalogOffersResponse,
   ManagedCatalogEntity,
@@ -683,10 +683,23 @@ export interface ProfessionalCalendarAuthorization {
 }
 
 async function getCalendarApiError(response: Response, fallback: string): Promise<Error> {
-  const payload = (await response.json().catch(() => null)) as
-    | { error?: { message?: string } | null }
-    | null
+  const payload = await readJsonResponse<{ error?: { message?: string } | null }>(response)
   return new Error(payload?.error?.message ?? `${fallback}: ${response.status}`)
+}
+
+export async function fetchProfessionalCalendarConnections(
+  tenant: string,
+): Promise<Array<ProfessionalCalendarConnection & { professionalId: string }>> {
+  const url = `/api/admin/${tenant}/calendar/professionals`
+  const response = await apiFetch(tenant, url, 'admin')
+  if (!response.ok) throw await getCalendarApiError(response, 'Erro ao carregar ligações ao Google Calendar')
+  const payload = await readJsonResponse<{
+    data?: Array<ProfessionalCalendarConnection & { professionalId: string }>
+  }>(response)
+  if (!payload?.data || !Array.isArray(payload.data)) {
+    throw new Error('Resposta inválida ao carregar ligações ao Google Calendar')
+  }
+  return payload.data
 }
 
 export async function fetchProfessionalCalendarConnection(
@@ -698,11 +711,11 @@ export async function fetchProfessionalCalendarConnection(
   if (response.status === 404) return null
   if (!response.ok) throw await getCalendarApiError(response, 'Erro ao carregar ligação ao Google Calendar')
 
-  const payload = (await response.json()) as {
+  const payload = await readJsonResponse<{
     data: ProfessionalCalendarConnection | null
     error: { message?: string } | null
-  }
-  if (!payload.data) throw new Error('Resposta inválida ao carregar ligação ao Google Calendar')
+  }>(response)
+  if (!payload?.data) throw new Error('Resposta inválida ao carregar ligação ao Google Calendar')
   return payload.data
 }
 
@@ -714,11 +727,11 @@ export async function startProfessionalCalendarConnection(
   const response = await apiFetch(tenant, url, 'admin', { method: 'POST' })
   if (!response.ok) throw await getCalendarApiError(response, 'Erro ao iniciar ligação ao Google Calendar')
 
-  const payload = (await response.json()) as {
+  const payload = await readJsonResponse<{
     data: ProfessionalCalendarAuthorization | null
     error: { message?: string } | null
-  }
-  if (!payload.data) throw new Error('Resposta inválida ao iniciar ligação ao Google Calendar')
+  }>(response)
+  if (!payload?.data) throw new Error('Resposta inválida ao iniciar ligação ao Google Calendar')
   return payload.data
 }
 

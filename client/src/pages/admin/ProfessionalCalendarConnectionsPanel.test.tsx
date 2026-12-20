@@ -3,6 +3,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
   fetchCatalogProfessionals,
+  fetchProfessionalCalendarConnections,
   fetchProfessionalCalendarConnection,
   revokeProfessionalCalendarConnection,
   startProfessionalCalendarConnection,
@@ -15,12 +16,14 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@api/admin', () => ({
   fetchCatalogProfessionals: vi.fn(),
+  fetchProfessionalCalendarConnections: vi.fn(),
   fetchProfessionalCalendarConnection: vi.fn(),
   revokeProfessionalCalendarConnection: vi.fn(),
   startProfessionalCalendarConnection: vi.fn(),
 }))
 
 const mockedFetchProfessionals = vi.mocked(fetchCatalogProfessionals)
+const mockedFetchConnections = vi.mocked(fetchProfessionalCalendarConnections)
 const mockedFetchConnection = vi.mocked(fetchProfessionalCalendarConnection)
 const mockedRevoke = vi.mocked(revokeProfessionalCalendarConnection)
 const mockedStart = vi.mocked(startProfessionalCalendarConnection)
@@ -36,16 +39,16 @@ describe('ProfessionalCalendarConnectionsPanel', () => {
       { id: 'professional-ana', name: 'Dra. Ana', active: true },
       { id: 'professional-bruno', name: 'Dr. Bruno', active: true },
     ])
-    mockedFetchConnection.mockImplementation(async (_tenant, id) =>
-      id === 'professional-ana'
-        ? {
-            connected: true,
-            email: 'ana.calendar@example.com',
-            emailVerified: true,
-            connectedAt: '2026-12-01T10:00:00.000Z',
-          }
-        : null,
-    )
+    mockedFetchConnections.mockResolvedValue([
+      {
+        professionalId: 'professional-ana',
+        connected: true,
+        email: 'ana.calendar@example.com',
+        emailVerified: true,
+        connectedAt: '2026-12-01T10:00:00.000Z',
+      },
+    ])
+    mockedFetchConnection.mockResolvedValue(null)
     mockedRevoke.mockResolvedValue()
   })
 
@@ -59,10 +62,12 @@ describe('ProfessionalCalendarConnectionsPanel', () => {
     expect(screen.getByText('admin.knowledge.calendar_privacy_note')).toBeTruthy()
     expect(screen.getByText('admin.knowledge.calendar_disconnected')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'admin.knowledge.calendar_connect' }).hasAttribute('disabled')).toBe(false)
+    expect(mockedFetchConnections).toHaveBeenCalledTimes(1)
+    expect(mockedFetchConnection).not.toHaveBeenCalled()
   })
 
   it('keeps the connect action enabled when a status lookup fails', async () => {
-    mockedFetchConnection.mockRejectedValue(new Error('status lookup failed'))
+    mockedFetchConnections.mockRejectedValue(new Error('status lookup failed'))
     render(<ProfessionalCalendarConnectionsPanel tenant="tenant-one" />)
 
     const connectButtons = await screen.findAllByRole('button', {
@@ -75,17 +80,8 @@ describe('ProfessionalCalendarConnectionsPanel', () => {
 
   it('requires confirmation and displays pending remote revocation without claiming it is complete', async () => {
     const user = userEvent.setup()
-    let anaStatusReads = 0
-    mockedFetchConnection.mockImplementation(async (_tenant, id) => {
-      if (id !== 'professional-ana') return null
-      anaStatusReads += 1
-      if (anaStatusReads > 1) return { status: 'revocation_pending', connected: false }
-      return {
-        connected: true,
-        email: 'ana.calendar@example.com',
-        emailVerified: true,
-        connectedAt: '2026-12-01T10:00:00.000Z',
-      }
+    mockedRevoke.mockImplementation(async () => {
+      mockedFetchConnection.mockResolvedValue({ status: 'revocation_pending', connected: false })
     })
     render(<ProfessionalCalendarConnectionsPanel tenant="tenant-one" />)
 

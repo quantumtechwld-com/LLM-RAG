@@ -9,6 +9,7 @@ import {
   consumeProfessionalCalendarOAuthState,
   createProfessionalCalendarAuthorization,
   getProfessionalCalendarConnectionStatus,
+  listProfessionalCalendarConnectionStatuses,
   revokeProfessionalCalendarConnection,
 } from '@services/google-calendar.service'
 
@@ -68,6 +69,24 @@ function sendCalendarError(response: Response, error: unknown): void {
 }
 
 export const professionalCalendarRouter = Router({ mergeParams: true })
+
+professionalCalendarRouter.get(
+  '/professionals',
+  requireRole('knowledge_manager'),
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const tenant = TenantSlugSchema.safeParse(req.params['tenant'])
+    if (!tenant.success) {
+      res.status(400).json({
+        data: [],
+        error: { code: 'BAD_REQUEST', message: 'Tenant inválido.' },
+      })
+      return
+    }
+    res.setHeader('Cache-Control', 'no-store')
+    const data = await listProfessionalCalendarConnectionStatuses(tenant.data)
+    res.status(200).json({ data, error: null })
+  }),
+)
 
 professionalCalendarRouter.post(
   '/professionals/:professionalId/connect',

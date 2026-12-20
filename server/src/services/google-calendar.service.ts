@@ -13,6 +13,7 @@ import {
   disconnectProfessionalAppointments,
   findProfessionalCalendarConnection,
   findProfessionalCalendarConnectionSummary,
+  listProfessionalCalendarConnectionSummaries,
   upsertProfessionalCalendarConnection,
   saveCalendarOAuthState,
 } from '@repositories/professional-calendar.repository'
@@ -434,6 +435,38 @@ export async function getProfessionalCalendarConnectionStatus(
     emailVerified: true,
     connectedAt: connection.connectedAt.toISOString(),
   }
+}
+
+export async function listProfessionalCalendarConnectionStatuses(tenantSlug: string): Promise<
+  Array<
+    | { professionalId: string; connected: false }
+    | { professionalId: string; connected: false; status: 'revocation_pending' }
+    | {
+        professionalId: string
+        connected: true
+        email: string
+        emailVerified: true
+        connectedAt: string
+      }
+  >
+> {
+  const connections = await listProfessionalCalendarConnectionSummaries(tenantSlug)
+  return connections.map((connection) => {
+    if (connection.status && connection.status !== 'connected') {
+      return {
+        professionalId: connection.professionalId,
+        connected: false as const,
+        status: 'revocation_pending' as const,
+      }
+    }
+    return {
+      professionalId: connection.professionalId,
+      connected: true as const,
+      email: connection.email,
+      emailVerified: true as const,
+      connectedAt: connection.connectedAt.toISOString(),
+    }
+  })
 }
 
 export async function revokeProfessionalCalendarConnection(

@@ -3,6 +3,7 @@ import { CalendarDays, Link2, RefreshCw, Unlink } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import {
   fetchCatalogProfessionals,
+  fetchProfessionalCalendarConnections,
   fetchProfessionalCalendarConnection,
   revokeProfessionalCalendarConnection,
   startProfessionalCalendarConnection,
@@ -59,16 +60,29 @@ export function ProfessionalCalendarConnectionsPanel({
       setLoadError(false)
       try {
         const professionals = await fetchCatalogProfessionals(tenant)
-        const loadedRows = await Promise.all(
-          professionals.map(async (professional): Promise<ProfessionalConnectionRow> => {
-            try {
-              const connection = await fetchProfessionalCalendarConnection(tenant, professional.id)
-              return { professional, connection, statusUnavailable: false }
-            } catch {
-              return { professional, connection: null, statusUnavailable: true }
-            }
-          }),
+        let connections: Awaited<ReturnType<typeof fetchProfessionalCalendarConnections>>
+        try {
+          connections = await fetchProfessionalCalendarConnections(tenant)
+        } catch {
+          if (active) {
+            setRows(
+              professionals.map((professional) => ({
+                professional,
+                connection: null,
+                statusUnavailable: true,
+              })),
+            )
+          }
+          return
+        }
+        const connectionsByProfessional = new Map(
+          connections.map((connection) => [connection.professionalId, connection]),
         )
+        const loadedRows = professionals.map((professional): ProfessionalConnectionRow => ({
+          professional,
+          connection: connectionsByProfessional.get(professional.id) ?? null,
+          statusUnavailable: false,
+        }))
         if (active) setRows(loadedRows)
       } catch {
         if (active) {

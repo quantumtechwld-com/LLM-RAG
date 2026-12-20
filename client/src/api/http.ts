@@ -17,6 +17,16 @@ import { ensureChatToken, refreshAdminSession } from './auth'
 /** CustomEvent name dispatched on `window` when an admin-scope request receives a 401. */
 export const ADMIN_SESSION_EXPIRED_EVENT = 'admin-session-expired'
 
+export async function readJsonResponse<T>(response: Response): Promise<T | null> {
+  const text = await response.text()
+  if (!text.trim()) return null
+  try {
+    return JSON.parse(text) as T
+  } catch {
+    return null
+  }
+}
+
 export async function apiFetch(
   tenant: string,
   url: string,
