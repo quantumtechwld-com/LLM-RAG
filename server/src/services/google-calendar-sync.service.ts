@@ -38,6 +38,7 @@ const INITIAL_RETRY_DELAY_MS = 30_000
 const MAX_RETRY_DELAY_MS = 60 * 60 * 1000
 const PROCESSING_LEASE_MS = 2 * 60 * 1000
 const CALENDAR_SYNC_LEASE_MS = 30_000
+const MAX_CALENDAR_TITLE_PART_LENGTH = 80
 
 let batchRunning = false
 
@@ -128,6 +129,55 @@ function buildEventDateTime(epochMilliseconds: number): string {
   return new Date(epochMilliseconds).toISOString()
 }
 
+function sanitizeCalendarTitlePart(value: string | undefined): string | undefined {
+  if (!value) return undefined
+  const normalized = value.trim().replace(/\s+/gu, ' ')
+  if (!normalized) return undefined
+  return Array.from(normalized).slice(0, MAX_CALENDAR_TITLE_PART_LENGTH).join('')
+}
+
+export interface CalendarEventBodyInput {
+  appointment: Pick<CalendarSyncJob, 'paciente' | 'telefone'> & { specialtyName?: string }
+  startDateTime: string
+  endDateTime: string
+  timezone: string
+  includePatientDetailsInDescription: boolean
+  includeSpecialtyInTitle: boolean
+  includePatientNameInTitle: boolean
+}
+
+export interface CalendarEventBody {
+  summary: string
+  description?: string
+  start: { dateTime: string; timeZone: string }
+  end: { dateTime: string; timeZone: string }
+}
+
+export function buildCalendarEventBody(input: CalendarEventBodyInput): CalendarEventBody {
+  const sanitizedSpecialty = sanitizeCalendarTitlePart(input.appointment.specialtyName)
+  const specialty = input.includeSpecialtyInTitle ? sanitizedSpecialty : undefined
+  const patientName = input.includePatientNameInTitle
+    ? sanitizeCalendarTitlePart(input.appointment.paciente)
+    : undefined
+  const titleParts = ['Consulta', specialty, patientName].filter((part): part is string =>
+    Boolean(part),
+  )
+  const descriptionDetails = input.includePatientDetailsInDescription
+    ? [
+        sanitizedSpecialty ? `Especialidade: ${sanitizedSpecialty}` : undefined,
+        input.appointment.paciente ? `Paciente: ${input.appointment.paciente}` : undefined,
+        input.appointment.telefone ? `Telefone: ${input.appointment.telefone}` : undefined,
+      ].filter((detail): detail is string => Boolean(detail))
+    : []
+
+  return {
+    summary: titleParts.join(' — '),
+    ...(descriptionDetails.length > 0 ? { description: descriptionDetails.join('\n') } : {}),
+    start: { dateTime: input.startDateTime, timeZone: input.timezone },
+    end: { dateTime: input.endDateTime, timeZone: input.timezone },
+  }
+}
+
 function getRetryTime(attempts: number, now: Date): Date | undefined {
   if (attempts >= MAX_ATTEMPTS) return undefined
   const delay = Math.min(INITIAL_RETRY_DELAY_MS * 2 ** (attempts - 1), MAX_RETRY_DELAY_MS)
@@ -140,6 +190,8 @@ async function sendCalendarEvent(input: {
   timezone: string
   durationMinutes: number
   includePatientDetailsInDescription: boolean
+  includeSpecialtyInTitle: boolean
+  includePatientNameInTitle: boolean
 }): Promise<string | undefined> {
   const isCancellation =
     input.appointment.status === 'cancelled' ||
@@ -169,18 +221,15 @@ async function sendCalendarEvent(input: {
     input.timezone,
   )
   const endEpoch = startEpoch + input.durationMinutes * 60_000
-  const patientDetails = [
-    input.appointment.paciente ? `Paciente: ${input.appointment.paciente}` : undefined,
-    input.appointment.telefone ? `Telefone: ${input.appointment.telefone}` : undefined,
-  ].filter((detail): detail is string => detail !== undefined)
-  const body = {
-    summary: 'Consulta',
-    ...(input.includePatientDetailsInDescription && patientDetails.length > 0
-      ? { description: patientDetails.join('\n') }
-      : {}),
-    start: { dateTime: buildEventDateTime(startEpoch), timeZone: input.timezone },
-    end: { dateTime: buildEventDateTime(endEpoch), timeZone: input.timezone },
-  }
+  const body = buildCalendarEventBody({
+    appointment: input.appointment,
+    startDateTime: buildEventDateTime(startEpoch),
+    endDateTime: buildEventDateTime(endEpoch),
+    timezone: input.timezone,
+    includePatientDetailsInDescription: input.includePatientDetailsInDescription,
+    includeSpecialtyInTitle: input.includeSpecialtyInTitle,
+    includePatientNameInTitle: input.includePatientNameInTitle,
+  })
   const response = await fetch(eventId ? `${baseUrl}/${encodeURIComponent(eventId)}` : baseUrl, {
     method: eventId ? 'PUT' : 'POST',
     headers: {
@@ -216,6 +265,8 @@ async function processConnection(
   connection: IProfessionalCalendarConnection,
   tenantTimezone: string,
   includePatientDetailsInDescription: boolean,
+  includeSpecialtyInTitle: boolean,
+  includePatientNameInTitle: boolean,
 ): Promise<void> {
   const activeConnection = await findProfessionalCalendarConnection(
     connection.tenantSlug,
@@ -271,7 +322,8 @@ async function processConnection(
       now,
       staleBefore: new Date(now.getTime() - PROCESSING_LEASE_MS),
       maxAttempts: MAX_ATTEMPTS,
-      includePatientDetails: includePatientDetailsInDescription,
+      includePatientDetails: includePatientDetailsInDescription || includePatientNameInTitle,
+      includeSpecialty: includeSpecialtyInTitle || includePatientDetailsInDescription,
     })
     if (!appointment) return
     const connectionBeforeRequest = await findProfessionalCalendarConnection(
@@ -317,6 +369,9 @@ async function processConnection(
           (appointment.unitId ? unitTimezones.get(appointment.unitId) : undefined) ??
           tenantTimezone
         const service = catalog?.services.find((item) => item.id === appointment.serviceId)
+        const specialtyName =
+          appointment.offerSnapshot?.specialtyName ??
+          catalog?.specialties.find((item) => item.id === appointment.specialtyId)?.name
         batchAccessToken ??= await refreshProfessionalCalendarAccessToken(connectionBeforeRequest)
         const connectionBeforeEvent = await findProfessionalCalendarConnection(
           connection.tenantSlug,
@@ -353,10 +408,12 @@ async function processConnection(
         }
         const eventId = await sendCalendarEvent({
           accessToken: batchAccessToken,
-          appointment,
+          appointment: { ...appointment, ...(specialtyName ? { specialtyName } : {}) },
           timezone,
           durationMinutes: service?.durationMinutes ?? 30,
           includePatientDetailsInDescription,
+          includeSpecialtyInTitle,
+          includePatientNameInTitle,
         })
         if (
           appointment.calendarSync?.operation === 'move' &&
@@ -491,6 +548,8 @@ export async function runCalendarSyncBatch(): Promise<void> {
           connection,
           tenantConfig.timezone,
           tenantConfig.googleCalendar?.includePatientDetailsInDescription === true,
+          tenantConfig.googleCalendar?.includeSpecialtyInTitle === true,
+          tenantConfig.googleCalendar?.includePatientNameInTitle === true,
         )
       } catch (error) {
         logger.warn(

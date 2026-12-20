@@ -139,7 +139,6 @@ async function connectProfessional(fetchMock: ReturnType<typeof vi.fn>): Promise
         start?: { dateTime?: string; timeZone?: string }
         end?: { dateTime?: string; timeZone?: string }
       }
-      expect(eventBody.summary).toBe('Consulta')
       expect(eventBody.start?.timeZone).toBe('America/New_York')
       expect(eventBody.end?.timeZone).toBe('America/New_York')
       return jsonResponse(200, { id: 'google-event-1' })
@@ -915,6 +914,16 @@ describe('Google Calendar profissional — integração', () => {
   it('actualiza eventos ao reagendar e só remove quando há cancelamento', async () => {
     const fetchMock = vi.mocked(fetch)
     await connectProfessional(fetchMock)
+    mockLoadTenantConfigs.mockResolvedValue([
+      {
+        ...makeTenant(TENANT),
+        googleCalendar: {
+          includeSpecialtyInTitle: true,
+          includePatientNameInTitle: true,
+        },
+      },
+      makeTenant(OTHER_TENANT),
+    ])
     const appointment = await AppointmentModel.create({
       tenantSlug: TENANT,
       slotId: 'slot-reschedule',
@@ -925,8 +934,23 @@ describe('Google Calendar profissional — integração', () => {
       unitId: 'unit-1',
       professionalId: PROFESSIONAL,
       serviceId: 'service-1',
+      offerSnapshot: {
+        unitName: 'Unidade',
+        specialtyName: 'Cardiologia',
+        professionalName: 'Professional',
+        serviceName: 'Consulta de avaliação',
+        eligibilityRequired: false,
+      },
     })
     await runSyncWorker()
+    const createBody = JSON.parse(
+      String(
+        fetchMock.mock.calls.find(
+          ([input, init]) => String(input).endsWith('/events') && init?.method === 'POST',
+        )?.[1]?.body,
+      ),
+    ) as { summary: string }
+    expect(createBody.summary).toBe('Consulta — Cardiologia — Private Person')
 
     const { rescheduleAppointment, cancelAppointment } =
       await import('../../src/repositories/appointment.repository')
@@ -944,6 +968,14 @@ describe('Google Calendar profissional — integração', () => {
         ([input, init]) => String(input).includes('/events/') && init?.method === 'PUT',
       ),
     ).toBe(true)
+    const updateBody = JSON.parse(
+      String(
+        fetchMock.mock.calls.find(
+          ([input, init]) => String(input).includes('/events/') && init?.method === 'PUT',
+        )?.[1]?.body,
+      ),
+    ) as { summary: string }
+    expect(updateBody.summary).toBe('Consulta — Cardiologia — Private Person')
 
     expect(await cancelAppointment(appointment._id.toString(), TENANT)).not.toBeNull()
     await runSyncWorker()

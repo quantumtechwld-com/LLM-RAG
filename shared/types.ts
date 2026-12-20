@@ -120,6 +120,8 @@ export interface TenantConfig {
   timezone?: string
   googleCalendar?: {
     includePatientDetailsInDescription?: boolean
+    includeSpecialtyInTitle?: boolean
+    includePatientNameInTitle?: boolean
   }
   persona: TenantPersona
   llm: TenantLLM

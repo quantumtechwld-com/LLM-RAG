@@ -11,150 +11,152 @@ const cache = new Map<string, TenantConfig>()
 const TenantSlugSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 
 export const TenantConfigSchema = z.object({
-  slug: z.string().min(1),
-  timezone: z
-    .string()
-    .min(1)
-    .refine(isValidIanaTimezone, 'timezone must be a valid IANA timezone')
-    .optional(),
-  googleCalendar: z
-    .object({
-      includePatientDetailsInDescription: z.boolean().optional(),
-    })
-    .optional(),
-  persona: z.object({
-    name: z.string().min(1),
-    systemPrompt: z.string().min(1),
-  }),
-  llm: z.object({
-    model: z.string().min(1),
-    temperature: z.number().min(0).max(2),
-    maxTokens: z.number().int().positive(),
-  }),
-  rag: z.object({
-    topK: z.number().int().positive(),
-    namespace: z.string().min(1),
-    minScore: z.number().min(0).max(1).optional(),
-    priceSource: z.string().min(1).optional(),
-  }),
-  ui: z.object({
-    logo: z.string(),
-    primaryColor: z.string(),
-    // Opcional — ver TenantUI em shared/types.ts para o racional do fallback i18n.
-    placeholder: z.string().optional(),
-    displayName: z.string().min(1),
-    locale: z
+    slug: z.string().min(1),
+    timezone: z
       .string()
-      .regex(/^[a-z]{2}(-[A-Z]{2})?$/)
-      .optional(), // BCP-47, e.g. 'pt-PT', 'en-GB'
-  }),
-  tools: z.array(z.string()).optional(),
-  agent: z
-    .object({
-      enabled: z.boolean(),
-      escalationPhone: z.string().optional(),
-      confidenceThreshold: z.number().min(0).max(1).optional(),
-      memoryMaxTokens: z.number().int().positive().optional(),
-      triagePrompt: z.string().optional(),
-      triageModel: z.string().min(1).optional(),
-      intents: z
-        .array(z.object({ name: z.string().min(1), description: z.string().min(1) }))
-        .optional(),
-      specialistOverlays: z.record(z.string(), z.string()).optional(),
-      escalationIntent: z.string().optional(),
-      fallbackIntent: z.string().optional(),
-      toolIntents: z.array(z.string()).optional(),
-    })
-    .optional(),
-  whatsapp: z
-    .object({
-      fromEnv: z.string().regex(/^TWILIO_[A-Z0-9_]+_WHATSAPP_FROM$/).optional(),
-    })
-    .optional(),
-  notifications: z
-    .object({
-      appointmentConfirmed: z.string().optional(),
-      slotAvailable: z.string().optional(),
-      escalationAlert: z.string().optional(),
-    })
-    .optional(),
-  payment: z
-    .object({
-      enabled: z.boolean().optional(),
-      mandatory: z.boolean().optional(),
-      provider: z.string().optional(),
-      currency: z.string().optional(),
-      methods: z.array(z.string()).optional(),
-      expiryMinutes: z.number().int().positive().optional(),
-      returnUrl: z.string().url().optional(),
-      refund: z.object({ autoSupported: z.boolean().optional() }).optional(),
-      stripe: z.object({
-        amountIncludesIof: z.enum(['never', 'always']).optional(),
-        secretKeyEnv: z.string().optional(),
-        webhookSecretEnv: z.string().optional(),
-      }).optional(),
-    })
-    .optional(),
-  secretHash: z.string().optional(),
-  roleSecretHashes: z
-    .object({
-      knowledge_manager: z.string().optional(),
-      super_admin: z.string().optional(),
-    })
-    .optional(),
-  phoneCountryCode: z
-    .string()
-    .regex(/^\d{1,4}$/)
-    .optional(),
-  publicChat: z.boolean().optional(),
-  catalogLabels: z
-    .object({
-      entity: z.string().optional(),
-      provider: z.string().optional(),
-      unit: z.string().optional(),
-    })
-    .optional(),
-  allowedOrigins: z.array(z.string().url()).optional(),
+      .min(1)
+      .refine(isValidIanaTimezone, 'timezone must be a valid IANA timezone')
+      .optional(),
+    googleCalendar: z
+      .object({
+        includePatientDetailsInDescription: z.boolean().optional(),
+        includeSpecialtyInTitle: z.boolean().optional(),
+        includePatientNameInTitle: z.boolean().optional(),
+      })
+      .optional(),
+    persona: z.object({
+      name: z.string().min(1),
+      systemPrompt: z.string().min(1),
+    }),
+    llm: z.object({
+      model: z.string().min(1),
+      temperature: z.number().min(0).max(2),
+      maxTokens: z.number().int().positive(),
+    }),
+    rag: z.object({
+      topK: z.number().int().positive(),
+      namespace: z.string().min(1),
+      minScore: z.number().min(0).max(1).optional(),
+      priceSource: z.string().min(1).optional(),
+    }),
+    ui: z.object({
+      logo: z.string(),
+      primaryColor: z.string(),
+      // Opcional — ver TenantUI em shared/types.ts para o racional do fallback i18n.
+      placeholder: z.string().optional(),
+      displayName: z.string().min(1),
+      locale: z
+        .string()
+        .regex(/^[a-z]{2}(-[A-Z]{2})?$/)
+        .optional(), // BCP-47, e.g. 'pt-PT', 'en-GB'
+    }),
+    tools: z.array(z.string()).optional(),
+    agent: z
+      .object({
+        enabled: z.boolean(),
+        escalationPhone: z.string().optional(),
+        confidenceThreshold: z.number().min(0).max(1).optional(),
+        memoryMaxTokens: z.number().int().positive().optional(),
+        triagePrompt: z.string().optional(),
+        triageModel: z.string().min(1).optional(),
+        intents: z
+          .array(z.object({ name: z.string().min(1), description: z.string().min(1) }))
+          .optional(),
+        specialistOverlays: z.record(z.string(), z.string()).optional(),
+        escalationIntent: z.string().optional(),
+        fallbackIntent: z.string().optional(),
+        toolIntents: z.array(z.string()).optional(),
+      })
+      .optional(),
+    whatsapp: z
+      .object({
+        fromEnv: z.string().regex(/^TWILIO_[A-Z0-9_]+_WHATSAPP_FROM$/).optional(),
+      })
+      .optional(),
+    notifications: z
+      .object({
+        appointmentConfirmed: z.string().optional(),
+        slotAvailable: z.string().optional(),
+        escalationAlert: z.string().optional(),
+      })
+      .optional(),
+    payment: z
+      .object({
+        enabled: z.boolean().optional(),
+        mandatory: z.boolean().optional(),
+        provider: z.string().optional(),
+        currency: z.string().optional(),
+        methods: z.array(z.string()).optional(),
+        expiryMinutes: z.number().int().positive().optional(),
+        returnUrl: z.string().url().optional(),
+        refund: z.object({ autoSupported: z.boolean().optional() }).optional(),
+        stripe: z.object({
+            amountIncludesIof: z.enum(['never', 'always']).optional(),
+            secretKeyEnv: z.string().optional(),
+            webhookSecretEnv: z.string().optional(),
+        }).optional(),
+      })
+      .optional(),
+    secretHash: z.string().optional(),
+    roleSecretHashes: z
+      .object({
+        knowledge_manager: z.string().optional(),
+        super_admin: z.string().optional(),
+      })
+      .optional(),
+    phoneCountryCode: z
+      .string()
+      .regex(/^\d{1,4}$/)
+      .optional(),
+    publicChat: z.boolean().optional(),
+    catalogLabels: z
+      .object({
+        entity: z.string().optional(),
+        provider: z.string().optional(),
+        unit: z.string().optional(),
+      })
+      .optional(),
+    allowedOrigins: z.array(z.string().url()).optional(),
 }).superRefine((tenant, context) => {
-  const payment = tenant.payment
-  const stripe = payment?.stripe
-  const referencesPresent = Boolean(stripe?.secretKeyEnv || stripe?.webhookSecretEnv)
-  const whatsappFromEnv = tenant.whatsapp?.fromEnv
-  if (whatsappFromEnv) {
-    const whatsappSuffix = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tenant.slug)
+    const payment = tenant.payment
+    const stripe = payment?.stripe
+    const referencesPresent = Boolean(stripe?.secretKeyEnv || stripe?.webhookSecretEnv)
+    const whatsappFromEnv = tenant.whatsapp?.fromEnv
+    if (whatsappFromEnv) {
+      const whatsappSuffix = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tenant.slug)
+        ? tenant.slug.toUpperCase().replace(/-/g, '_')
+        : ''
+      const expectedWhatsAppEnv = whatsappSuffix ? `TWILIO_${whatsappSuffix}_WHATSAPP_FROM` : ''
+      if (whatsappFromEnv !== expectedWhatsAppEnv) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['whatsapp', 'fromEnv'],
+          message: 'Must reference the tenant-specific WhatsApp sender variable',
+        })
+      }
+    }
+    if (!referencesPresent) return
+
+    const suffix = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tenant.slug)
       ? tenant.slug.toUpperCase().replace(/-/g, '_')
       : ''
-    const expectedWhatsAppEnv = whatsappSuffix ? `TWILIO_${whatsappSuffix}_WHATSAPP_FROM` : ''
-    if (whatsappFromEnv !== expectedWhatsAppEnv) {
+    const expectedSecretEnv = suffix ? `STRIPE_${suffix}_SECRET_KEY` : ''
+    const expectedWebhookEnv = suffix ? `STRIPE_${suffix}_WEBHOOK_SECRET` : ''
+    if (stripe?.secretKeyEnv !== expectedSecretEnv) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['whatsapp', 'fromEnv'],
-        message: 'Must reference the tenant-specific WhatsApp sender variable',
+        path: ['payment', 'stripe', 'secretKeyEnv'],
+        message: 'Must reference the tenant-specific Stripe secret key variable',
       })
     }
-  }
-  if (!referencesPresent) return
-
-  const suffix = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(tenant.slug)
-    ? tenant.slug.toUpperCase().replace(/-/g, '_')
-    : ''
-  const expectedSecretEnv = suffix ? `STRIPE_${suffix}_SECRET_KEY` : ''
-  const expectedWebhookEnv = suffix ? `STRIPE_${suffix}_WEBHOOK_SECRET` : ''
-  if (stripe?.secretKeyEnv !== expectedSecretEnv) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['payment', 'stripe', 'secretKeyEnv'],
-      message: 'Must reference the tenant-specific Stripe secret key variable',
-    })
-  }
-  if (stripe?.webhookSecretEnv !== expectedWebhookEnv) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['payment', 'stripe', 'webhookSecretEnv'],
-      message: 'Must reference the tenant-specific Stripe webhook variable',
-    })
-  }
-})
+    if (stripe?.webhookSecretEnv !== expectedWebhookEnv) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['payment', 'stripe', 'webhookSecretEnv'],
+        message: 'Must reference the tenant-specific Stripe webhook variable',
+      })
+    }
+  })
 
 export function evictTenantCache(slug: string): void {
   cache.delete(slug)

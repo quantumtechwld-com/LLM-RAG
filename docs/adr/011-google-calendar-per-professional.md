@@ -87,10 +87,18 @@ revogação sem propagar como falha da operação de marcação.
 As operações não existem como garantia exactly-once: o MongoDB guarda a origem e o estado
 da sincronização; o Calendar continua um side channel.
 
-O título dos eventos é sempre o genérico `Consulta`. Os campos nome e telefone do paciente
-só são incluídos na descrição quando o config do tenant contém
-`googleCalendar.includePatientDetailsInDescription: true`. O default é `false`; se o campo
-não existir ou não estiver definido como `true`, o evento não inclui esses dados.
+O título dos eventos é privacy-by-default o genérico `Consulta`. Por tenant, o título pode
+optar por incluir a especialidade com `googleCalendar.includeSpecialtyInTitle: true` e/ou
+o nome do paciente com `googleCalendar.includePatientNameInTitle: true`, produzindo apenas
+os trechos disponíveis e sanitizados no formato `Consulta — Especialidade — Nome`.
+Ambas as flags são opcionais e têm default `false`; se omitidas, o comportamento existente
+mantém-se inalterado.
+
+Os campos de nome e telefone do paciente só são incluídos na descrição quando o config contém
+`googleCalendar.includePatientDetailsInDescription: true`. Nesse modo, a especialidade também
+é incluída quando disponível. A descrição continua sem PII quando a flag está ausente ou falsa.
+Criação e atualização/reagendamento usam o mesmo builder de evento, incluindo a mesma regra
+de título e descrição.
 
 ### Variáveis reais
 

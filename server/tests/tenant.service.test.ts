@@ -91,9 +91,23 @@ describe('getTenant', () => {
     expect(
       TenantConfigSchema.safeParse({
         ...result.value,
-        googleCalendar: { includePatientDetailsInDescription: 'true' },
+        googleCalendar: {
+          includePatientDetailsInDescription: 'true',
+          includeSpecialtyInTitle: true,
+          includePatientNameInTitle: true,
+        },
       }).success,
     ).toBe(false)
+    expect(
+      TenantConfigSchema.safeParse({
+        ...result.value,
+        googleCalendar: {
+          includePatientDetailsInDescription: true,
+          includeSpecialtyInTitle: true,
+          includePatientNameInTitle: true,
+        },
+      }).success,
+    ).toBe(true)
   })
 
   it('aceita apenas referências canónicas de variáveis Stripe e não devolve credenciais', async () => {

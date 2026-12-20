@@ -23,9 +23,11 @@ export interface CalendarSyncJob {
   professionalId: string
   paciente?: string
   telefone?: string
+  specialtyId?: string
+  specialtyName?: string
   serviceId?: string
   unitId?: string
-  offerSnapshot?: { serviceName?: string }
+  offerSnapshot?: { serviceName?: string; specialtyName?: string }
   date: string
   time: string
   status: 'active' | 'cancelled'
@@ -419,10 +421,7 @@ export async function claimCalendarRevocationJob(input: {
           ],
         },
         {
-          $or: [
-            { syncLeaseId: { $exists: false } },
-            { syncLeaseUntil: { $lte: input.now } },
-          ],
+          $or: [{ syncLeaseId: { $exists: false } }, { syncLeaseUntil: { $lte: input.now } }],
         },
       ],
     },
@@ -583,7 +582,8 @@ export async function initializeActiveCalendarAppointments(input: {
         (candidate.unitId ? input.unitTimezones.get(candidate.unitId) : undefined) ??
         input.tenantTimezone
       const alreadyQueued =
-        candidate.calendarSync && candidate.calendarSync.status !== 'not_required' &&
+        candidate.calendarSync &&
+        candidate.calendarSync.status !== 'not_required' &&
         candidate.calendarSync.status !== 'disconnected'
       const update = alreadyQueued
         ? { $set: { 'calendarSync.timezone': timezone } }
@@ -625,6 +625,7 @@ export async function claimCalendarSyncAppointment(input: {
   staleBefore: Date
   maxAttempts: number
   includePatientDetails: boolean
+  includeSpecialty: boolean
 }): Promise<CalendarSyncJob | null> {
   const candidateFilter: QueryFilter<IAppointment> = {
     tenantSlug: input.tenantSlug,
@@ -714,10 +715,13 @@ export async function claimCalendarSyncAppointment(input: {
     },
     { new: true, sort: { date: 1, time: 1 } },
   )
-    .select([
-      'tenantSlug professionalId serviceId unitId date time status calendarSync offerSnapshot.serviceName',
-      ...(input.includePatientDetails ? ['paciente telefone'] : []),
-    ].join(' '))
+    .select(
+      [
+        'tenantSlug professionalId serviceId unitId date time status calendarSync',
+        ...(input.includeSpecialty ? ['specialtyId offerSnapshot.specialtyName'] : []),
+        ...(input.includePatientDetails ? ['paciente telefone'] : []),
+      ].join(' '),
+    )
     .lean()
     .exec()
   return claimed as unknown as CalendarSyncJob | null
