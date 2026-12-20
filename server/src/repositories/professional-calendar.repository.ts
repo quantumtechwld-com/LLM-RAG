@@ -25,9 +25,10 @@ export interface CalendarSyncJob {
   telefone?: string
   specialtyId?: string
   specialtyName?: string
+  clinicName?: string
   serviceId?: string
   unitId?: string
-  offerSnapshot?: { serviceName?: string; specialtyName?: string }
+  offerSnapshot?: { serviceName?: string; specialtyName?: string; unitName?: string }
   date: string
   time: string
   status: 'active' | 'cancelled'
@@ -626,6 +627,7 @@ export async function claimCalendarSyncAppointment(input: {
   maxAttempts: number
   includePatientDetails: boolean
   includeSpecialty: boolean
+  includeClinic: boolean
 }): Promise<CalendarSyncJob | null> {
   const candidateFilter: QueryFilter<IAppointment> = {
     tenantSlug: input.tenantSlug,
@@ -718,6 +720,7 @@ export async function claimCalendarSyncAppointment(input: {
     .select(
       [
         'tenantSlug professionalId serviceId unitId date time status calendarSync',
+        ...(input.includeClinic ? ['unitId offerSnapshot.unitName'] : []),
         ...(input.includeSpecialty ? ['specialtyId offerSnapshot.specialtyName'] : []),
         ...(input.includePatientDetails ? ['paciente telefone'] : []),
       ].join(' '),

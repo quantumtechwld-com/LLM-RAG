@@ -103,6 +103,7 @@ describe('getTenant', () => {
         ...result.value,
         googleCalendar: {
           includePatientDetailsInDescription: true,
+          includeClinicNameInTitle: true,
           includeSpecialtyInTitle: true,
           includePatientNameInTitle: true,
         },

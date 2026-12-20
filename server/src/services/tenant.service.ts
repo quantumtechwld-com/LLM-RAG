@@ -10,7 +10,8 @@ import { isValidIanaTimezone } from '@utils/iana-timezone'
 const cache = new Map<string, TenantConfig>()
 const TenantSlugSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 
-export const TenantConfigSchema = z.object({
+export const TenantConfigSchema = z
+  .object({
     slug: z.string().min(1),
     timezone: z
       .string()
@@ -20,6 +21,7 @@ export const TenantConfigSchema = z.object({
     googleCalendar: z
       .object({
         includePatientDetailsInDescription: z.boolean().optional(),
+        includeClinicNameInTitle: z.boolean().optional(),
         includeSpecialtyInTitle: z.boolean().optional(),
         includePatientNameInTitle: z.boolean().optional(),
       })
@@ -70,7 +72,10 @@ export const TenantConfigSchema = z.object({
       .optional(),
     whatsapp: z
       .object({
-        fromEnv: z.string().regex(/^TWILIO_[A-Z0-9_]+_WHATSAPP_FROM$/).optional(),
+        fromEnv: z
+          .string()
+          .regex(/^TWILIO_[A-Z0-9_]+_WHATSAPP_FROM$/)
+          .optional(),
       })
       .optional(),
     notifications: z
@@ -90,11 +95,13 @@ export const TenantConfigSchema = z.object({
         expiryMinutes: z.number().int().positive().optional(),
         returnUrl: z.string().url().optional(),
         refund: z.object({ autoSupported: z.boolean().optional() }).optional(),
-        stripe: z.object({
+        stripe: z
+          .object({
             amountIncludesIof: z.enum(['never', 'always']).optional(),
             secretKeyEnv: z.string().optional(),
             webhookSecretEnv: z.string().optional(),
-        }).optional(),
+          })
+          .optional(),
       })
       .optional(),
     secretHash: z.string().optional(),
@@ -117,7 +124,8 @@ export const TenantConfigSchema = z.object({
       })
       .optional(),
     allowedOrigins: z.array(z.string().url()).optional(),
-}).superRefine((tenant, context) => {
+  })
+  .superRefine((tenant, context) => {
     const payment = tenant.payment
     const stripe = payment?.stripe
     const referencesPresent = Boolean(stripe?.secretKeyEnv || stripe?.webhookSecretEnv)

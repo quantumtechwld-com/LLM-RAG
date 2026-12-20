@@ -918,6 +918,7 @@ describe('Google Calendar profissional — integração', () => {
       {
         ...makeTenant(TENANT),
         googleCalendar: {
+          includeClinicNameInTitle: true,
           includeSpecialtyInTitle: true,
           includePatientNameInTitle: true,
         },
@@ -950,7 +951,7 @@ describe('Google Calendar profissional — integração', () => {
         )?.[1]?.body,
       ),
     ) as { summary: string }
-    expect(createBody.summary).toBe('Consulta — Cardiologia — Private Person')
+    expect(createBody.summary).toBe('Consulta — Unidade — Cardiologia — Private Person')
 
     const { rescheduleAppointment, cancelAppointment } =
       await import('../../src/repositories/appointment.repository')
@@ -975,7 +976,7 @@ describe('Google Calendar profissional — integração', () => {
         )?.[1]?.body,
       ),
     ) as { summary: string }
-    expect(updateBody.summary).toBe('Consulta — Cardiologia — Private Person')
+    expect(updateBody.summary).toBe('Consulta — Unidade — Cardiologia — Private Person')
 
     expect(await cancelAppointment(appointment._id.toString(), TENANT)).not.toBeNull()
     await runSyncWorker()

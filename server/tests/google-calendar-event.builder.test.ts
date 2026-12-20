@@ -11,6 +11,7 @@ const baseInput = {
   endDateTime: '2026-03-07T09:45:00.000Z',
   timezone: 'Europe/Lisbon',
   includePatientDetailsInDescription: false,
+    includeClinicNameInTitle: false,
   includeSpecialtyInTitle: false,
   includePatientNameInTitle: false,
 }
@@ -33,6 +34,18 @@ describe('Google Calendar event builder', () => {
     })
 
     expect(body.summary).toBe('Consulta — Cardiologia — Alice Patient')
+  })
+
+  it('inclui o nome da clínica antes da especialidade quando a flag está activa', () => {
+    const body = buildCalendarEventBody({
+      ...baseInput,
+      appointment: { ...baseInput.appointment, clinicName: 'Unidade Central' },
+      includeClinicNameInTitle: true,
+      includeSpecialtyInTitle: true,
+      includePatientNameInTitle: true,
+    })
+
+    expect(body.summary).toBe('Consulta — Unidade Central — Cardiologia — Alice Patient')
   })
 
   it('inclui apenas a especialidade quando só essa flag está activa', () => {

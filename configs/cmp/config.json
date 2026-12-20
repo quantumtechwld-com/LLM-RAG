@@ -3,6 +3,7 @@
   "timezone": "Europe/Lisbon",
   "googleCalendar": {
     "includePatientDetailsInDescription": true,
+    "includeClinicNameInTitle": true,
     "includeSpecialtyInTitle": true,
     "includePatientNameInTitle": true
   },

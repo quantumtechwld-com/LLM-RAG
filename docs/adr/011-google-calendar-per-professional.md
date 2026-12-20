@@ -88,7 +88,8 @@ As operações não existem como garantia exactly-once: o MongoDB guarda a orige
 da sincronização; o Calendar continua um side channel.
 
 O título dos eventos é privacy-by-default o genérico `Consulta`. Por tenant, o título pode
-optar por incluir a especialidade com `googleCalendar.includeSpecialtyInTitle: true` e/ou
+optar por incluir o nome da clínica com `googleCalendar.includeClinicNameInTitle: true`,
+a especialidade com `googleCalendar.includeSpecialtyInTitle: true` e/ou
 o nome do paciente com `googleCalendar.includePatientNameInTitle: true`, produzindo apenas
 os trechos disponíveis e sanitizados no formato `Consulta — Especialidade — Nome`.
 Ambas as flags são opcionais e têm default `false`; se omitidas, o comportamento existente
