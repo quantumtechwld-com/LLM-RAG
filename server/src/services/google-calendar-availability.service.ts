@@ -6,6 +6,7 @@ import {
   refreshProfessionalCalendarAccessToken,
 } from './google-calendar.service'
 import { localDateBounds, localDateTimeToEpoch } from '@utils/tenant-datetime'
+import { isValidIanaTimezone } from '@utils/iana-timezone'
 import type { IProfessionalCalendarConnection } from '@models/professional-calendar.model'
 
 const FREEBUSY_URL = 'https://www.googleapis.com/calendar/v3/freeBusy'
@@ -125,6 +126,12 @@ export async function getBusyIntervalsForDate(input: {
   timezone: string
   useCache: boolean
 }): Promise<BusyInterval[] | null> {
+  if (!input.timezone || !isValidIanaTimezone(input.timezone)) {
+    throw new CalendarAvailabilityError(
+      'O timezone IANA da clínica é inválido ou está ausente.',
+      'CALENDAR_UNAVAILABLE',
+    )
+  }
   const connection = await findProfessionalCalendarConnection(
     input.tenantSlug,
     input.professionalId,

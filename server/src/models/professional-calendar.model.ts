@@ -71,6 +71,17 @@ ProfessionalCalendarConnectionSchema.index(
   { unique: true, name: 'uniq_professional_calendar_connection' },
 )
 ProfessionalCalendarConnectionSchema.index(
+  { tenantSlug: 1, googleSub: 1 },
+  {
+    unique: true,
+    name: 'uniq_active_tenant_google_sub',
+    partialFilterExpression: {
+      status: 'connected',
+      googleSub: { $type: 'string' },
+    },
+  },
+)
+ProfessionalCalendarConnectionSchema.index(
   { status: 1, revocationNextAttemptAt: 1, revocationLastAttemptAt: 1 },
   { name: 'professional_calendar_revocation_queue' },
 )

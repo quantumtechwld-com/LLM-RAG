@@ -209,7 +209,7 @@ function call(
           pendingProposalIdAtTurnStart: typeof args['propostaId'] === 'string' ? args['propostaId'] : '',
         }
       : {}),
-    ...(tenantConfig ? { tenantConfig } : {}),
+    tenantConfig: tenantConfig ?? ({ timezone: 'Europe/Lisbon' } as ToolCall['tenantConfig']),
   }
 }
 
@@ -629,6 +629,7 @@ describe('reservar_consulta', () => {
         undefined,
         {
           slug: TENANT,
+          timezone: 'Europe/Lisbon',
           persona: { name: 'Bot', systemPrompt: 'test' },
           llm: { model: 'gpt-4o-mini', temperature: 0, maxTokens: 100 },
           rag: { topK: 5, namespace: TENANT },
@@ -1866,6 +1867,7 @@ describe('reservar_consulta — OTP gate (OTP_ENABLED=true)', () => {
     it('mantém pending_payment e só inicia o fluxo de pagamento depois da confirmação vencedora', async () => {
       const tenantConfig: NonNullable<ToolCall['tenantConfig']> = {
         slug: TENANT,
+        timezone: 'Europe/Lisbon',
         persona: { name: 'Bot', systemPrompt: 'test' },
         llm: { model: 'gpt-4o-mini', temperature: 0, maxTokens: 100 },
         rag: { topK: 5, namespace: TENANT },

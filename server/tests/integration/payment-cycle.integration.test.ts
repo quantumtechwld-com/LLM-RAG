@@ -119,6 +119,7 @@ const paymentConfig: TenantPaymentConfig = {
 
 const tenantConfigWithPayment: TenantConfig = {
   slug: TENANT,
+  timezone: 'Europe/Lisbon',
   persona: { name: 'Agente Teste', systemPrompt: 'Assistente de teste' },
   llm: { model: 'gpt-4o-mini', temperature: 0.3, maxTokens: 1000 },
   rag: { topK: 5, namespace: TENANT },

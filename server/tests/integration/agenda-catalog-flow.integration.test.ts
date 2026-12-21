@@ -58,6 +58,7 @@ function call(fn: string, args: Record<string, unknown> = {}, sessionId?: string
     sessionId: resolvedSessionId,
     actorKey: sessionId ? `patient:${sessionId}` : ACTOR_KEY,
     channel: 'web',
+    tenantConfig: { timezone: 'Europe/Lisbon' } as TenantConfig,
   }
 }
 
@@ -86,6 +87,7 @@ async function confirmProposal(proposalId: string, sessionId = SESSION_ID): Prom
 // para os testes que validam a memória de desambiguação por sessão em listar_opcoes_agenda.
 const memoryTenantConfig: TenantConfig = {
   slug: TENANT,
+  timezone: 'Europe/Lisbon',
   persona: { name: 'Teste', systemPrompt: 'Assistente de teste' },
   llm: { model: 'gpt-4o-mini', temperature: 0.3, maxTokens: 1000 },
   rag: { topK: 5, namespace: TENANT },
