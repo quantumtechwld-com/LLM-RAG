@@ -7,6 +7,7 @@ import {
   fetchProfessionalCalendarConnection,
   revokeProfessionalCalendarConnection,
   startProfessionalCalendarConnection,
+  setProfessionalCalendarAvailability,
 } from '@api/admin'
 import { ProfessionalCalendarConnectionsPanel } from './ProfessionalCalendarConnectionsPanel'
 
@@ -20,6 +21,7 @@ vi.mock('@api/admin', () => ({
   fetchProfessionalCalendarConnection: vi.fn(),
   revokeProfessionalCalendarConnection: vi.fn(),
   startProfessionalCalendarConnection: vi.fn(),
+  setProfessionalCalendarAvailability: vi.fn(),
 }))
 
 const mockedFetchProfessionals = vi.mocked(fetchCatalogProfessionals)
@@ -27,6 +29,7 @@ const mockedFetchConnections = vi.mocked(fetchProfessionalCalendarConnections)
 const mockedFetchConnection = vi.mocked(fetchProfessionalCalendarConnection)
 const mockedRevoke = vi.mocked(revokeProfessionalCalendarConnection)
 const mockedStart = vi.mocked(startProfessionalCalendarConnection)
+const mockedToggleAvailability = vi.mocked(setProfessionalCalendarAvailability)
 
 afterEach(() => {
   cleanup()
@@ -50,6 +53,7 @@ describe('ProfessionalCalendarConnectionsPanel', () => {
     ])
     mockedFetchConnection.mockResolvedValue(null)
     mockedRevoke.mockResolvedValue()
+    mockedToggleAvailability.mockResolvedValue({ enabled: true })
   })
 
   it('shows each professional, the verified Google email, and the privacy note', async () => {
@@ -76,6 +80,17 @@ describe('ProfessionalCalendarConnectionsPanel', () => {
     expect(connectButtons).toHaveLength(2)
     expect(connectButtons[0].hasAttribute('disabled')).toBe(false)
     expect(screen.getAllByText('admin.knowledge.calendar_status_unavailable')).toHaveLength(2)
+  })
+
+  it('allows enabling Calendar availability per connected professional', async () => {
+    const user = userEvent.setup()
+    render(<ProfessionalCalendarConnectionsPanel tenant="tenant-one" />)
+
+    await user.click(await screen.findByRole('button', {
+      name: 'admin.knowledge.calendar_availability_enable',
+    }))
+
+    expect(mockedToggleAvailability).toHaveBeenCalledWith('tenant-one', 'professional-ana', true)
   })
 
   it('requires confirmation and displays pending remote revocation without claiming it is complete', async () => {

@@ -137,6 +137,22 @@ export async function findProfessionalCalendarConnection(
   return ProfessionalCalendarConnectionModel.findOne({ tenantSlug, professionalId }).exec()
 }
 
+export async function setProfessionalCalendarAvailability(
+  tenantSlug: string,
+  professionalId: string,
+  enabled: boolean,
+): Promise<boolean> {
+  const result = await ProfessionalCalendarConnectionModel.updateOne(
+    {
+      tenantSlug,
+      professionalId,
+      $or: [{ status: 'connected' }, { status: { $exists: false } }],
+    },
+    { $set: { availabilityEnabled: enabled } },
+  ).exec()
+  return result.matchedCount > 0
+}
+
 export async function acquireProfessionalCalendarSyncLease(input: {
   tenantSlug: string
   professionalId: string
@@ -287,12 +303,14 @@ export async function findProfessionalCalendarConnectionSummary(
   emailVerified: boolean
   connectedAt: Date
   status?: IProfessionalCalendarConnection['status']
+  scopes?: string[]
+  availabilityEnabled: boolean
 } | null> {
   const connection = await ProfessionalCalendarConnectionModel.findOne({
     tenantSlug,
     professionalId,
   })
-    .select('email emailVerified connectedAt status')
+    .select('email emailVerified connectedAt status scopes availabilityEnabled')
     .lean()
     .exec()
   return connection
@@ -301,6 +319,8 @@ export async function findProfessionalCalendarConnectionSummary(
         emailVerified: connection.emailVerified,
         connectedAt: connection.connectedAt,
         ...(connection.status ? { status: connection.status } : {}),
+        ...(connection.scopes ? { scopes: connection.scopes } : {}),
+        availabilityEnabled: connection.availabilityEnabled === true,
       }
     : null
 }
@@ -312,10 +332,12 @@ export async function listProfessionalCalendarConnectionSummaries(tenantSlug: st
     emailVerified: boolean
     connectedAt: Date
     status?: IProfessionalCalendarConnection['status']
+    scopes?: string[]
+    availabilityEnabled: boolean
   }>
 > {
   const connections = await ProfessionalCalendarConnectionModel.find({ tenantSlug })
-    .select('professionalId email emailVerified connectedAt status')
+    .select('professionalId email emailVerified connectedAt status scopes availabilityEnabled')
     .lean()
     .exec()
   return connections.map((connection) => ({
@@ -324,6 +346,8 @@ export async function listProfessionalCalendarConnectionSummaries(tenantSlug: st
     emailVerified: connection.emailVerified,
     connectedAt: connection.connectedAt,
     ...(connection.status ? { status: connection.status } : {}),
+    ...(connection.scopes ? { scopes: connection.scopes } : {}),
+    availabilityEnabled: connection.availabilityEnabled === true,
   }))
 }
 
@@ -811,6 +835,28 @@ export async function markCalendarSyncSucceeded(
       { $set: { 'calendarSync.eventId': eventId } },
     ).exec()
   }
+}
+
+/** Marks the event created by the synchronous booking path and releases its appointment lock. */
+export async function markCalendarSyncCreated(
+  tenantSlug: string,
+  appointmentId: string | Types.ObjectId,
+  eventId: string,
+  timezone: string,
+): Promise<void> {
+  const id = typeof appointmentId === 'string' ? new Types.ObjectId(appointmentId) : appointmentId
+  await AppointmentModel.updateOne(
+    { _id: id, tenantSlug, 'calendarSync.status': 'processing' },
+    {
+      $set: {
+        'calendarSync.status': 'synced',
+        'calendarSync.eventId': eventId,
+        'calendarSync.timezone': timezone,
+        'calendarSync.operation': 'upsert',
+        'calendarSync.lastAttemptAt': new Date(),
+      },
+    },
+  ).exec()
 }
 
 export async function markCalendarSyncMoved(

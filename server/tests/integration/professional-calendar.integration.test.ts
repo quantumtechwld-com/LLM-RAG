@@ -85,7 +85,7 @@ async function connectProfessional(fetchMock: ReturnType<typeof vi.fn>): Promise
 
   const authorizationUrl = new URL(start.body.data.authorizationUrl as string)
   expect(authorizationUrl.searchParams.get('scope')).toBe(
-    'openid email https://www.googleapis.com/auth/calendar.events',
+    'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.events.freebusy',
   )
   const state = authorizationUrl.searchParams.get('state')
   expect(state).toBeTruthy()
@@ -119,7 +119,7 @@ async function connectProfessional(fetchMock: ReturnType<typeof vi.fn>): Promise
           access_token: 'plain-access-token-test',
           refresh_token: 'plain-refresh-token-test',
           expires_in: 3600,
-          scope: 'openid email https://www.googleapis.com/auth/calendar.events',
+          scope: 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.events.freebusy',
         })
       }
       return jsonResponse(200, { access_token: 'temporary-access-token', expires_in: 3600 })
@@ -316,8 +316,12 @@ describe('Google Calendar profissional — integração', () => {
   it.each([
     ['missing calendar.events scope', 'openid email'],
     [
+      'missing calendar.events.freebusy scope',
+      'openid email https://www.googleapis.com/auth/calendar.events',
+    ],
+    [
       'an additional broad calendar scope',
-      'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar',
+      'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.events.freebusy https://www.googleapis.com/auth/calendar',
     ],
   ])('rejects OAuth grants with %s', async (_description, grantedScope) => {
     const token = generateTokens(TENANT, 'knowledge_manager', {
@@ -330,6 +334,7 @@ describe('Google Calendar profissional — integração', () => {
     expect(start.status).toBe(200)
     const state = new URL(start.body.data.authorizationUrl as string).searchParams.get('state')
     const fetchMock = vi.mocked(fetch)
+    fetchMock.mockClear()
     fetchMock.mockImplementation(async (input: string | URL | Request) => {
       if (String(input).includes('/token')) {
         return jsonResponse(200, {
@@ -461,7 +466,11 @@ describe('Google Calendar profissional — integração', () => {
     await request(app).delete(API_BASE).set('Authorization', `Bearer ${token}`)
     const pending = await request(app).get(API_BASE).set('Authorization', `Bearer ${token}`)
     expect(pending.status).toBe(200)
-    expect(pending.body.data).toEqual({ connected: false, status: 'revocation_pending' })
+    expect(pending.body.data).toEqual({
+      connected: false,
+      status: 'reconnection_required',
+      availabilityEnabled: false,
+    })
   })
 
   it('rejeita userinfo sem identity sub e não guarda tokens', async () => {
@@ -480,7 +489,7 @@ describe('Google Calendar profissional — integração', () => {
           access_token: 'plain-access-token-test',
           refresh_token: 'plain-refresh-token-test',
           expires_in: 3600,
-          scope: 'openid email https://www.googleapis.com/auth/calendar.events',
+          scope: 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.events.freebusy',
         })
       }
       if (String(input).includes('/userinfo')) {
@@ -574,7 +583,10 @@ describe('Google Calendar profissional — integração', () => {
       professionalId: PROFESSIONAL,
       email: 'other-professional@example.test',
       emailVerified: true,
-      scopes: ['https://www.googleapis.com/auth/calendar.events'],
+      scopes: [
+        'https://www.googleapis.com/auth/calendar.events',
+        'https://www.googleapis.com/auth/calendar.events.freebusy',
+      ],
       encryptedRefreshToken: encryptCalendarSecret('other-refresh-token', {
         tenantSlug: OTHER_TENANT,
         professionalId: PROFESSIONAL,
@@ -1058,7 +1070,10 @@ describe('Google Calendar profissional — integração', () => {
       professionalId: NEXT_PROFESSIONAL,
       email: 'next-professional@example.test',
       emailVerified: true,
-      scopes: ['https://www.googleapis.com/auth/calendar.events'],
+      scopes: [
+        'https://www.googleapis.com/auth/calendar.events',
+        'https://www.googleapis.com/auth/calendar.events.freebusy',
+      ],
       encryptedRefreshToken: encryptCalendarSecret('second-refresh-token', {
         tenantSlug: TENANT,
         professionalId: NEXT_PROFESSIONAL,
@@ -1219,7 +1234,7 @@ describe('Google Calendar profissional — integração', () => {
           access_token: 'refreshed-access-token-test',
           refresh_token: rotatedRefreshToken,
           expires_in: 3600,
-          scope: 'openid email https://www.googleapis.com/auth/calendar.events',
+          scope: 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.events.freebusy',
         })
       }
       throw new Error(`Unexpected Google request: ${String(input)}`)

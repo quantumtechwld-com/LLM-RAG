@@ -1,8 +1,6 @@
 import { logger } from '../logger'
-import {
-  ensureReservableSlot,
-  resolveOfferForReservation,
-} from '../tools/agenda.tool'
+import { Types } from 'mongoose'
+import { ensureReservableSlot, resolveOfferForReservation } from '../tools/agenda.tool'
 import { generateSlotsForDate } from '@utils/appointment-slots'
 import {
   AppointmentSlotConflictError,
@@ -26,6 +24,19 @@ import type {
   IAppointmentOfferSnapshot,
 } from '@models/appointment.model'
 import type { TenantConfig } from '@shared/types'
+import { getTenant } from '@services/tenant.service'
+import {
+  getBusyIntervalsForDate,
+  intervalOverlapsBusy,
+} from '@services/google-calendar-availability.service'
+import { localDateTimeToEpoch } from '@utils/tenant-datetime'
+import {
+  findProfessionalCalendarConnection,
+  type CalendarSyncJob,
+} from '@repositories/professional-calendar.repository'
+import { assertCalendarSlotAvailable } from '@services/google-calendar-availability.service'
+import { getOperationalCatalog } from '@repositories/operational-catalog.repository'
+import { updateCalendarEventSynchronously } from '@services/google-calendar-sync.service'
 
 export type ManualAppointmentResult =
   | { ok: true; appointmentId: string }
@@ -64,7 +75,33 @@ export async function listAvailableSlotsForAdmin(
   if (absent) return []
 
   const bookedIds = new Set(await getBookedSlotIds(tenantSlug, date))
-  return allSlots.filter((slot) => !bookedIds.has(slot.id)).map((slot) => slot.time)
+  const tenantResult = await getTenant(tenantSlug)
+  const timezone = tenantResult.ok ? tenantResult.value.timezone : undefined
+  let busy = null
+  try {
+    if (timezone) {
+      busy = await getBusyIntervalsForDate({
+        tenantSlug,
+        professionalId,
+        date,
+        timezone,
+        useCache: true,
+      })
+    }
+  } catch {
+    // A connected Calendar must fail closed; the local-only path remains unchanged
+    // when no availability flag is enabled and the service returns null above.
+    return []
+  }
+  return allSlots
+    .filter((slot) => {
+      if (bookedIds.has(slot.id) || !busy) return !bookedIds.has(slot.id)
+      if (!timezone) return false
+      const start = new Date(localDateTimeToEpoch(date, slot.time, timezone))
+      const end = new Date(start.getTime() + slot.duration * 60_000)
+      return !intervalOverlapsBusy(start, end, busy)
+    })
+    .map((slot) => slot.time)
 }
 
 function buildOfferSnapshotAndCommercial(
@@ -206,6 +243,7 @@ export async function rescheduleManualAppointment(
         'Esta consulta não tem oferta associada — reagendamento manual não é suportado para este registo.',
     }
   }
+  const existingProfessionalId = existing.professionalId
 
   const newDate = input.data ?? existing.date
   const newTime = input.hora ?? existing.time
@@ -244,6 +282,95 @@ export async function rescheduleManualAppointment(
     return { ok: false, error: slotResult.error }
   }
 
+  const tenantResult = await getTenant(tenantSlug)
+  const tenantConfig = tenantResult.ok ? tenantResult.value : undefined
+  const existingConnection = await findProfessionalCalendarConnection(
+    tenantSlug,
+    existingProfessionalId,
+  )
+  const targetConnection = await findProfessionalCalendarConnection(tenantSlug, newProfessionalId)
+  const calendarEnabled = existingConnection?.availabilityEnabled === true
+  if (calendarEnabled && professionalChanged) {
+    return {
+      ok: false,
+      error:
+        'Não é possível mudar o profissional enquanto a disponibilidade Google está activa. Escolha outro horário para o mesmo profissional ou faça a alteração manualmente no Calendar.',
+    }
+  }
+  if (!calendarEnabled && targetConnection?.availabilityEnabled === true) {
+    return {
+      ok: false,
+      error:
+        'Não é possível mover esta consulta para um profissional com disponibilidade Google activa neste fluxo.',
+    }
+  }
+
+  const calendarTimezone = tenantConfig?.timezone
+  const calendarEventId = existing.calendarSync?.eventId
+  const calendarUpdateEnabled = calendarEnabled && Boolean(calendarEventId)
+  const catalog = calendarUpdateEnabled ? await getOperationalCatalog(tenantSlug) : null
+  const durationMinutes =
+    catalog?.services.find((service) => service.id === existing.serviceId)?.durationMinutes ?? 30
+  const calendarFlags = {
+    includePatientDetailsInDescription:
+      tenantConfig?.googleCalendar?.includePatientDetailsInDescription === true,
+    includeClinicNameInTitle: tenantConfig?.googleCalendar?.includeClinicNameInTitle === true,
+    includeSpecialtyInTitle: tenantConfig?.googleCalendar?.includeSpecialtyInTitle === true,
+    includePatientNameInTitle: tenantConfig?.googleCalendar?.includePatientNameInTitle === true,
+  }
+  const buildCalendarAppointment = (date: string, time: string): CalendarSyncJob => ({
+    _id: new Types.ObjectId(appointmentId),
+    tenantSlug,
+    professionalId: existingProfessionalId,
+    paciente: existing.paciente,
+    ...(existing.telefone ? { telefone: existing.telefone } : {}),
+    ...(existing.specialtyId ? { specialtyId: existing.specialtyId } : {}),
+    ...(existing.offerSnapshot?.specialtyName
+      ? { specialtyName: existing.offerSnapshot.specialtyName }
+      : {}),
+    ...(existing.offerSnapshot?.unitName ? { clinicName: existing.offerSnapshot.unitName } : {}),
+    ...(existing.serviceId ? { serviceId: existing.serviceId } : {}),
+    ...(existing.unitId ? { unitId: existing.unitId } : {}),
+    date,
+    time,
+    status: 'active' as const,
+    calendarSync: { status: 'processing', attempts: 0 },
+  })
+
+  if (calendarEnabled && !calendarTimezone) {
+    return { ok: false, error: 'O timezone do tenant é inválido; reagendamento bloqueado.' }
+  }
+  if (calendarEnabled) {
+    try {
+      await assertCalendarSlotAvailable({
+        tenantSlug,
+        professionalId: existingProfessionalId,
+        date: newDate,
+        time: newTime,
+        durationMinutes: slotResult.slot.duration,
+        timezone: calendarTimezone!,
+      })
+      if (!calendarEventId) {
+        return { ok: false, error: 'O evento Google desta consulta ainda não está sincronizado.' }
+      }
+      await updateCalendarEventSynchronously({
+        tenantSlug,
+        professionalId: existingProfessionalId,
+        eventId: calendarEventId,
+        appointment: buildCalendarAppointment(newDate, newTime),
+        timezone: calendarTimezone!,
+        durationMinutes,
+        ...calendarFlags,
+      })
+    } catch (error) {
+      return {
+        ok: false,
+        error:
+          error instanceof Error ? error.message : 'Não foi possível atualizar o Google Calendar.',
+      }
+    }
+  }
+
   try {
     const updated = await rescheduleAppointment(appointmentId, tenantSlug, {
       slotId: slotResult.slot.id,
@@ -253,9 +380,43 @@ export async function rescheduleManualAppointment(
       ...(offerSnapshot && commercialSnapshot ? { offerSnapshot, commercialSnapshot } : {}),
     })
     if (!updated) {
+      if (calendarUpdateEnabled && calendarTimezone && calendarEventId) {
+        await updateCalendarEventSynchronously({
+          tenantSlug,
+          professionalId: existingProfessionalId,
+          eventId: calendarEventId,
+          appointment: buildCalendarAppointment(existing.date, existing.time),
+          timezone: calendarTimezone,
+          durationMinutes,
+          ...calendarFlags,
+        })
+      }
       return { ok: false, error: 'Consulta não encontrada ou não está activa.' }
     }
   } catch (error) {
+    if (calendarUpdateEnabled && calendarTimezone && calendarEventId) {
+      try {
+        await updateCalendarEventSynchronously({
+          tenantSlug,
+          professionalId: existingProfessionalId,
+          eventId: calendarEventId,
+          appointment: buildCalendarAppointment(existing.date, existing.time),
+          timezone: calendarTimezone,
+          durationMinutes,
+          ...calendarFlags,
+        })
+      } catch (rollbackError) {
+        logger.error(
+          {
+            event: 'calendar.reschedule.rollback_failed',
+            tenantSlug,
+            appointmentId,
+            errorName: rollbackError instanceof Error ? rollbackError.name : 'UnknownError',
+          },
+          'Calendar reschedule rollback failed; manual reconciliation is required',
+        )
+      }
+    }
     if (error instanceof AppointmentSlotConflictError) {
       return { ok: false, error: `Horário ${newTime} em ${newDate} já está reservado.` }
     }

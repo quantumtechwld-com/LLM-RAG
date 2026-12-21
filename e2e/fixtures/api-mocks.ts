@@ -196,11 +196,57 @@ export async function setupAdminMocks(page: Page, tenant: string, options: { wha
     }),
   )
 
+  // Batch Google Calendar connections (catalog initial load)
+  await page.route(`**/admin/${t}/calendar/professionals`, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    return route.fulfill({
+      status: 200,
+      json: {
+        data: calendarConnected
+          ? [
+              {
+                professionalId: 'professional-ana',
+                connected: true,
+                email: 'ana.calendar@example.com',
+                emailVerified: true,
+                connectedAt: '2026-12-01T10:00:00.000Z',
+              },
+            ]
+          : [],
+        error: null,
+      },
+    })
+  })
+
   // Individual Google Calendar connections
   await page.route(`**/admin/${t}/calendar/professionals/**`, async (route) => {
     const request = route.request()
     const requestUrl = new URL(request.url())
     const pathSegments = requestUrl.pathname.split('/').filter(Boolean)
+
+    // The catalog loads all connection statuses in one request. Keep this
+    // before the individual route handling so the batch URL is not treated as
+    // a professional id.
+    if (request.method() === 'GET' && pathSegments.at(-1) === 'professionals') {
+      return route.fulfill({
+        status: 200,
+        json: {
+          data: calendarConnected
+            ? [
+                {
+                  professionalId: 'professional-ana',
+                  connected: true,
+                  email: 'ana.calendar@example.com',
+                  emailVerified: true,
+                  connectedAt: '2026-12-01T10:00:00.000Z',
+                },
+              ]
+            : [],
+          error: null,
+        },
+      })
+    }
+
     const professionalId = pathSegments[pathSegments.length - 1]
     if (request.method() === 'POST' && professionalId === 'connect') {
       return route.fulfill({

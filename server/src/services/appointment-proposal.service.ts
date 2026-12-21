@@ -121,7 +121,9 @@ export async function createProposal(input: NewAppointmentProposal): Promise<IAp
   return createAppointmentProposal(input)
 }
 
-export async function getCurrentProposal(scope: ProposalScope): Promise<IAppointmentProposal | null> {
+export async function getCurrentProposal(
+  scope: ProposalScope,
+): Promise<IAppointmentProposal | null> {
   const proposal = await findActiveAppointmentProposal(scope)
   if (!proposal) return null
   if (proposal.status === 'pending' && proposal.expiresAt.getTime() <= Date.now()) {
@@ -131,9 +133,9 @@ export async function getCurrentProposal(scope: ProposalScope): Promise<IAppoint
   return proposal
 }
 
-export async function invalidateCurrentProposal(scope: ProposalScope): Promise<
-  'invalidated' | 'none' | 'confirming'
-> {
+export async function invalidateCurrentProposal(
+  scope: ProposalScope,
+): Promise<'invalidated' | 'none' | 'confirming'> {
   const current = await findActiveAppointmentProposal(scope)
   if (!current) return 'none'
   if (current.status === 'confirming') return 'confirming'
@@ -163,6 +165,7 @@ export interface CreatedProposalAppointment {
   shortCode: string
   status: 'active' | 'pending_payment'
   paymentAmountCents?: number
+  paymentRequiredAtBooking?: boolean
   unitName?: string
   noShowScore?: number
   noShowRisk?: 'low' | 'medium' | 'high'
@@ -200,6 +203,9 @@ export type ConfirmProposalResult =
         | 'PAYMENT_UNAVAILABLE'
         | 'POST_CONFIRMATION_FAILED'
         | 'SLOT_UNAVAILABLE'
+        | 'CALENDAR_UNAVAILABLE'
+        | 'MISSING_FREEBUSY_SCOPE'
+        | 'CALENDAR_RECONNECTION_REQUIRED'
         | 'ELIGIBILITY_REQUIRED'
       mensagem?: string
     }
@@ -238,11 +244,16 @@ async function recoverCreatedAppointment(
     ...(appointment.commercialSnapshot
       ? { paymentAmountCents: appointment.commercialSnapshot.patientCopaymentCents }
       : {}),
+    ...(appointment.paymentRequiredAtBooking !== undefined
+      ? { paymentRequiredAtBooking: appointment.paymentRequiredAtBooking }
+      : {}),
     ...(appointment.offerSnapshot ? { unitName: appointment.offerSnapshot.unitName } : {}),
     ...(appointment.noShowScore !== undefined ? { noShowScore: appointment.noShowScore } : {}),
     ...(appointment.noShowRisk ? { noShowRisk: appointment.noShowRisk } : {}),
     ...(appointment.noShowFactors ? { noShowFactors: appointment.noShowFactors } : {}),
-    ...(appointment.offerSnapshot ? { specialtyName: appointment.offerSnapshot.specialtyName } : {}),
+    ...(appointment.offerSnapshot
+      ? { specialtyName: appointment.offerSnapshot.specialtyName }
+      : {}),
   }
 }
 
@@ -268,9 +279,10 @@ async function recoverPaymentResult(
 ): Promise<ProposalPaymentResult | undefined> {
   const payment = await findPaymentByProposalId(tenantSlug, proposalId)
   if (!payment || payment.status !== 'pending') return undefined
-  const expiryMinutes = payment.expiresAt && payment.createdAt
-    ? Math.max(1, Math.ceil((payment.expiresAt.getTime() - payment.createdAt.getTime()) / 60_000))
-    : 30
+  const expiryMinutes =
+    payment.expiresAt && payment.createdAt
+      ? Math.max(1, Math.ceil((payment.expiresAt.getTime() - payment.createdAt.getTime()) / 60_000))
+      : 30
   return {
     checkoutUrl: `/payments/${encodeURIComponent(tenantSlug)}/checkout/${encodeURIComponent(shortCode)}`,
     instructions: payment.instructions ?? '',
@@ -364,14 +376,19 @@ export async function confirmProposal(input: {
     })
     if (appointment) {
       const shortCode = appointment.shortCode
-      const payment = appointment.status === 'pending_payment'
-        ? await recoverPaymentResult(scope.tenantSlug, proposalId, shortCode)
-        : undefined
-      return toConfirmationResult({
-        id: appointment._id.toString(),
-        shortCode,
-        status: appointment.status === 'pending_payment' ? 'pending_payment' : 'active',
-      }, payment, true)
+      const payment =
+        appointment.status === 'pending_payment'
+          ? await recoverPaymentResult(scope.tenantSlug, proposalId, shortCode)
+          : undefined
+      return toConfirmationResult(
+        {
+          id: appointment._id.toString(),
+          shortCode,
+          status: appointment.status === 'pending_payment' ? 'pending_payment' : 'active',
+        },
+        payment,
+        true,
+      )
     }
     return { confirmado: false, code: 'PROPOSAL_NOT_FOUND' }
   }
@@ -381,11 +398,18 @@ export async function confirmProposal(input: {
   }
 
   if (proposal.status === 'confirmed' && proposal.appointmentId && proposal.shortCode) {
-    return (await recoverConfirmedProposalResult(scope, proposal)) ?? toConfirmationResult({
-      id: proposal.appointmentId,
-      shortCode: proposal.shortCode,
-      status: proposal.appointmentStatus ?? 'active',
-    }, getPersistedPayment(proposal), true)
+    return (
+      (await recoverConfirmedProposalResult(scope, proposal)) ??
+      toConfirmationResult(
+        {
+          id: proposal.appointmentId,
+          shortCode: proposal.shortCode,
+          status: proposal.appointmentStatus ?? 'active',
+        },
+        getPersistedPayment(proposal),
+        true,
+      )
+    )
   }
 
   if (proposal.status === 'pending' && proposal.expiresAt.getTime() <= now.getTime()) {
@@ -405,7 +429,9 @@ export async function confirmProposal(input: {
   if (!claimed) {
     const current = await findAppointmentProposal(scope, proposalId)
     if (current?.status === 'confirmed' && current.appointmentId && current.shortCode) {
-      return (await recoverConfirmedProposalResult(scope, current)) ?? toConfirmationResult(
+      return (
+        (await recoverConfirmedProposalResult(scope, current)) ??
+        toConfirmationResult(
           {
             id: current.appointmentId,
             shortCode: current.shortCode,
@@ -414,6 +440,7 @@ export async function confirmProposal(input: {
           getPersistedPayment(current),
           true,
         )
+      )
     }
     if (current?.status === 'payment_failed') {
       return { confirmado: false, code: 'PAYMENT_UNAVAILABLE' }
@@ -463,7 +490,9 @@ export async function confirmProposal(input: {
     if (!persisted) {
       const current = await findAppointmentProposal(scope, proposalId)
       if (current?.status === 'confirmed' && current.appointmentId && current.shortCode) {
-        return (await recoverConfirmedProposalResult(scope, current)) ?? toConfirmationResult(
+        return (
+          (await recoverConfirmedProposalResult(scope, current)) ??
+          toConfirmationResult(
             {
               id: current.appointmentId,
               shortCode: current.shortCode,
@@ -472,6 +501,7 @@ export async function confirmProposal(input: {
             getPersistedPayment(current),
             true,
           )
+        )
       }
       throw new Error('A consulta foi criada mas a proposta não pôde ser finalizada.')
     }
@@ -516,6 +546,9 @@ export async function confirmProposal(input: {
       code:
         failureCode === 'PAYMENT_UNAVAILABLE' ||
         failureCode === 'SLOT_UNAVAILABLE' ||
+        failureCode === 'CALENDAR_UNAVAILABLE' ||
+        failureCode === 'MISSING_FREEBUSY_SCOPE' ||
+        failureCode === 'CALENDAR_RECONNECTION_REQUIRED' ||
         failureCode === 'ELIGIBILITY_REQUIRED'
           ? failureCode
           : 'POST_CONFIRMATION_FAILED',

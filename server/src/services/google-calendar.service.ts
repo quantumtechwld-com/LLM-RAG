@@ -14,6 +14,7 @@ import {
   findProfessionalCalendarConnection,
   findProfessionalCalendarConnectionSummary,
   listProfessionalCalendarConnectionSummaries,
+  setProfessionalCalendarAvailability,
   upsertProfessionalCalendarConnection,
   saveCalendarOAuthState,
 } from '@repositories/professional-calendar.repository'
@@ -35,6 +36,7 @@ const GOOGLE_USERINFO_ENDPOINT = 'https://openidconnect.googleapis.com/v1/userin
 const GOOGLE_REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revoke'
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000
 export const GOOGLE_EVENTS_SCOPE = 'https://www.googleapis.com/auth/calendar.events'
+export const GOOGLE_FREEBUSY_SCOPE = 'https://www.googleapis.com/auth/calendar.events.freebusy'
 const TenantSlugSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 const GOOGLE_IDENTITY_SCOPES = ['openid', 'email'] as const
 
@@ -84,11 +86,13 @@ function validateGoogleGrantedScopes(scope: string): string[] {
     ...GOOGLE_IDENTITY_SCOPES,
     'https://www.googleapis.com/auth/userinfo.email',
     GOOGLE_EVENTS_SCOPE,
+    GOOGLE_FREEBUSY_SCOPE,
   ])
   if (
     !granted.includes('openid') ||
     !hasEmail ||
     !granted.includes(GOOGLE_EVENTS_SCOPE) ||
+    !granted.includes(GOOGLE_FREEBUSY_SCOPE) ||
     granted.some((item) => !allowedScopes.has(item))
   ) {
     throw new CalendarIntegrationError(
@@ -245,7 +249,7 @@ export async function createProfessionalCalendarAuthorization(
     client_id: env.GOOGLE_CALENDAR_CLIENT_ID,
     redirect_uri: env.GOOGLE_CALENDAR_REDIRECT_URI,
     response_type: 'code',
-    scope: `openid email ${GOOGLE_EVENTS_SCOPE}`,
+    scope: `openid email ${GOOGLE_EVENTS_SCOPE} ${GOOGLE_FREEBUSY_SCOPE}`,
     access_type: 'offline',
     prompt: 'consent',
     include_granted_scopes: 'false',
@@ -421,32 +425,45 @@ export async function getProfessionalCalendarConnectionStatus(
   professionalId: string,
 ): Promise<
   | { connected: false }
-  | { connected: false; status: 'revocation_pending' }
-  | { connected: true; email: string; emailVerified: true; connectedAt: string }
+  | { connected: false; status: string; availabilityEnabled: false }
+  | {
+      connected: true
+      email: string
+      emailVerified: true
+      connectedAt: string
+      availabilityEnabled: boolean
+      availabilityStatus: 'connected' | 'missing_freebusy_scope'
+    }
 > {
   const connection = await findProfessionalCalendarConnectionSummary(tenantSlug, professionalId)
   if (!connection) return { connected: false }
   if (connection.status && connection.status !== 'connected') {
-    return { connected: false, status: 'revocation_pending' }
+    return { connected: false, status: 'reconnection_required', availabilityEnabled: false }
   }
   return {
     connected: true,
     email: connection.email,
     emailVerified: true,
     connectedAt: connection.connectedAt.toISOString(),
+    availabilityEnabled: connection.availabilityEnabled,
+    availabilityStatus: hasGoogleCalendarFreeBusyScope(connection.scopes)
+      ? 'connected'
+      : 'missing_freebusy_scope',
   }
 }
 
 export async function listProfessionalCalendarConnectionStatuses(tenantSlug: string): Promise<
   Array<
     | { professionalId: string; connected: false }
-    | { professionalId: string; connected: false; status: 'revocation_pending' }
+    | { professionalId: string; connected: false; status: string; availabilityEnabled: false }
     | {
         professionalId: string
         connected: true
         email: string
         emailVerified: true
         connectedAt: string
+        availabilityEnabled: boolean
+        availabilityStatus: 'connected' | 'missing_freebusy_scope'
       }
   >
 > {
@@ -456,7 +473,8 @@ export async function listProfessionalCalendarConnectionStatuses(tenantSlug: str
       return {
         professionalId: connection.professionalId,
         connected: false as const,
-        status: 'revocation_pending' as const,
+        status: 'reconnection_required',
+        availabilityEnabled: false,
       }
     }
     return {
@@ -465,8 +483,40 @@ export async function listProfessionalCalendarConnectionStatuses(tenantSlug: str
       email: connection.email,
       emailVerified: true as const,
       connectedAt: connection.connectedAt.toISOString(),
+      availabilityEnabled: connection.availabilityEnabled,
+      availabilityStatus: hasGoogleCalendarFreeBusyScope(connection.scopes)
+        ? 'connected'
+        : 'missing_freebusy_scope',
     }
   })
+}
+
+export async function setProfessionalCalendarAvailabilityEnabled(
+  tenantSlug: string,
+  professionalId: string,
+  enabled: boolean,
+): Promise<{ enabled: boolean }> {
+  if (enabled) {
+    const connection = await findProfessionalCalendarConnection(tenantSlug, professionalId)
+    if (!connection || (connection.status && connection.status !== 'connected')) {
+      throw new CalendarIntegrationError(
+        'Ligue o Google Calendar antes de ativar a disponibilidade.',
+        409,
+        'CALENDAR_NOT_CONNECTED',
+      )
+    }
+    if (!hasGoogleCalendarFreeBusyScope(connection.scopes)) {
+      throw new CalendarIntegrationError(
+        'Reconecte o Google Calendar para conceder o acesso de disponibilidade.',
+        409,
+        'MISSING_FREEBUSY_SCOPE',
+      )
+    }
+  }
+  const updated = await setProfessionalCalendarAvailability(tenantSlug, professionalId, enabled)
+  if (!updated)
+    throw new CalendarIntegrationError('Calendar não ligado.', 404, 'CALENDAR_NOT_CONNECTED')
+  return { enabled }
 }
 
 export async function revokeProfessionalCalendarConnection(
@@ -546,6 +596,10 @@ export async function refreshProfessionalCalendarAccessToken(connection: {
     ).exec()
   }
   return parsed.data.access_token
+}
+
+export function hasGoogleCalendarFreeBusyScope(scopes: string[] | undefined): boolean {
+  return scopes?.includes(GOOGLE_FREEBUSY_SCOPE) === true
 }
 
 export async function revokeProfessionalCalendarTokenAtGoogle(connection: {

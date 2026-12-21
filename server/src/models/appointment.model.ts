@@ -90,6 +90,8 @@ export interface IAppointment extends Document {
   serviceId?: string
   offerSnapshot?: IAppointmentOfferSnapshot
   commercialSnapshot?: IAppointmentCommercialSnapshot
+  /** Immutable decision made when this appointment was reserved. */
+  paymentRequiredAtBooking?: boolean
   calendarSync?: IAppointmentCalendarSync
   waitlistPromotion?: IAppointmentWaitlistPromotion
   status: 'pending_payment' | 'active' | 'attended' | 'no_show' | 'cancelled'
@@ -195,6 +197,7 @@ const AppointmentSchema = new Schema<IAppointment>(
     serviceId: { type: String },
     offerSnapshot: { type: AppointmentOfferSnapshotSchema },
     commercialSnapshot: { type: AppointmentCommercialSnapshotSchema },
+    paymentRequiredAtBooking: { type: Boolean },
     calendarSync: { type: AppointmentCalendarSyncSchema },
     waitlistPromotion: { type: AppointmentWaitlistPromotionSchema },
     status: {

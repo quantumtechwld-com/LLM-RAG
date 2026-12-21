@@ -6,6 +6,7 @@ import {
   fetchProfessionalCalendarConnections,
   fetchProfessionalCalendarConnection,
   revokeProfessionalCalendarConnection,
+  setProfessionalCalendarAvailability,
   startProfessionalCalendarConnection,
   type CatalogProfessional,
   type ProfessionalCalendarConnection,
@@ -28,7 +29,7 @@ interface ProfessionalConnectionRow {
 
 function getConnectionState(
   connection: ProfessionalCalendarConnection | null,
-): 'connected' | 'disconnected' | 'revocation_pending' {
+): 'connected' | 'disconnected' | 'revocation_pending' | 'reconnection_required' {
   if (!connection) return 'disconnected'
   if (connection.status) return connection.status
   return connection.connected ? 'connected' : 'disconnected'
@@ -157,6 +158,25 @@ export function ProfessionalCalendarConnectionsPanel({
     }
   }
 
+  async function toggleAvailability(professional: CatalogProfessional, enabled: boolean): Promise<void> {
+    setActingProfessionalId(professional.id)
+    setActionError(false)
+    try {
+      await setProfessionalCalendarAvailability(tenant, professional.id, enabled)
+      setRows((current) =>
+        current.map((row) =>
+          row.professional.id === professional.id && row.connection
+            ? { ...row, connection: { ...row.connection, availabilityEnabled: enabled } }
+            : row,
+        ),
+      )
+    } catch {
+      setActionError(true)
+    } finally {
+      setActingProfessionalId(null)
+    }
+  }
+
   const callbackMessage =
     callback?.result === 'connected'
       ? t('admin.knowledge.calendar_callback_success')
@@ -246,6 +266,7 @@ export function ProfessionalCalendarConnectionsPanel({
                   const connectionState = getConnectionState(connection)
                   const isConnected = connectionState === 'connected'
                   const revocationPending = connectionState === 'revocation_pending'
+                  const reconnectionRequired = connectionState === 'reconnection_required'
 
                   return (
                     <TableRow key={professional.id} aria-busy={isActing}>
@@ -255,7 +276,7 @@ export function ProfessionalCalendarConnectionsPanel({
                           variant="outline"
                           className={cn(
                             isConnected && 'border-green-600/30 bg-green-50 text-green-800',
-                            !isConnected && !revocationPending && !statusUnavailable && 'text-muted-foreground',
+                            !isConnected && !revocationPending && !reconnectionRequired && !statusUnavailable && 'text-muted-foreground',
                             revocationPending && 'border-amber-600/30 bg-amber-50 text-amber-900',
                             statusUnavailable && 'border-destructive/30 text-destructive',
                           )}
@@ -264,7 +285,9 @@ export function ProfessionalCalendarConnectionsPanel({
                             ? t('admin.knowledge.calendar_status_unavailable')
                             : isConnected
                               ? t('admin.knowledge.calendar_connected')
-                              : revocationPending
+                              : reconnectionRequired
+                                ? t('admin.knowledge.calendar_reconnection_required')
+                                : revocationPending
                                 ? t('admin.knowledge.calendar_revocation_pending')
                                 : t('admin.knowledge.calendar_disconnected')}
                         </Badge>
@@ -296,16 +319,29 @@ export function ProfessionalCalendarConnectionsPanel({
                       </TableCell>
                       <TableCell className="text-right">
                         {isConnected ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={isActing || statusUnavailable}
-                            onClick={() => setPendingRevoke(professional)}
-                          >
-                            <Unlink className="size-4" aria-hidden="true" />
-                            {t('admin.knowledge.calendar_revoke')}
-                          </Button>
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <Button
+                              type="button"
+                              variant={connection?.availabilityEnabled === true ? 'default' : 'outline'}
+                              size="sm"
+                              disabled={isActing || statusUnavailable}
+                              onClick={() => void toggleAvailability(professional, connection?.availabilityEnabled !== true)}
+                            >
+                              {connection?.availabilityEnabled === true
+                                ? t('admin.knowledge.calendar_availability_disable')
+                                : t('admin.knowledge.calendar_availability_enable')}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={isActing || statusUnavailable}
+                              onClick={() => setPendingRevoke(professional)}
+                            >
+                              <Unlink className="size-4" aria-hidden="true" />
+                              {t('admin.knowledge.calendar_revoke')}
+                            </Button>
+                          </div>
                         ) : revocationPending ? (
                           <span className="text-sm text-muted-foreground">
                             {t('admin.knowledge.calendar_revocation_pending_help')}

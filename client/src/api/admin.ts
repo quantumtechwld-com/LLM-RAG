@@ -667,6 +667,7 @@ export type ProfessionalCalendarConnectionState =
   | 'connected'
   | 'disconnected'
   | 'revocation_pending'
+  | 'reconnection_required'
 
 export interface ProfessionalCalendarConnection {
   /** `status` is used by the durable remote-revocation flow; `connected` supports the initial API shape. */
@@ -675,6 +676,8 @@ export interface ProfessionalCalendarConnection {
   email?: string
   emailVerified?: boolean
   connectedAt?: string
+  availabilityEnabled?: boolean
+  availabilityStatus?: 'connected' | 'missing_freebusy_scope'
 }
 
 export interface ProfessionalCalendarAuthorization {
@@ -742,6 +745,27 @@ export async function revokeProfessionalCalendarConnection(
   const url = `/api/admin/${tenant}/calendar/professionals/${encodeURIComponent(professionalId)}`
   const response = await apiFetch(tenant, url, 'admin', { method: 'DELETE' })
   if (!response.ok) throw await getCalendarApiError(response, 'Erro ao revogar ligação ao Google Calendar')
+}
+
+export async function setProfessionalCalendarAvailability(
+  tenant: string,
+  professionalId: string,
+  enabled: boolean,
+): Promise<{ enabled: boolean }> {
+  const url = `/api/admin/${tenant}/calendar/professionals/${encodeURIComponent(professionalId)}/availability`
+  const response = await apiFetch(tenant, url, 'admin', {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  })
+  if (!response.ok) {
+    throw await getCalendarApiError(response, 'Erro ao actualizar disponibilidade do Google Calendar')
+  }
+  const payload = await readJsonResponse<{ data?: { enabled?: boolean } }>(response)
+  if (payload?.data?.enabled !== enabled) {
+    throw new Error('Resposta inválida ao actualizar disponibilidade do Google Calendar')
+  }
+  return { enabled }
 }
 
 export interface ProfessionalAbsence {

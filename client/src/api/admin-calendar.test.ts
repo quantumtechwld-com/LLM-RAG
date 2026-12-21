@@ -5,6 +5,7 @@ import {
   fetchProfessionalCalendarConnection,
   revokeProfessionalCalendarConnection,
   startProfessionalCalendarConnection,
+  setProfessionalCalendarAvailability,
 } from './admin'
 
 vi.mock('./http', () => ({
@@ -117,6 +118,26 @@ describe('professional Google Calendar API', () => {
       `/api/admin/${tenant}/calendar/professionals/${professionalId}`,
       'admin',
       { method: 'DELETE' },
+    )
+  })
+
+  it('toggles external availability with an explicit PATCH', async () => {
+    mockedApiFetch.mockResolvedValue(
+      new Response(JSON.stringify({ data: { enabled: true }, error: null }), { status: 200 }),
+    )
+
+    await expect(setProfessionalCalendarAvailability(tenant, professionalId, true)).resolves.toEqual({
+      enabled: true,
+    })
+    expect(mockedApiFetch).toHaveBeenCalledWith(
+      tenant,
+      `/api/admin/${tenant}/calendar/professionals/${professionalId}/availability`,
+      'admin',
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: true }),
+      },
     )
   })
 })

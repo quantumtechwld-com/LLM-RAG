@@ -26,6 +26,7 @@ export interface IProfessionalCalendarConnection extends Document {
   email: string
   emailVerified: boolean
   scopes?: string[]
+  availabilityEnabled: boolean
   encryptedRefreshToken: IEncryptedCalendarSecret
   status?: 'connected' | 'revocation_pending' | 'revocation_processing' | 'revocation_failed'
   revocationAttempts?: number
@@ -47,6 +48,7 @@ const ProfessionalCalendarConnectionSchema = new Schema<IProfessionalCalendarCon
     email: { type: String, required: true },
     emailVerified: { type: Boolean, required: true },
     scopes: { type: [String], default: [] },
+    availabilityEnabled: { type: Boolean, default: false },
     encryptedRefreshToken: { type: EncryptedCalendarSecretSchema, required: true },
     status: {
       type: String,

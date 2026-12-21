@@ -9,6 +9,7 @@ import {
 } from '@models/appointment.model'
 import { paginationSkip, type PaginationParams } from '@core/pagination'
 import { logger } from '../logger'
+import { invalidateCalendarAvailabilityCache } from '@services/google-calendar-availability.service'
 
 export class AppointmentSlotConflictError extends Error {
   constructor(
@@ -220,9 +221,7 @@ export async function listRecoverableWaitlistPromotions(
     .lean()
     .exec()
   return docs.flatMap((doc) =>
-    doc.waitlistPromotion
-      ? [{ tenantSlug: doc.tenantSlug, promotion: doc.waitlistPromotion }]
-      : [],
+    doc.waitlistPromotion ? [{ tenantSlug: doc.tenantSlug, promotion: doc.waitlistPromotion }] : [],
   )
 }
 
@@ -274,7 +273,12 @@ export async function updateWaitlistPromotion(
     unset['waitlistPromotion.activeOfferExpiresAt'] = 1
   }
   const result = await AppointmentModel.updateOne(
-    { _id: new Types.ObjectId(sourceId), tenantSlug, status: 'cancelled', 'waitlistPromotion.leaseId': leaseId },
+    {
+      _id: new Types.ObjectId(sourceId),
+      tenantSlug,
+      status: 'cancelled',
+      'waitlistPromotion.leaseId': leaseId,
+    },
     { $set: set, $unset: unset },
   ).exec()
   return result.modifiedCount > 0
@@ -341,9 +345,11 @@ export async function createAppointment(data: {
   serviceId?: string
   offerSnapshot?: IAppointmentOfferSnapshot
   commercialSnapshot?: IAppointmentCommercialSnapshot
+  paymentRequiredAtBooking?: boolean
   noShowScore?: number
   noShowRisk?: NoShowRisk
   noShowFactors?: string[]
+  calendarSync?: NonNullable<IAppointment['calendarSync']>
   // when payment is mandatory the appointment must be created directly in pending_payment
   initialStatus?: 'pending_payment' | 'active'
 }): Promise<{ id: string; shortCode: string }> {
@@ -353,6 +359,13 @@ export async function createAppointment(data: {
   for (let attempt = 1; attempt <= MAX_SHORT_CODE_CREATE_ATTEMPTS; attempt++) {
     try {
       const doc = await AppointmentModel.create(docData)
+      if (doc.professionalId) {
+        invalidateCalendarAvailabilityCache({
+          tenantSlug: doc.tenantSlug,
+          professionalId: doc.professionalId,
+          date: doc.date,
+        })
+      }
       return { id: doc._id.toString(), shortCode: doc.shortCode }
     } catch (error) {
       if (isActiveSlotConflict(error)) {
@@ -371,19 +384,19 @@ export async function getAppointmentByProposalId(
   tenantSlug: string,
   proposalId: string,
   scope?: { sessionId: string; actorKey: string; channel: 'web' | 'whatsapp' },
-): Promise<
-  Pick<
-    IAppointment,
-    | '_id'
-    | 'shortCode'
-    | 'status'
-    | 'commercialSnapshot'
-    | 'offerSnapshot'
-    | 'noShowScore'
-    | 'noShowRisk'
-    | 'noShowFactors'
-  > | null
-> {
+): Promise<Pick<
+  IAppointment,
+  | '_id'
+  | 'shortCode'
+  | 'status'
+  | 'commercialSnapshot'
+  | 'paymentRequiredAtBooking'
+  | 'calendarSync'
+  | 'offerSnapshot'
+  | 'noShowScore'
+  | 'noShowRisk'
+  | 'noShowFactors'
+> | null> {
   return AppointmentModel.findOne({
     tenantSlug,
     proposalId,
@@ -395,7 +408,9 @@ export async function getAppointmentByProposalId(
         }
       : {}),
   })
-    .select('_id shortCode status commercialSnapshot offerSnapshot noShowScore noShowRisk noShowFactors')
+    .select(
+      '_id shortCode status commercialSnapshot paymentRequiredAtBooking offerSnapshot noShowScore noShowRisk noShowFactors',
+    )
     .lean()
     .exec()
 }
@@ -691,17 +706,23 @@ export async function cancelAppointment(
   }
   if (telefone) filter['telefone'] = telefone
 
-  const doc = await AppointmentModel.findOneAndUpdate(
-    filter,
-    atomicCancellationUpdate(),
-    { new: false, updatePipeline: true },
-  )
+  const doc = await AppointmentModel.findOneAndUpdate(filter, atomicCancellationUpdate(), {
+    new: false,
+    updatePipeline: true,
+  })
     .lean()
     .exec()
 
   if (!doc) return null
-  if (doc.status === 'active' && doc.calendarSync) {
+  if (doc.calendarSync) {
     await queueCalendarOperationForExistingAppointment(tenantSlug, doc._id, 'delete')
+  }
+  if (doc.professionalId) {
+    invalidateCalendarAvailabilityCache({
+      tenantSlug,
+      professionalId: doc.professionalId,
+      date: doc.date,
+    })
   }
   const offer =
     doc.offerId && doc.unitId && doc.specialtyId && doc.professionalId && doc.serviceId
@@ -757,17 +778,23 @@ export async function cancelAppointmentByDetails(
   }
   if (telefone) filter['telefone'] = telefone
 
-  const doc = await AppointmentModel.findOneAndUpdate(
-    filter,
-    atomicCancellationUpdate(),
-    { new: false, updatePipeline: true },
-  )
+  const doc = await AppointmentModel.findOneAndUpdate(filter, atomicCancellationUpdate(), {
+    new: false,
+    updatePipeline: true,
+  })
     .lean()
     .exec()
 
   if (!doc) return null
-  if (doc.status === 'active' && doc.calendarSync) {
+  if (doc.calendarSync) {
     await queueCalendarOperationForExistingAppointment(tenantSlug, doc._id, 'delete')
+  }
+  if (doc.professionalId) {
+    invalidateCalendarAvailabilityCache({
+      tenantSlug,
+      professionalId: doc.professionalId,
+      date: doc.date,
+    })
   }
   const offer =
     doc.offerId && doc.unitId && doc.specialtyId && doc.professionalId && doc.serviceId
@@ -912,6 +939,7 @@ export type ReschedulableAppointment = Pick<
   | 'shortCode'
   | 'offerSnapshot'
   | 'commercialSnapshot'
+  | 'calendarSync'
   | 'status'
 >
 
@@ -931,7 +959,7 @@ export async function getAppointmentById(
   }
   return AppointmentModel.findOne({ _id: id, tenantSlug })
     .select(
-      'tenantSlug slotId paciente date time telefone unitId specialtyId professionalId serviceId offerSnapshot commercialSnapshot status shortCode',
+      'tenantSlug slotId paciente date time telefone unitId specialtyId professionalId serviceId offerSnapshot commercialSnapshot paymentRequiredAtBooking calendarSync status shortCode',
     )
     .lean()
     .exec()
@@ -980,6 +1008,18 @@ export async function rescheduleAppointment(
       { new: false },
     ).exec()
     if (previous) {
+      if (previous.professionalId) {
+        invalidateCalendarAvailabilityCache({
+          tenantSlug,
+          professionalId: previous.professionalId,
+          date: previous.date,
+        })
+      }
+      invalidateCalendarAvailabilityCache({
+        tenantSlug,
+        professionalId: data.professionalId,
+        date: data.date,
+      })
       if (previous.professionalId && previous.professionalId !== data.professionalId) {
         if (previous.calendarSync?.status === 'disconnected') {
           await AppointmentModel.updateOne(

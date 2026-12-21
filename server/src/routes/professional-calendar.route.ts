@@ -11,6 +11,7 @@ import {
   getProfessionalCalendarConnectionStatus,
   listProfessionalCalendarConnectionStatuses,
   revokeProfessionalCalendarConnection,
+  setProfessionalCalendarAvailabilityEnabled,
 } from '@services/google-calendar.service'
 
 const ProfessionalParamsSchema = z.object({
@@ -19,6 +20,7 @@ const ProfessionalParamsSchema = z.object({
 })
 
 const TenantSlugSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+const AvailabilityBodySchema = z.object({ enabled: z.boolean() })
 
 const CallbackQuerySchema = z
   .object({
@@ -85,6 +87,33 @@ professionalCalendarRouter.get(
     res.setHeader('Cache-Control', 'no-store')
     const data = await listProfessionalCalendarConnectionStatuses(tenant.data)
     res.status(200).json({ data, error: null })
+  }),
+)
+
+professionalCalendarRouter.patch(
+  '/professionals/:professionalId/availability',
+  requireRole('knowledge_manager'),
+  asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    const params = ProfessionalParamsSchema.safeParse(req.params)
+    const body = AvailabilityBodySchema.safeParse(req.body)
+    if (!params.success || !body.success) {
+      res.status(400).json({
+        data: null,
+        error: { code: 'BAD_REQUEST', message: 'Parâmetros de disponibilidade inválidos.' },
+      })
+      return
+    }
+    try {
+      const data = await setProfessionalCalendarAvailabilityEnabled(
+        params.data.tenant,
+        params.data.professionalId,
+        body.data.enabled,
+      )
+      res.setHeader('Cache-Control', 'no-store')
+      res.json({ data, error: null })
+    } catch (error) {
+      sendCalendarError(res, error)
+    }
   }),
 )
 

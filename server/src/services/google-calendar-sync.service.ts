@@ -25,6 +25,7 @@ import {
 import { loadAllTenantConfigs } from './tenant.service'
 import {
   isGoogleCalendarServiceConfigured,
+  hasGoogleCalendarFreeBusyScope,
   refreshProfessionalCalendarAccessToken,
   revokeProfessionalCalendarTokenAtGoogle,
 } from './google-calendar.service'
@@ -200,6 +201,8 @@ async function sendCalendarEvent(input: {
   includeClinicNameInTitle: boolean
   includeSpecialtyInTitle: boolean
   includePatientNameInTitle: boolean
+  forceCreate?: boolean
+  timeoutMs?: number
 }): Promise<string | undefined> {
   const isCancellation =
     input.appointment.status === 'cancelled' ||
@@ -239,16 +242,45 @@ async function sendCalendarEvent(input: {
     includeSpecialtyInTitle: input.includeSpecialtyInTitle,
     includePatientNameInTitle: input.includePatientNameInTitle,
   })
-  const response = await fetch(eventId ? `${baseUrl}/${encodeURIComponent(eventId)}` : baseUrl, {
-    method: eventId ? 'PUT' : 'POST',
-    headers: {
-      authorization: `Bearer ${input.accessToken}`,
-      'content-type': 'application/json',
+  const forceCreate = input.forceCreate === true
+  const response = await fetch(
+    forceCreate
+      ? `${baseUrl}?id=${encodeURIComponent(eventId ?? '')}`
+      : eventId
+        ? `${baseUrl}/${encodeURIComponent(eventId)}`
+        : baseUrl,
+    {
+      method: forceCreate ? 'POST' : eventId ? 'PUT' : 'POST',
+      headers: {
+        authorization: `Bearer ${input.accessToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(input.timeoutMs ?? 10_000),
     },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10_000),
-  })
-  if (!response.ok) throw new Error('Google Calendar event upsert failed')
+  )
+  if (!response.ok) {
+    if (forceCreate && response.status === 409 && eventId) {
+      const existing = await fetch(`${baseUrl}/${encodeURIComponent(eventId)}`, {
+        headers: { authorization: `Bearer ${input.accessToken}` },
+        signal: AbortSignal.timeout(input.timeoutMs ?? 10_000),
+      })
+      if (existing.ok) {
+        const existingBody: unknown = await existing.json()
+        if (
+          existingBody &&
+          typeof existingBody === 'object' &&
+          'id' in existingBody &&
+          'status' in existingBody &&
+          (existingBody as { id?: unknown }).id === eventId &&
+          (existingBody as { status?: unknown }).status !== 'cancelled'
+        ) {
+          return eventId
+        }
+      }
+    }
+    throw new Error('Google Calendar event upsert failed')
+  }
   const responseBody: unknown = await response.json()
   if (!responseBody || typeof responseBody !== 'object' || !('id' in responseBody)) {
     throw new Error('Google Calendar returned an invalid event')
@@ -258,6 +290,115 @@ async function sendCalendarEvent(input: {
     throw new Error('Google Calendar returned an invalid event')
   }
   return returnedId
+}
+
+/**
+ * Creates the appointment event before the booking flow emits side effects.
+ * The caller creates `calendarSync: processing` first, so the background
+ * worker cannot claim the same appointment while this request is in flight.
+ */
+export async function createCalendarEventSynchronously(input: {
+  appointment: CalendarSyncJob
+  timezone: string
+  durationMinutes: number
+  includePatientDetailsInDescription: boolean
+  includeClinicNameInTitle: boolean
+  includeSpecialtyInTitle: boolean
+  includePatientNameInTitle: boolean
+}): Promise<string | undefined> {
+  const connection = await findProfessionalCalendarConnection(
+    input.appointment.tenantSlug,
+    input.appointment.professionalId,
+  )
+  if (!connection || connection.availabilityEnabled !== true) return undefined
+  if (connection.status !== undefined && connection.status !== 'connected') {
+    throw new Error('Google Calendar connection requires reconnection')
+  }
+  if (!hasGoogleCalendarFreeBusyScope(connection.scopes)) {
+    throw new Error('Google Calendar freeBusy scope is missing')
+  }
+
+  const eventId = `demo${input.appointment._id.toString()}`
+  const accessToken = await refreshProfessionalCalendarAccessToken(connection)
+  return sendCalendarEvent({
+    ...input,
+    accessToken,
+    appointment: {
+      ...input.appointment,
+      calendarSync: {
+        ...(input.appointment.calendarSync ?? { status: 'processing', attempts: 0 }),
+        eventId,
+      },
+    },
+    forceCreate: true,
+    timeoutMs: 5_000,
+  })
+}
+
+export async function deleteCalendarEventSynchronously(input: {
+  tenantSlug: string
+  professionalId: string
+  eventId: string
+}): Promise<void> {
+  const connection = await findProfessionalCalendarConnection(
+    input.tenantSlug,
+    input.professionalId,
+  )
+  if (!connection) return
+  const accessToken = await refreshProfessionalCalendarAccessToken(connection)
+  const response = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(input.eventId)}`,
+    {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(5_000),
+    },
+  )
+  if (!response.ok && response.status !== 404) {
+    throw new Error('Google Calendar event deletion failed')
+  }
+}
+
+export async function updateCalendarEventSynchronously(input: {
+  tenantSlug: string
+  professionalId: string
+  eventId: string
+  appointment: CalendarSyncJob
+  timezone: string
+  durationMinutes: number
+  includePatientDetailsInDescription: boolean
+  includeClinicNameInTitle: boolean
+  includeSpecialtyInTitle: boolean
+  includePatientNameInTitle: boolean
+}): Promise<void> {
+  const connection = await findProfessionalCalendarConnection(
+    input.tenantSlug,
+    input.professionalId,
+  )
+  if (!connection || connection.availabilityEnabled !== true) return
+  if (connection.status !== undefined && connection.status !== 'connected') {
+    throw new Error('Google Calendar connection requires reconnection')
+  }
+  const accessToken = await refreshProfessionalCalendarAccessToken(connection)
+  await sendCalendarEvent({
+    accessToken,
+    appointment: {
+      ...input.appointment,
+      calendarSync: {
+        status: 'processing',
+        attempts: 0,
+        operation: 'upsert',
+        eventId: input.eventId,
+      },
+    },
+    timezone: input.timezone,
+    durationMinutes: input.durationMinutes,
+    includePatientDetailsInDescription: input.includePatientDetailsInDescription,
+    includeClinicNameInTitle: input.includeClinicNameInTitle,
+    includeSpecialtyInTitle: input.includeSpecialtyInTitle,
+    includePatientNameInTitle: input.includePatientNameInTitle,
+    timeoutMs: 5_000,
+  })
 }
 
 function isConnectedCalendar(

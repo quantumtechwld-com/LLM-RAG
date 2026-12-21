@@ -1,4 +1,5 @@
 import { logger } from '../logger'
+import { Types } from 'mongoose'
 import { z } from 'zod'
 import type { ToolContract, ToolCall } from '@shared/types'
 import {
@@ -55,6 +56,20 @@ import {
 import { matchesCatalogFilter, resolveCatalogCandidates } from '@utils/catalog-text-matcher'
 import { env } from '../env'
 import { generateSlotsForDate, type Slot } from '@utils/appointment-slots'
+import { getTenantToday, localDateTimeToEpoch } from '@utils/tenant-datetime'
+import {
+  CalendarAvailabilityError,
+  assertCalendarSlotAvailable,
+  getBusyIntervalsForDate,
+  invalidateCalendarAvailabilityCache,
+  intervalOverlapsBusy,
+} from '@services/google-calendar-availability.service'
+import {
+  createCalendarEventSynchronously,
+  deleteCalendarEventSynchronously,
+} from '@services/google-calendar-sync.service'
+import { findProfessionalCalendarConnection } from '@repositories/professional-calendar.repository'
+import { markCalendarSyncCreated } from '@repositories/professional-calendar.repository'
 import {
   confirmProposal,
   createProposal,
@@ -560,8 +575,9 @@ function buildReservationResponse(
 
 async function handleBuscarDisponibilidade(
   args: Record<string, unknown>,
-  tenantSlug: string,
+  call: ToolCall,
 ): Promise<unknown> {
+  const tenantSlug = call.tenantSlug
   const data = typeof args['data'] === 'string' ? args['data'] : null
   const professionalId = typeof args['professionalId'] === 'string' ? args['professionalId'] : null
   if (!data) return { error: 'Parâmetro "data" é obrigatório (formato: YYYY-MM-DD)' }
@@ -591,7 +607,38 @@ async function handleBuscarDisponibilidade(
   // abaixo só considera ocupado um horário para O MESMO profissional — a disponibilidade
   // de outros profissionais no mesmo dia/hora nunca é afectada.
   const bookedIds = new Set(await getBookedSlotIds(tenantSlug, data))
-  const available = allSlots.filter((s) => !bookedIds.has(s.id))
+  let busy: Awaited<ReturnType<typeof getBusyIntervalsForDate>>
+  try {
+    busy = await getBusyIntervalsForDate({
+      tenantSlug,
+      professionalId,
+      date: data,
+      timezone: call.tenantConfig?.timezone ?? '',
+      useCache: true,
+    })
+  } catch (error) {
+    if (error instanceof CalendarAvailabilityError) {
+      return {
+        mensagem:
+          error.code === 'MISSING_FREEBUSY_SCOPE' || error.code === 'CALENDAR_RECONNECTION_REQUIRED'
+            ? 'A agenda deste profissional precisa de ser reconectada. Escolha outro profissional ou contacte a clínica.'
+            : 'A agenda deste profissional está temporariamente indisponível. Escolha outro profissional ou outra data.',
+        horarios: [],
+        calendarStatus: error.code,
+      }
+    }
+    throw error
+  }
+
+  const available = allSlots.filter((s) => {
+    if (bookedIds.has(s.id)) return false
+    if (!busy) return true
+    const timezone = call.tenantConfig?.timezone
+    if (!timezone) return false
+    const start = new Date(localDateTimeToEpoch(data, s.time, timezone))
+    const end = new Date(start.getTime() + s.duration * 60_000)
+    return !intervalOverlapsBusy(start, end, busy)
+  })
 
   if (available.length === 0) {
     return { mensagem: `Agenda lotada em ${data}. Tente outra data.`, horarios: [] }
@@ -682,6 +729,7 @@ async function createReservationRecord(
       shortCode: string
       status: 'active' | 'pending_payment'
       paymentAmountCents: number
+      paymentRequiredAtBooking: boolean
       unitName: string
       specialtyName: string
       noShowScore: number
@@ -710,6 +758,27 @@ async function createReservationRecord(
     call.tenantConfig?.payment?.currency ?? 'EUR',
     proposalBinding,
   )
+  const reservationWithPaymentSnapshot = {
+    ...reservation,
+    paymentRequiredAtBooking: Boolean(needsPayment),
+  }
+  const calendarConnection = await findProfessionalCalendarConnection(
+    input.tenantSlug,
+    input.professionalId,
+  )
+  const calendarEnabled = calendarConnection?.availabilityEnabled === true
+  const reservationWithCalendar = calendarEnabled
+    ? {
+        ...reservationWithPaymentSnapshot,
+        calendarSync: {
+          status: 'processing' as const,
+          ...(call.tenantConfig?.timezone ? { timezone: call.tenantConfig.timezone } : {}),
+          attempts: 0,
+          lastAttemptAt: new Date(),
+          operation: 'upsert' as const,
+        },
+      }
+    : reservationWithPaymentSnapshot
 
   try {
     const created = isReturnEligible
@@ -719,18 +788,97 @@ async function createReservationRecord(
           input,
           input.telefone!,
           quote,
-          reservation,
+          reservationWithCalendar,
           proposalBinding,
         )
       : await createAppointment({
-          ...reservation,
+          ...reservationWithCalendar,
           // create directly as pending_payment when payment is mandatory — no race condition window
           ...(needsPayment ? { initialStatus: 'pending_payment' as const } : {}),
         })
+    if (calendarEnabled) {
+      let createdEventId: string | undefined
+      try {
+        const catalog = await getOperationalCatalog(input.tenantSlug)
+        const durationMinutes =
+          catalog?.services.find((service) => service.id === input.serviceId)?.durationMinutes ?? 30
+        const eventId = await createCalendarEventSynchronously({
+          appointment: {
+            _id: new Types.ObjectId(created.id),
+            tenantSlug: input.tenantSlug,
+            professionalId: input.professionalId,
+            paciente: input.paciente,
+            ...(input.telefone ? { telefone: input.telefone } : {}),
+            specialtyId: input.specialtyId,
+            specialtyName: quote.offer.specialtyName,
+            clinicName: quote.offer.unitName,
+            serviceId: input.serviceId,
+            unitId: input.unitId,
+            date: input.data,
+            time: input.hora,
+            // The Calendar payload is identical for a hold and an active booking;
+            // the MongoDB appointment remains pending_payment when required.
+            status: 'active',
+            calendarSync: { status: 'processing', attempts: 0 },
+          },
+          timezone: call.tenantConfig?.timezone ?? '',
+          durationMinutes,
+          includePatientDetailsInDescription:
+            !needsPayment &&
+            call.tenantConfig?.googleCalendar?.includePatientDetailsInDescription === true,
+          includeClinicNameInTitle:
+            !needsPayment && call.tenantConfig?.googleCalendar?.includeClinicNameInTitle === true,
+          includeSpecialtyInTitle:
+            !needsPayment && call.tenantConfig?.googleCalendar?.includeSpecialtyInTitle === true,
+          includePatientNameInTitle:
+            !needsPayment && call.tenantConfig?.googleCalendar?.includePatientNameInTitle === true,
+        })
+        if (!eventId) throw new Error('Google Calendar event was not created')
+        createdEventId = eventId
+        await markCalendarSyncCreated(
+          input.tenantSlug,
+          created.id,
+          eventId,
+          call.tenantConfig?.timezone ?? '',
+        )
+        invalidateCalendarAvailabilityCache({
+          tenantSlug: input.tenantSlug,
+          professionalId: input.professionalId,
+          date: input.data,
+        })
+      } catch (error) {
+        if (createdEventId) {
+          try {
+            await deleteCalendarEventSynchronously({
+              tenantSlug: input.tenantSlug,
+              professionalId: input.professionalId,
+              eventId: createdEventId,
+            })
+          } catch (cleanupError) {
+            logger.error(
+              {
+                event: 'calendar.sync.rollback_failed',
+                tenantSlug: input.tenantSlug,
+                professionalId: input.professionalId,
+                errorName: cleanupError instanceof Error ? cleanupError.name : 'UnknownError',
+              },
+              'Calendar event rollback failed; the worker will retry cleanup',
+            )
+          }
+        }
+        await cancelAppointment(created.id, input.tenantSlug)
+        throw new Error(
+          error instanceof CalendarAvailabilityError
+            ? error.message
+            : 'Não foi possível confirmar o horário no Google Calendar.',
+        )
+      }
+    }
     return {
       consultaId: created.id,
       shortCode: created.shortCode,
       status: needsPayment ? 'pending_payment' : 'active',
+      paymentRequiredAtBooking: Boolean(needsPayment),
       paymentAmountCents: isReturnEligible
         ? 0
         : reservation.commercialSnapshot.patientCopaymentCents,
@@ -939,6 +1087,38 @@ async function handleReservarConsulta(
     return slotResult
   }
 
+  const operationalCatalog = await getOperationalCatalog(effectiveInput.tenantSlug)
+  const serviceDurationMinutes =
+    operationalCatalog?.services.find((service) => service.id === effectiveInput.serviceId)
+      ?.durationMinutes ?? 30
+
+  try {
+    await assertCalendarSlotAvailable({
+      tenantSlug: effectiveInput.tenantSlug,
+      professionalId: effectiveInput.professionalId,
+      date: effectiveInput.data,
+      time: effectiveInput.hora,
+      durationMinutes: serviceDurationMinutes,
+      timezone: call.tenantConfig?.timezone ?? '',
+    })
+  } catch (error) {
+    if (error instanceof CalendarAvailabilityError) {
+      const alternatives =
+        error.code === 'SLOT_UNAVAILABLE'
+          ? await handleBuscarDisponibilidade(
+              { data: effectiveInput.data, professionalId: effectiveInput.professionalId },
+              call,
+            )
+          : undefined
+      return {
+        error: error.code === 'SLOT_UNAVAILABLE' ? 'SLOT_UNAVAILABLE' : error.code,
+        mensagem: error.message,
+        ...(alternatives && typeof alternatives === 'object' ? alternatives : {}),
+      }
+    }
+    throw error
+  }
+
   const proposal = await createProposal({
     ...proposalScope,
     paciente: effectiveInput.paciente,
@@ -987,6 +1167,7 @@ class ProposalConfirmationFailure extends Error {
   constructor(
     public readonly code: string,
     message: string,
+    public readonly details?: Record<string, unknown>,
   ) {
     super(message)
     this.name = 'ProposalConfirmationFailure'
@@ -1080,6 +1261,38 @@ async function handleConfirmarPropostaConsulta(
           if ('error' in slotResult) {
             throw new ProposalConfirmationFailure('SLOT_UNAVAILABLE', slotResult.error)
           }
+          const operationalCatalog = await getOperationalCatalog(proposal.tenantSlug)
+          const serviceDurationMinutes =
+            operationalCatalog?.services.find((service) => service.id === proposal.serviceId)
+              ?.durationMinutes ?? 30
+          try {
+            await assertCalendarSlotAvailable({
+              tenantSlug: proposal.tenantSlug,
+              professionalId: proposal.professionalId,
+              date: proposal.data,
+              time: proposal.hora,
+              durationMinutes: serviceDurationMinutes,
+              timezone: call.tenantConfig?.timezone ?? '',
+            })
+          } catch (error) {
+            if (error instanceof CalendarAvailabilityError) {
+              const alternatives =
+                error.code === 'SLOT_UNAVAILABLE'
+                  ? await handleBuscarDisponibilidade(
+                      { data: proposal.data, professionalId: proposal.professionalId },
+                      call,
+                    )
+                  : undefined
+              throw new ProposalConfirmationFailure(
+                error.code === 'SLOT_UNAVAILABLE' ? 'SLOT_UNAVAILABLE' : error.code,
+                error.message,
+                alternatives && typeof alternatives === 'object'
+                  ? (alternatives as Record<string, unknown>)
+                  : undefined,
+              )
+            }
+            throw error
+          }
 
           const input: ReservarConsultaInput = {
             tenantSlug: proposal.tenantSlug,
@@ -1125,6 +1338,7 @@ async function handleConfirmarPropostaConsulta(
             shortCode: result.shortCode,
             status: result.status,
             paymentAmountCents: result.paymentAmountCents,
+            paymentRequiredAtBooking: result.paymentRequiredAtBooking,
             unitName: result.unitName,
             specialtyName: result.specialtyName,
             noShowScore: result.noShowScore,
@@ -1149,11 +1363,7 @@ async function handleConfirmarPropostaConsulta(
           }
           const paymentConfig = call.tenantConfig?.payment
           if (appointment.status === 'pending_payment') {
-            if (
-              !paymentConfig?.enabled ||
-              !paymentConfig.mandatory ||
-              appointment.paymentAmountCents === undefined
-            ) {
+            if (!paymentConfig?.enabled || appointment.paymentAmountCents === undefined) {
               const error = new Error('Mandatory payment configuration unavailable') as Error & {
                 code: string
               }
@@ -1274,6 +1484,7 @@ async function handleConfirmarPropostaConsulta(
         error instanceof ProposalConfirmationFailure
           ? error.message
           : 'A confirmação não pôde ser concluída.',
+      ...(error instanceof ProposalConfirmationFailure && error.details ? error.details : {}),
     }
   }
 
@@ -1887,7 +2098,10 @@ async function handleConsultarMinhasConsultas(
 // ─── Internal helpers ────────────────────────────────────────────────────────
 
 /** Pure date calculator — no LLM arithmetic needed */
-function calcularDataFn(referencia: string): {
+function calcularDataFn(
+  referencia: string,
+  timezone?: string,
+): {
   data: string
   dia_semana: string
   dia_semana_numero: number
@@ -1918,7 +2132,7 @@ function calcularDataFn(referencia: string): {
     'sábado',
   ]
 
-  const today = new Date()
+  const today = timezone ? new Date(`${getTenantToday(timezone)}T12:00:00Z`) : new Date()
   today.setUTCHours(12, 0, 0, 0) // avoid DST issues
 
   let target: Date
@@ -2006,13 +2220,13 @@ function calcularDataFn(referencia: string): {
   }
 }
 
-function handleCalcularData(args: Record<string, unknown>): unknown {
+function handleCalcularData(args: Record<string, unknown>, timezone?: string): unknown {
   const ref = typeof args['referencia'] === 'string' ? args['referencia'] : null
   if (!ref)
     return {
       error: 'Parâmetro obrigatório: referencia (ex: "quarta-feira", "amanhã", "2026-07-16")',
     }
-  return calcularDataFn(ref)
+  return calcularDataFn(ref, timezone)
 }
 
 async function handleConsultarMinhaFila(
@@ -2922,11 +3136,12 @@ export const agendaTool: ToolContract = {
     },
   ],
   handler: async (call: ToolCall): Promise<unknown> => {
-    if (call.function === 'calcular_data') return handleCalcularData(call.arguments)
+    if (call.function === 'calcular_data')
+      return handleCalcularData(call.arguments, call.tenantConfig?.timezone)
     if (call.function === 'listar_opcoes_agenda')
       return handleListarOpcoesAgenda(call.arguments, call)
     if (call.function === 'buscar_disponibilidade')
-      return handleBuscarDisponibilidade(call.arguments, call.tenantSlug)
+      return handleBuscarDisponibilidade(call.arguments, call)
     if (call.function === 'reservar_consulta') return handleReservarConsulta(call.arguments, call)
     if (call.function === 'confirmar_proposta_consulta')
       return handleConfirmarPropostaConsulta(call.arguments, call)
