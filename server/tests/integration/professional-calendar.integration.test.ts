@@ -139,8 +139,8 @@ async function connectProfessional(fetchMock: ReturnType<typeof vi.fn>): Promise
         start?: { dateTime?: string; timeZone?: string }
         end?: { dateTime?: string; timeZone?: string }
       }
-      expect(eventBody.start?.timeZone).toBe('America/New_York')
-      expect(eventBody.end?.timeZone).toBe('America/New_York')
+      expect(eventBody.start?.timeZone).toBe('Europe/Lisbon')
+      expect(eventBody.end?.timeZone).toBe('Europe/Lisbon')
       return jsonResponse(200, { id: 'google-event-1' })
     }
     if (url.includes('/events/') && init?.method === 'DELETE') {
@@ -549,8 +549,8 @@ describe('Google Calendar profissional — integração', () => {
     }
     expect(eventBody).toMatchObject({
       summary: 'Consulta',
-      start: { dateTime: '2026-03-07T14:00:00.000Z', timeZone: 'America/New_York' },
-      end: { dateTime: '2026-03-07T14:45:00.000Z', timeZone: 'America/New_York' },
+      start: { dateTime: '2026-03-07T09:00:00.000Z', timeZone: 'Europe/Lisbon' },
+      end: { dateTime: '2026-03-07T09:45:00.000Z', timeZone: 'Europe/Lisbon' },
     })
     expect(eventBody.description).toBeUndefined()
     expect(JSON.stringify(eventBody)).not.toContain('Alice Patient')
@@ -669,7 +669,7 @@ describe('Google Calendar profissional — integração', () => {
     }).lean()
     expect(storedAppointment?.calendarSync).toMatchObject({
       status: 'synced',
-      timezone: 'America/New_York',
+      timezone: 'Europe/Lisbon',
     })
     const updateCall = fetchMock.mock.calls.find(
       ([input, init]) => String(input).includes('/events/') && init?.method === 'PUT',
@@ -679,8 +679,8 @@ describe('Google Calendar profissional — integração', () => {
       start: { timeZone: string }
       end: { timeZone: string }
     }
-    expect(updatedEvent.start.timeZone).toBe('America/New_York')
-    expect(updatedEvent.end.timeZone).toBe('America/New_York')
+    expect(updatedEvent.start.timeZone).toBe('Europe/Lisbon')
+    expect(updatedEvent.end.timeZone).toBe('Europe/Lisbon')
   })
 
   it('não inicia novos pedidos Google quando a ligação é revogada durante um lote', async () => {

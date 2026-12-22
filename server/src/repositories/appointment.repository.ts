@@ -614,6 +614,10 @@ export async function activatePendingPaymentAppointment(
     .exec()
   if (!updated) return false
   if (updated.calendarSync) {
+    await AppointmentModel.updateOne(
+      { _id: id, tenantSlug },
+      { $set: { 'calendarSync.eventKind': 'appointment' } },
+    ).exec()
     await queueCalendarOperationForExistingAppointment(tenantSlug, id, 'upsert')
   }
   return true
@@ -661,6 +665,34 @@ export async function findAppointmentStatusByDetails(
   const doc = await AppointmentModel.findOne(filter).select('_id status').lean().exec()
   if (!doc) return null
   return { id: (doc._id as { toString(): string }).toString(), status: doc.status }
+}
+
+async function deleteCalendarEventImmediatelyOrQueue(input: {
+  tenantSlug: string
+  appointmentId: Types.ObjectId
+  professionalId?: string
+  eventId?: string
+}): Promise<void> {
+  if (!input.professionalId || !input.eventId) return
+  try {
+    const { deleteCalendarEventSynchronously } =
+      await import('@services/google-calendar-sync.service')
+    await deleteCalendarEventSynchronously({
+      tenantSlug: input.tenantSlug,
+      professionalId: input.professionalId,
+      eventId: input.eventId,
+    })
+  } catch (error) {
+    logger.warn(
+      {
+        event: 'calendar.sync.delete_immediate_failed',
+        tenantSlug: input.tenantSlug,
+        appointmentId: input.appointmentId.toString(),
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+      },
+      'Calendar deletion queued for retry after synchronous deletion failed',
+    )
+  }
 }
 
 export async function cancelAppointment(
@@ -716,6 +748,12 @@ export async function cancelAppointment(
   if (!doc) return null
   if (doc.calendarSync) {
     await queueCalendarOperationForExistingAppointment(tenantSlug, doc._id, 'delete')
+    await deleteCalendarEventImmediatelyOrQueue({
+      tenantSlug,
+      appointmentId: doc._id,
+      ...(doc.professionalId ? { professionalId: doc.professionalId } : {}),
+      ...(doc.calendarSync.eventId ? { eventId: doc.calendarSync.eventId } : {}),
+    })
   }
   if (doc.professionalId) {
     invalidateCalendarAvailabilityCache({
@@ -788,6 +826,12 @@ export async function cancelAppointmentByDetails(
   if (!doc) return null
   if (doc.calendarSync) {
     await queueCalendarOperationForExistingAppointment(tenantSlug, doc._id, 'delete')
+    await deleteCalendarEventImmediatelyOrQueue({
+      tenantSlug,
+      appointmentId: doc._id,
+      ...(doc.professionalId ? { professionalId: doc.professionalId } : {}),
+      ...(doc.calendarSync.eventId ? { eventId: doc.calendarSync.eventId } : {}),
+    })
   }
   if (doc.professionalId) {
     invalidateCalendarAvailabilityCache({
@@ -869,7 +913,7 @@ export async function cancelActiveAppointmentsForProfessionalInRange(
     date: { $gte: dateFrom, $lte: dateTo },
   })
     .select(
-      'paciente date time telefone shortCode offerId unitId specialtyId professionalId serviceId',
+      'paciente date time telefone shortCode offerId unitId specialtyId professionalId serviceId calendarSync',
     )
     .lean()
     .exec()
@@ -900,6 +944,22 @@ export async function cancelActiveAppointmentsForProfessionalInRange(
       },
     },
   ).exec()
+
+  await Promise.all(
+    docs.map(async (doc) => {
+      await deleteCalendarEventImmediatelyOrQueue({
+        tenantSlug,
+        appointmentId: doc._id,
+        ...(doc.professionalId ? { professionalId: doc.professionalId } : {}),
+        ...(doc.calendarSync?.eventId ? { eventId: doc.calendarSync.eventId } : {}),
+      })
+      invalidateCalendarAvailabilityCache({
+        tenantSlug,
+        professionalId,
+        date: doc.date,
+      })
+    }),
+  )
 
   return docs.map((d) => {
     const offer =

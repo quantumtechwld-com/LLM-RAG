@@ -45,6 +45,8 @@ export interface IAppointmentCalendarSync {
   lastAttemptAt?: Date
   operation?: 'upsert' | 'delete' | 'move'
   previousProfessionalId?: string
+  eventKind?: 'hold' | 'appointment'
+  eventAttempt?: number
 }
 
 export interface IAppointmentWaitlistPromotion {
@@ -145,6 +147,8 @@ const AppointmentCalendarSyncSchema = new Schema<IAppointmentCalendarSync>(
     lastAttemptAt: { type: Date },
     operation: { type: String, enum: ['upsert', 'delete', 'move'] },
     previousProfessionalId: { type: String },
+    eventKind: { type: String, enum: ['hold', 'appointment'] },
+    eventAttempt: { type: Number, min: 0 },
   },
   { _id: false },
 )

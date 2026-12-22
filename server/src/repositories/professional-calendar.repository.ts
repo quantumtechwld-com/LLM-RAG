@@ -26,6 +26,7 @@ export interface CalendarSyncJob {
   specialtyId?: string
   specialtyName?: string
   clinicName?: string
+  calendarEventKind?: 'hold' | 'appointment'
   serviceId?: string
   unitId?: string
   offerSnapshot?: { serviceName?: string; specialtyName?: string; unitName?: string }
@@ -39,7 +40,71 @@ export interface CalendarSyncJob {
     attempts: number
     operation?: 'upsert' | 'delete' | 'move'
     previousProfessionalId?: string
+    eventKind?: 'hold' | 'appointment'
+    eventAttempt?: number
   }
+}
+
+export function deterministicCalendarEventId(
+  appointmentId: Types.ObjectId,
+  attempt: number,
+): string {
+  return `demo${appointmentId.toString()}${attempt > 0 ? `r${attempt}` : ''}`
+}
+
+export async function rotateCalendarEventIdForRetry(input: {
+  tenantSlug: string
+  appointmentId: Types.ObjectId
+  currentEventId: string
+}): Promise<string> {
+  const updated = await AppointmentModel.findOneAndUpdate(
+    {
+      _id: input.appointmentId,
+      tenantSlug: input.tenantSlug,
+      'calendarSync.eventId': input.currentEventId,
+    },
+    [
+      {
+        $set: {
+          'calendarSync.eventAttempt': {
+            $add: [{ $ifNull: ['$calendarSync.eventAttempt', 0] }, 1],
+          },
+        },
+      },
+      {
+        $set: {
+          'calendarSync.eventId': {
+            $concat: [
+              'demo',
+              { $toString: '$_id' },
+              'r',
+              { $toString: '$calendarSync.eventAttempt' },
+            ],
+          },
+        },
+      },
+    ],
+    { new: true },
+  )
+    .select('calendarSync.eventId')
+    .lean()
+    .exec()
+  const eventId = updated?.calendarSync?.eventId
+  if (!eventId || !/^[a-v0-9]{5,1024}$/.test(eventId)) {
+    throw new Error('Unable to persist a valid replacement Google Calendar event id')
+  }
+  return eventId
+}
+
+export async function persistCalendarEventId(input: {
+  tenantSlug: string
+  appointmentId: Types.ObjectId
+  eventId: string
+}): Promise<void> {
+  await AppointmentModel.updateOne(
+    { _id: input.appointmentId, tenantSlug: input.tenantSlug },
+    { $set: { 'calendarSync.eventId': input.eventId } },
+  ).exec()
 }
 
 export interface CalendarRevocationJob {
@@ -602,7 +667,6 @@ export async function initializeActiveCalendarAppointments(input: {
   professionalId: string
   limit: number
   tenantTimezone: string
-  unitTimezones: ReadonlyMap<string, string>
 }): Promise<void> {
   const candidates = await AppointmentModel.find({
     tenantSlug: input.tenantSlug,
@@ -617,7 +681,7 @@ export async function initializeActiveCalendarAppointments(input: {
       },
     ],
   })
-    .select('_id unitId calendarSync')
+    .select('_id calendarSync')
     .limit(input.limit)
     .lean()
     .exec()
@@ -625,9 +689,7 @@ export async function initializeActiveCalendarAppointments(input: {
 
   await Promise.all(
     candidates.map((candidate) => {
-      const timezone =
-        (candidate.unitId ? input.unitTimezones.get(candidate.unitId) : undefined) ??
-        input.tenantTimezone
+      const timezone = candidate.calendarSync?.timezone ?? input.tenantTimezone
       const alreadyQueued =
         candidate.calendarSync &&
         candidate.calendarSync.status !== 'not_required' &&

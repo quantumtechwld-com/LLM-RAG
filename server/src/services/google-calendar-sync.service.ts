@@ -20,6 +20,8 @@ import {
   requeueCalendarSyncClaim,
   releaseProfessionalCalendarSyncLease,
   renewProfessionalCalendarSyncLease,
+  persistCalendarEventId,
+  rotateCalendarEventIdForRetry,
   type CalendarSyncJob,
 } from '@repositories/professional-calendar.repository'
 import { loadAllTenantConfigs } from './tenant.service'
@@ -31,6 +33,7 @@ import {
 } from './google-calendar.service'
 import { isValidIanaTimezone } from '@utils/iana-timezone'
 import type { IProfessionalCalendarConnection } from '@models/professional-calendar.model'
+import { invalidateCalendarAvailabilityCache } from './google-calendar-availability.service'
 
 const MAX_ATTEMPTS = 5
 const MAX_JOBS_PER_CONNECTION = 25
@@ -40,6 +43,16 @@ const MAX_RETRY_DELAY_MS = 60 * 60 * 1000
 const PROCESSING_LEASE_MS = 2 * 60 * 1000
 const CALENDAR_SYNC_LEASE_MS = 30_000
 const MAX_CALENDAR_TITLE_PART_LENGTH = 80
+
+class CancelledCalendarEventConflictError extends Error {
+  readonly eventId: string
+
+  constructor(eventId: string) {
+    super('Google Calendar event id was previously cancelled')
+    this.name = 'CancelledCalendarEventConflictError'
+    this.eventId = eventId
+  }
+}
 
 let batchRunning = false
 
@@ -139,6 +152,9 @@ function sanitizeCalendarTitlePart(value: string | undefined): string | undefine
 
 export interface CalendarEventBodyInput {
   appointment: Pick<CalendarSyncJob, 'paciente' | 'telefone'> & {
+    _id: CalendarSyncJob['_id']
+    tenantSlug: string
+    calendarEventKind?: 'hold' | 'appointment'
     clinicName?: string
     specialtyName?: string
   }
@@ -156,6 +172,13 @@ export interface CalendarEventBody {
   description?: string
   start: { dateTime: string; timeZone: string }
   end: { dateTime: string; timeZone: string }
+  extendedProperties: {
+    private: {
+      appointmentId: string
+      tenantSlug: string
+      calendarEventKind: 'hold' | 'appointment'
+    }
+  }
 }
 
 export function buildCalendarEventBody(input: CalendarEventBodyInput): CalendarEventBody {
@@ -183,6 +206,13 @@ export function buildCalendarEventBody(input: CalendarEventBodyInput): CalendarE
     ...(descriptionDetails.length > 0 ? { description: descriptionDetails.join('\n') } : {}),
     start: { dateTime: input.startDateTime, timeZone: input.timezone },
     end: { dateTime: input.endDateTime, timeZone: input.timezone },
+    extendedProperties: {
+      private: {
+        appointmentId: input.appointment._id.toString(),
+        tenantSlug: input.appointment.tenantSlug,
+        calendarEventKind: input.appointment.calendarEventKind ?? 'appointment',
+      },
+    },
   }
 }
 
@@ -266,17 +296,30 @@ async function sendCalendarEvent(input: {
         signal: AbortSignal.timeout(input.timeoutMs ?? 10_000),
       })
       if (existing.ok) {
-        const existingBody: unknown = await existing.json()
-        if (
-          existingBody &&
-          typeof existingBody === 'object' &&
-          'id' in existingBody &&
-          'status' in existingBody &&
-          (existingBody as { id?: unknown }).id === eventId &&
-          (existingBody as { status?: unknown }).status !== 'cancelled'
-        ) {
-          return eventId
+        const existingBody = (await existing.json()) as {
+          id?: string
+          status?: string
+          transparency?: string
+          start?: { dateTime?: string }
+          end?: { dateTime?: string }
+          extendedProperties?: { private?: Record<string, string> }
         }
+        if (existingBody.status === 'cancelled')
+          throw new CancelledCalendarEventConflictError(eventId)
+        const privateProperties = existingBody.extendedProperties?.private
+        const expectedKind = input.appointment.calendarEventKind ?? 'appointment'
+        if (
+          existingBody.id === eventId &&
+          existingBody.status !== 'cancelled' &&
+          existingBody.transparency !== 'transparent' &&
+          existingBody.start?.dateTime === body.start.dateTime &&
+          existingBody.end?.dateTime === body.end.dateTime &&
+          privateProperties?.appointmentId === input.appointment._id.toString() &&
+          privateProperties.tenantSlug === input.appointment.tenantSlug &&
+          privateProperties.calendarEventKind === expectedKind
+        )
+          return eventId
+        throw new Error('Google Calendar event idempotency conflict')
       }
     }
     throw new Error('Google Calendar event upsert failed')
@@ -319,27 +362,50 @@ export async function createCalendarEventSynchronously(input: {
   }
 
   const eventId = `demo${input.appointment._id.toString()}`
-  const accessToken = await refreshProfessionalCalendarAccessToken(connection)
-  return sendCalendarEvent({
-    ...input,
-    accessToken,
-    appointment: {
-      ...input.appointment,
-      calendarSync: {
-        ...(input.appointment.calendarSync ?? { status: 'processing', attempts: 0 }),
-        eventId,
-      },
-    },
-    forceCreate: true,
-    timeoutMs: 5_000,
+  await persistCalendarEventId({
+    tenantSlug: input.appointment.tenantSlug,
+    appointmentId: input.appointment._id,
+    eventId,
   })
+  const accessToken = await refreshProfessionalCalendarAccessToken(connection)
+  const send = (currentEventId: string): Promise<string | undefined> =>
+    sendCalendarEvent({
+      ...input,
+      accessToken,
+      appointment: {
+        ...input.appointment,
+        calendarSync: {
+          ...(input.appointment.calendarSync ?? { status: 'processing', attempts: 0 }),
+          eventId: currentEventId,
+        },
+      },
+      forceCreate: true,
+      timeoutMs: 5_000,
+    })
+  try {
+    return await send(eventId)
+  } catch (error) {
+    if (!(error instanceof CancelledCalendarEventConflictError)) throw error
+    const replacementId = await rotateCalendarEventIdForRetry({
+      tenantSlug: input.appointment.tenantSlug,
+      appointmentId: input.appointment._id,
+      currentEventId: eventId,
+    })
+    return send(replacementId)
+  }
 }
 
 export async function deleteCalendarEventSynchronously(input: {
   tenantSlug: string
   professionalId: string
   eventId: string
+  date?: string
 }): Promise<void> {
+  invalidateCalendarAvailabilityCache({
+    tenantSlug: input.tenantSlug,
+    professionalId: input.professionalId,
+    ...(input.date ? { date: input.date } : {}),
+  })
   const connection = await findProfessionalCalendarConnection(
     input.tenantSlug,
     input.professionalId,
@@ -399,6 +465,99 @@ export async function updateCalendarEventSynchronously(input: {
     includePatientNameInTitle: input.includePatientNameInTitle,
     timeoutMs: 5_000,
   })
+  invalidateCalendarAvailabilityCache({
+    tenantSlug: input.tenantSlug,
+    professionalId: input.professionalId,
+    date: input.appointment.date,
+  })
+}
+
+/**
+ * Finalizes a paid hold without consulting freeBusy for the same interval.
+ * freeBusy cannot identify which busy interval belongs to this appointment;
+ * the persisted eventId plus private metadata are the authoritative proof.
+ */
+export async function finalizeCalendarHoldAfterPayment(input: {
+  tenantSlug: string
+  professionalId: string
+  eventId: string
+  appointment: CalendarSyncJob
+  timezone: string
+  durationMinutes: number
+  includePatientDetailsInDescription: boolean
+  includeClinicNameInTitle: boolean
+  includeSpecialtyInTitle: boolean
+  includePatientNameInTitle: boolean
+}): Promise<void> {
+  const connection = await findProfessionalCalendarConnection(
+    input.tenantSlug,
+    input.professionalId,
+  )
+  if (!connection || connection.availabilityEnabled !== true) {
+    throw new Error('Google Calendar hold connection is unavailable')
+  }
+  if (connection.status !== undefined && connection.status !== 'connected') {
+    throw new Error('Google Calendar hold connection requires reconnection')
+  }
+  const accessToken = await refreshProfessionalCalendarAccessToken(connection)
+  const baseUrl = 'https://www.googleapis.com/calendar/v3/calendars/primary/events'
+  const response = await fetch(
+    `${baseUrl}/${encodeURIComponent(input.eventId)}?fields=id,status,start,end,transparency,extendedProperties`,
+    { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(5_000) },
+  )
+  if (!response.ok) throw new Error('Google Calendar hold is missing')
+  const event = (await response.json()) as {
+    id?: string
+    status?: string
+    transparency?: string
+    start?: { dateTime?: string }
+    end?: { dateTime?: string }
+    extendedProperties?: { private?: Record<string, string> }
+  }
+  const expectedStart = buildEventDateTime(
+    localDateTimeToEpoch(input.appointment.date, input.appointment.time, input.timezone),
+  )
+  const expectedEnd = buildEventDateTime(
+    new Date(expectedStart).getTime() + input.durationMinutes * 60_000,
+  )
+  const privateProperties = event.extendedProperties?.private
+  if (
+    event.id !== input.eventId ||
+    event.status === 'cancelled' ||
+    privateProperties?.appointmentId !== input.appointment._id.toString() ||
+    privateProperties.tenantSlug !== input.tenantSlug ||
+    privateProperties.calendarEventKind !== 'hold' ||
+    event.transparency === 'transparent' ||
+    event.start?.dateTime !== expectedStart ||
+    event.end?.dateTime !== expectedEnd
+  ) {
+    throw new Error('Google Calendar hold is incompatible')
+  }
+
+  await sendCalendarEvent({
+    accessToken,
+    appointment: {
+      ...input.appointment,
+      calendarEventKind: 'appointment',
+      calendarSync: {
+        ...(input.appointment.calendarSync ?? { status: 'processing', attempts: 0 }),
+        eventId: input.eventId,
+        eventKind: 'appointment',
+      },
+    },
+    timezone: input.timezone,
+    durationMinutes: input.durationMinutes,
+    includePatientDetailsInDescription: input.includePatientDetailsInDescription,
+    includeClinicNameInTitle: input.includeClinicNameInTitle,
+    includeSpecialtyInTitle: input.includeSpecialtyInTitle,
+    includePatientNameInTitle: input.includePatientNameInTitle,
+    timeoutMs: 5_000,
+  })
+  invalidateCalendarAvailabilityCache({
+    tenantSlug: input.tenantSlug,
+    professionalId: input.professionalId,
+    date: input.appointment.date,
+  })
 }
 
 function isConnectedCalendar(
@@ -437,17 +596,11 @@ async function processConnection(
     return
   }
   const catalog = await getOperationalCatalog(connection.tenantSlug)
-  const unitTimezones = new Map(
-    (catalog?.units ?? [])
-      .filter((unit) => unit.timezone !== undefined)
-      .map((unit) => [unit.id, unit.timezone as string]),
-  )
   await initializeActiveCalendarAppointments({
     tenantSlug: connection.tenantSlug,
     professionalId: connection.professionalId,
     limit: 100,
     tenantTimezone,
-    unitTimezones,
   })
   const connectionAfterInitialization = await findProfessionalCalendarConnection(
     connection.tenantSlug,
@@ -516,10 +669,7 @@ async function processConnection(
 
     try {
       try {
-        const timezone =
-          appointment.calendarSync?.timezone ??
-          (appointment.unitId ? unitTimezones.get(appointment.unitId) : undefined) ??
-          tenantTimezone
+        const timezone = appointment.calendarSync?.timezone ?? tenantTimezone
         const service = catalog?.services.find((item) => item.id === appointment.serviceId)
         const specialtyName =
           appointment.offerSnapshot?.specialtyName ??
@@ -567,6 +717,7 @@ async function processConnection(
             ...appointment,
             ...(clinicName ? { clinicName } : {}),
             ...(specialtyName ? { specialtyName } : {}),
+            calendarEventKind: appointment.calendarSync?.eventKind ?? 'appointment',
           },
           timezone,
           durationMinutes: service?.durationMinutes ?? 30,
@@ -587,7 +738,7 @@ async function processConnection(
         } else {
           await markCalendarSyncSucceeded(connection.tenantSlug, appointment._id, eventId)
         }
-      } catch {
+      } catch (error) {
         const nextAttemptAt = getRetryTime(appointment.calendarSync?.attempts ?? 1, now)
         await markCalendarSyncFailed({
           tenantSlug: connection.tenantSlug,
@@ -601,6 +752,7 @@ async function processConnection(
             tenantSlug: connection.tenantSlug,
             professionalId: connection.professionalId,
             attempt: appointment.calendarSync?.attempts ?? 1,
+            errorName: error instanceof Error ? error.name : 'UnknownError',
           },
           'Google Calendar event synchronization attempt failed',
         )

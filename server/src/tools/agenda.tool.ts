@@ -776,6 +776,7 @@ async function createReservationRecord(
           attempts: 0,
           lastAttemptAt: new Date(),
           operation: 'upsert' as const,
+          eventKind: needsPayment ? ('hold' as const) : ('appointment' as const),
         },
       }
     : reservationWithPaymentSnapshot
@@ -820,6 +821,7 @@ async function createReservationRecord(
             // the MongoDB appointment remains pending_payment when required.
             status: 'active',
             calendarSync: { status: 'processing', attempts: 0 },
+            calendarEventKind: needsPayment ? 'hold' : 'appointment',
           },
           timezone: call.tenantConfig?.timezone ?? '',
           durationMinutes,

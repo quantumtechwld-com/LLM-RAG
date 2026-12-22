@@ -335,6 +335,7 @@ export async function rescheduleManualAppointment(
     time,
     status: 'active' as const,
     calendarSync: { status: 'processing', attempts: 0 },
+    calendarEventKind: 'appointment',
   })
 
   if (calendarEnabled && !calendarTimezone) {

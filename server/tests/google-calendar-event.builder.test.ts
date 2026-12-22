@@ -3,6 +3,8 @@ import { buildCalendarEventBody } from '../src/services/google-calendar-sync.ser
 
 const baseInput = {
   appointment: {
+    _id: { toString: () => '507f1f77bcf86cd799439011' },
+    tenantSlug: 'cmp',
     paciente: 'Alice Patient',
     telefone: '+351912345678',
     specialtyName: 'Cardiologia',
@@ -65,7 +67,7 @@ describe('Google Calendar event builder', () => {
   it('faz fallback limpo quando os trechos estão vazios ou ausentes', () => {
     const body = buildCalendarEventBody({
       ...baseInput,
-      appointment: { paciente: '   ' },
+      appointment: { ...baseInput.appointment, paciente: '   ', specialtyName: '   ' },
       includeSpecialtyInTitle: true,
       includePatientNameInTitle: true,
     })
@@ -78,6 +80,7 @@ describe('Google Calendar event builder', () => {
     const body = buildCalendarEventBody({
       ...baseInput,
       appointment: {
+        ...baseInput.appointment,
         paciente: '  Alice\n  Patient  ',
         telefone: '+351 912 345 678',
         specialtyName: '  Cardiologia\tPediátrica  ',

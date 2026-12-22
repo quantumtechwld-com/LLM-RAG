@@ -1,12 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { findConnection, refreshToken } = vi.hoisted(() => ({
+const { findConnection, refreshToken, persistEventId, rotateEventId } = vi.hoisted(() => ({
   findConnection: vi.fn(),
   refreshToken: vi.fn(),
+  persistEventId: vi.fn(),
+  rotateEventId: vi.fn(),
 }))
 
 vi.mock('../src/repositories/professional-calendar.repository', () => ({
   findProfessionalCalendarConnection: findConnection,
+  persistCalendarEventId: persistEventId,
+  rotateCalendarEventIdForRetry: rotateEventId,
 }))
 
 vi.mock('../src/services/google-calendar.service', () => ({
@@ -17,7 +21,10 @@ vi.mock('../src/services/google-calendar.service', () => ({
   revokeProfessionalCalendarTokenAtGoogle: vi.fn(),
 }))
 
-import { createCalendarEventSynchronously } from '../src/services/google-calendar-sync.service'
+import {
+  createCalendarEventSynchronously,
+  finalizeCalendarHoldAfterPayment,
+} from '../src/services/google-calendar-sync.service'
 
 const connection = {
   tenantSlug: 'cmp',
@@ -52,6 +59,8 @@ describe('synchronous Google Calendar booking', () => {
   beforeEach(() => {
     findConnection.mockReset()
     refreshToken.mockReset()
+    persistEventId.mockReset()
+    rotateEventId.mockReset()
     vi.restoreAllMocks()
     findConnection.mockResolvedValue(connection)
     refreshToken.mockResolvedValue('access-token')
@@ -93,6 +102,7 @@ describe('synchronous Google Calendar booking', () => {
   })
 
   it('does not accept a 409 whose existing deterministic event is cancelled', async () => {
+    rotateEventId.mockResolvedValue('demo507f1f77bcf86cd799439011r1')
     vi.stubGlobal(
       'fetch',
       vi
@@ -103,11 +113,16 @@ describe('synchronous Google Calendar booking', () => {
             status: 200,
             headers: { 'content-type': 'application/json' },
           }),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: 'demo507f1f77bcf86cd799439011r1' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
         ),
     )
 
-    await expect(
-      createCalendarEventSynchronously({
+    const eventId = await createCalendarEventSynchronously({
         appointment: appointment(),
         timezone: 'Europe/Lisbon',
         durationMinutes: 30,
@@ -115,8 +130,63 @@ describe('synchronous Google Calendar booking', () => {
         includeClinicNameInTitle: false,
         includeSpecialtyInTitle: false,
         includePatientNameInTitle: false,
-      }),
-    ).rejects.toThrow('Google Calendar event upsert failed')
+      })
+    expect(eventId).toBe('demo507f1f77bcf86cd799439011r1')
+    expect(rotateEventId).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('finalizes its own paid hold by GET validation followed by PUT, without freeBusy', async () => {
+    const eventId = 'demo507f1f77bcf86cd799439011'
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              id: eventId,
+              status: 'confirmed',
+              transparency: 'opaque',
+              start: { dateTime: '2026-07-06T09:00:00.000Z' },
+              end: { dateTime: '2026-07-06T09:30:00.000Z' },
+              extendedProperties: {
+                private: {
+                  appointmentId: '507f1f77bcf86cd799439011',
+                  tenantSlug: 'cmp',
+                  calendarEventKind: 'hold',
+                },
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ id: eventId }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        ),
+    )
+
+    await finalizeCalendarHoldAfterPayment({
+      tenantSlug: 'cmp',
+      professionalId: 'prof-1',
+      eventId,
+      appointment: { ...appointment(), calendarSync: { status: 'pending', eventId } },
+      timezone: 'Europe/Lisbon',
+      durationMinutes: 30,
+      includePatientDetailsInDescription: false,
+      includeClinicNameInTitle: false,
+      includeSpecialtyInTitle: false,
+      includePatientNameInTitle: false,
+    })
+
     expect(fetch).toHaveBeenCalledTimes(2)
+    const [, init] = vi.mocked(fetch).mock.calls[1] ?? []
+    expect((init as RequestInit).method).toBe('PUT')
+    expect(JSON.parse(String((init as RequestInit).body)).extendedProperties.private.calendarEventKind).toBe(
+      'appointment',
+    )
   })
 })

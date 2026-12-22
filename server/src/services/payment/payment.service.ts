@@ -23,6 +23,7 @@ import {
   cancelAppointment,
   getAppointmentById,
 } from '@repositories/appointment.repository'
+import type { CalendarSyncJob } from '@repositories/professional-calendar.repository'
 import {
   promoteWaitlistAfterCancellation,
   rotateExpiredWaitlistOffers,
@@ -39,7 +40,9 @@ import { getOperationalCatalog } from '@repositories/operational-catalog.reposit
 import {
   assertCalendarSlotAvailable,
   CalendarAvailabilityError,
+  invalidateCalendarAvailabilityCache,
 } from '@services/google-calendar-availability.service'
+import { finalizeCalendarHoldAfterPayment } from '@services/google-calendar-sync.service'
 import {
   PaymentWebhookConfigurationError,
   PaymentWebhookMetadataError,
@@ -325,7 +328,12 @@ export async function handleWebhook(
   // payment snapshot existed. A Google failure is deliberately fail-closed: the
   // payment remains paid/pending for manual reconciliation and is never silently
   // activated against a possibly occupied calendar slot.
-  if (pendingAppointment.calendarSync && pendingAppointment.professionalId) {
+  const hasPersistedCalendarHold = Boolean(pendingAppointment.calendarSync?.eventId)
+  if (
+    pendingAppointment.calendarSync &&
+    pendingAppointment.professionalId &&
+    !hasPersistedCalendarHold
+  ) {
     const tenantResult = await getTenant(tenantSlug)
     const tenantTimezone = tenantResult.ok ? tenantResult.value.timezone : undefined
     const catalog = await getOperationalCatalog(tenantSlug)
@@ -342,6 +350,11 @@ export async function handleWebhook(
         timezone: tenantTimezone ?? '',
       })
     } catch (error) {
+      invalidateCalendarAvailabilityCache({
+        tenantSlug,
+        professionalId: pendingAppointment.professionalId,
+        date: pendingAppointment.date,
+      })
       logger.error(
         {
           event: 'payment.paid_calendar_revalidation_failed',
@@ -366,6 +379,53 @@ export async function handleWebhook(
       credentials.secretKey,
     )
     return
+  }
+
+  if (
+    hasPersistedCalendarHold &&
+    pendingAppointment.professionalId &&
+    pendingAppointment.calendarSync?.eventId
+  ) {
+    try {
+      const tenantResult = await getTenant(tenantSlug)
+      const tenantTimezone = tenantResult.ok ? tenantResult.value.timezone : undefined
+      const catalog = await getOperationalCatalog(tenantSlug)
+      const durationMinutes =
+        catalog?.services.find((service) => service.id === pendingAppointment.serviceId)
+          ?.durationMinutes ?? 30
+      await finalizeCalendarHoldAfterPayment({
+        tenantSlug,
+        professionalId: pendingAppointment.professionalId,
+        eventId: pendingAppointment.calendarSync.eventId,
+        appointment: {
+          ...(pendingAppointment as unknown as CalendarSyncJob),
+          status: 'active',
+          calendarEventKind: 'appointment',
+        },
+        timezone: tenantTimezone ?? '',
+        durationMinutes,
+        includePatientDetailsInDescription:
+          tenantResult.ok &&
+          tenantResult.value.googleCalendar?.includePatientDetailsInDescription === true,
+        includeClinicNameInTitle:
+          tenantResult.ok && tenantResult.value.googleCalendar?.includeClinicNameInTitle === true,
+        includeSpecialtyInTitle:
+          tenantResult.ok && tenantResult.value.googleCalendar?.includeSpecialtyInTitle === true,
+        includePatientNameInTitle:
+          tenantResult.ok && tenantResult.value.googleCalendar?.includePatientNameInTitle === true,
+      })
+    } catch (error) {
+      logger.error(
+        {
+          event: 'payment.paid_calendar_finalize_failed',
+          tenantSlug,
+          appointmentId: paid.appointmentId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        },
+        'Payment received; active appointment needs Calendar reconciliation',
+      )
+      await recordWebhookAudit(tenantSlug, event, 'paid_calendar_finalize_failed')
+    }
   }
   await recordWebhookAudit(tenantSlug, event, 'paid')
   logger.info(
