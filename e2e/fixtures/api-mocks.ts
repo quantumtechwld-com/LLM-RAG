@@ -227,7 +227,7 @@ export async function setupAdminMocks(page: Page, tenant: string, options: { wha
     // The catalog loads all connection statuses in one request. Keep this
     // before the individual route handling so the batch URL is not treated as
     // a professional id.
-    if (request.method() === 'GET' && pathSegments.at(-1) === 'professionals') {
+    if (request.method() === 'GET' && pathSegments[pathSegments.length - 1] === 'professionals') {
       return route.fulfill({
         status: 200,
         json: {
