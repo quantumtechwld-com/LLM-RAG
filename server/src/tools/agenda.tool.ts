@@ -101,10 +101,10 @@ async function persistJourneyState(
     otpSentAt?: Date
     otpVerifiedAt?: Date
     appointmentReservedAt?: Date
-    resolvedUnitId?: string
-    resolvedSpecialtyId?: string
-    resolvedProfessionalId?: string
-    resolvedServiceId?: string
+    resolvedUnitId?: string | null
+    resolvedSpecialtyId?: string | null
+    resolvedProfessionalId?: string | null
+    resolvedServiceId?: string | null
   },
 ): Promise<void> {
   if (!call.sessionId) return
@@ -166,10 +166,10 @@ async function loadDisambiguationMemory(call: ToolCall): Promise<{
 function persistResolvedCatalogSelection(
   call: ToolCall,
   fields: {
-    resolvedUnitId?: string
-    resolvedSpecialtyId?: string
-    resolvedProfessionalId?: string
-    resolvedServiceId?: string
+    resolvedUnitId?: string | null
+    resolvedSpecialtyId?: string | null
+    resolvedProfessionalId?: string | null
+    resolvedServiceId?: string | null
   },
 ): void {
   if (!isCatalogDisambiguationMemoryEnabled(call)) return
@@ -2446,6 +2446,36 @@ function buildAmbiguousCatalogResponse(candidatosAmbiguos: AmbiguousCandidate[])
   }
 }
 
+// eslint-disable-next-line @typescript-eslint/explicit-function-return-type -- DTO curto de conflito
+function buildProfessionalConflictResponse(
+  professional: { id: string; name: string },
+  realSpecialty: { id: string; name: string },
+  requestedSpecialty: { id: string; name: string },
+) {
+  return {
+    catalogoDisponivel: true,
+    conflict: 'professional_specialty_mismatch',
+    profissional: toCatalogOptionRef(professional),
+    especialidadeReal: toCatalogOptionRef(realSpecialty),
+    especialidadeSolicitada: toCatalogOptionRef(requestedSpecialty),
+    mensagem: `${professional.name} atende ${realSpecialty.name}, não ${requestedSpecialty.name}. Pergunte ao utente se deseja marcar ${realSpecialty.name} com ${professional.name} ou prefere outro profissional de ${requestedSpecialty.name}. Não troque o profissional silenciosamente.`,
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/explicit-function-return-type -- DTO curto de unidade
+function buildProfessionalUnitResponse(
+  professional: { id: string; name: string },
+  units: CatalogOptionRef[],
+) {
+  return {
+    catalogoDisponivel: true,
+    ambiguous: true,
+    candidatosAmbiguos: [{ tipo: 'unidade' as const, opcoes: units }],
+    profissional: toCatalogOptionRef(professional),
+    mensagem: `${professional.name} atende em mais de uma unidade. Pergunte ao utente qual unidade pretende antes de consultar horários.`,
+  }
+}
+
 interface AmbiguousCandidateEntry {
   tipo: AmbiguousCandidate['tipo']
   filter: string | undefined
@@ -2700,29 +2730,144 @@ async function handleListarOpcoesAgenda(
   const unitResolution = resolveCatalogFilter(catalog.units, unidade)
   const specialtyResolution = resolveCatalogFilter(catalog.specialties, especialidade)
 
-  const topLevelAmbiguous = buildAmbiguousCandidates([
-    { tipo: 'unidade', filter: unidade, resolution: unitResolution },
-    { tipo: 'especialidade', filter: especialidade, resolution: specialtyResolution },
-  ])
-  if (topLevelAmbiguous.length > 0) {
-    return buildAmbiguousCatalogResponse(topLevelAmbiguous)
-  }
+  let unitResolved: CatalogOptionRef | undefined
+  let specialtyResolved: CatalogOptionRef | undefined
+  let professionalResolvedHint: CatalogOptionRef | undefined
 
-  // Progressive disclosure gate: only descend into profissionais/serviços/ofertas when BOTH
-  // unidade and especialidade were provided as filters and each resolved unambiguously to
-  // exactly one active entity. Otherwise, only the top-level catalog (unidades/especialidades)
-  // is disclosed — never a full dump of the catalog.
-  const topLevelResolved = applyTopLevelMemory(
-    catalog,
-    memory,
-    unidade,
-    especialidade,
-    unidade && unitResolution.matches.length === 1 ? unitResolution.matches[0] : undefined,
-    especialidade && specialtyResolution.matches.length === 1
-      ? specialtyResolution.matches[0]
-      : undefined,
-  )
-  const { unitResolved, specialtyResolved } = topLevelResolved
+  if (profissional) {
+    // A newly supplied professional is the strongest signal. Resolve it globally first;
+    // applying a remembered specialty before this step can falsely hide a valid doctor.
+    const professionalResolution = resolveCatalogFilter(
+      catalog.professionals.filter((p) => p.active),
+      profissional,
+    )
+    if (professionalResolution.ambiguous) {
+      const professionalNames = new Set(
+        professionalResolution.matches.map((professional) => professional.name),
+      )
+      const specialtyIds = [
+        ...new Set(professionalResolution.matches.map((professional) => professional.specialtyId)),
+      ]
+      if (professionalNames.size === 1 && specialtyIds.length > 1) {
+        return buildAmbiguousCatalogResponse([
+          {
+            tipo: 'especialidade',
+            opcoes: specialtyIds
+              .map((id) => catalog.specialties.find((specialty) => specialty.id === id))
+              .filter((specialty): specialty is (typeof catalog.specialties)[number] =>
+                Boolean(specialty),
+              )
+              .map(toCatalogOptionRef),
+          },
+        ])
+      }
+      return buildAmbiguousCatalogResponse([
+        { tipo: 'profissional', opcoes: professionalResolution.matches.map(toCatalogOptionRef) },
+      ])
+    }
+    const selectedProfessional = professionalResolution.matches[0]
+    if (!selectedProfessional) {
+      return {
+        catalogoDisponivel: true,
+        profissionalNaoEncontrado: true,
+        mensagem: `Não encontrei ${profissional} no catálogo activo. Pergunte ao utente se pretende outro profissional ou confirmação humana.`,
+      }
+    }
+
+    const realSpecialty = catalog.specialties.find(
+      (specialty) => specialty.id === selectedProfessional.specialtyId && specialty.active,
+    )
+    if (!realSpecialty) {
+      return {
+        catalogoDisponivel: true,
+        profissionalIndisponivel: true,
+        mensagem: `${selectedProfessional.name} não tem uma especialidade activa no catálogo. Não ofereça horários e encaminhe para confirmação humana.`,
+      }
+    }
+
+    const userSpecialtyMatches = call.userTurnText
+      ? resolveCatalogCandidates(catalog.specialties, call.userTurnText, { inputType: 'message' })
+          .matches
+      : []
+    const specialtyWasExplicit =
+      call.userTurnText === undefined ? Boolean(especialidade) : userSpecialtyMatches.length > 0
+    const requestedSpecialty = specialtyWasExplicit
+      ? (userSpecialtyMatches[0] ?? specialtyResolution.matches[0])
+      : undefined
+    if (requestedSpecialty && requestedSpecialty.id !== realSpecialty.id) {
+      return buildProfessionalConflictResponse(
+        selectedProfessional,
+        realSpecialty,
+        requestedSpecialty,
+      )
+    }
+
+    specialtyResolved = toCatalogOptionRef(realSpecialty)
+    professionalResolvedHint = toCatalogOptionRef(selectedProfessional)
+
+    const explicitUnitResolved =
+      unidade && unitResolution.matches.length === 1 ? unitResolution.matches[0] : undefined
+    const userUnitMatches = call.userTurnText
+      ? resolveCatalogCandidates(catalog.units, call.userTurnText, { inputType: 'message' }).matches
+      : []
+    const unitWasExplicit =
+      call.userTurnText === undefined ? Boolean(unidade) : userUnitMatches.length > 0
+    if (explicitUnitResolved && selectedProfessional.unitIds.includes(explicitUnitResolved.id)) {
+      unitResolved = toCatalogOptionRef(explicitUnitResolved)
+    } else if (explicitUnitResolved && unitWasExplicit) {
+      return {
+        catalogoDisponivel: true,
+        conflict: 'professional_unit_mismatch',
+        profissional: toCatalogOptionRef(selectedProfessional),
+        unidadesDoProfissional: selectedProfessional.unitIds
+          .map((id) => catalog.units.find((unit) => unit.id === id))
+          .filter((unit): unit is (typeof catalog.units)[number] => Boolean(unit))
+          .map(toCatalogOptionRef),
+        mensagem: `${selectedProfessional.name} não atende na unidade ${explicitUnitResolved.name}. Pergunte ao utente qual das unidades onde o profissional atende pretende usar.`,
+      }
+    } else {
+      const rememberedUnit = memory?.resolvedUnitId
+        ? catalog.units.find(
+            (unit) =>
+              unit.id === memory.resolvedUnitId && selectedProfessional.unitIds.includes(unit.id),
+          )
+        : undefined
+      const professionalUnits = selectedProfessional.unitIds
+        .map((id) => catalog.units.find((unit) => unit.id === id && unit.active))
+        .filter((unit): unit is (typeof catalog.units)[number] => Boolean(unit))
+      const selectedUnit =
+        rememberedUnit ?? (professionalUnits.length === 1 ? professionalUnits[0] : undefined)
+      if (!selectedUnit) {
+        return buildProfessionalUnitResponse(
+          selectedProfessional,
+          professionalUnits.map(toCatalogOptionRef),
+        )
+      }
+      unitResolved = toCatalogOptionRef(selectedUnit)
+    }
+  } else {
+    const topLevelAmbiguous = buildAmbiguousCandidates([
+      { tipo: 'unidade', filter: unidade, resolution: unitResolution },
+      { tipo: 'especialidade', filter: especialidade, resolution: specialtyResolution },
+    ])
+    if (topLevelAmbiguous.length > 0) {
+      return buildAmbiguousCatalogResponse(topLevelAmbiguous)
+    }
+
+    // Without a new professional, retain the existing session-memory behaviour.
+    const topLevelResolved = applyTopLevelMemory(
+      catalog,
+      memory,
+      unidade,
+      especialidade,
+      unidade && unitResolution.matches.length === 1 ? unitResolution.matches[0] : undefined,
+      especialidade && specialtyResolution.matches.length === 1
+        ? specialtyResolution.matches[0]
+        : undefined,
+    )
+    unitResolved = topLevelResolved.unitResolved
+    specialtyResolved = topLevelResolved.specialtyResolved
+  }
 
   if (!unitResolved || !specialtyResolved) {
     return buildUnresolvedCatalogResponse(
@@ -2761,9 +2906,10 @@ async function handleListarOpcoesAgenda(
     servico,
     professionalResolution,
     serviceResolution,
-    profissional && professionalResolution.matches.length === 1
-      ? professionalResolution.matches[0]
-      : undefined,
+    professionalResolvedHint ??
+      (profissional && professionalResolution.matches.length === 1
+        ? professionalResolution.matches[0]
+        : undefined),
     servico && serviceResolution.matches.length === 1 ? serviceResolution.matches[0] : undefined,
   )
   const { professionalResolved, serviceResolved } = nestedResolved
@@ -2776,6 +2922,7 @@ async function handleListarOpcoesAgenda(
     resolvedSpecialtyId: specialtyResolved.id,
     ...(professionalResolved ? { resolvedProfessionalId: professionalResolved.id } : {}),
     ...(serviceResolved ? { resolvedServiceId: serviceResolved.id } : {}),
+    ...(profissional && !serviceResolved ? { resolvedServiceId: null } : {}),
   })
 
   const ofertas = buildOfertasForSelection(

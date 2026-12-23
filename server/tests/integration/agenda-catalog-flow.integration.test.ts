@@ -99,6 +99,7 @@ function callWithMemory(
   fn: string,
   args: Record<string, unknown>,
   sessionId: string,
+  userTurnText?: string,
 ): ToolCall {
   return {
     function: fn,
@@ -108,6 +109,7 @@ function callWithMemory(
     actorKey: `patient:${sessionId}`,
     channel: 'web',
     tenantConfig: memoryTenantConfig,
+    ...(userTurnText ? { userTurnText } : {}),
   }
 }
 
@@ -452,6 +454,168 @@ describe('listar_opcoes_agenda — resolução exacta tem prioridade sobre corre
 
 // ─── F-DISAMBIG — memória de desambiguação por sessão (agent.catalogDisambiguationMemory) ─────
 describe('listar_opcoes_agenda — memória de desambiguação por sessão (catalogDisambiguationMemory)', () => {
+  it('prioriza um novo profissional sobre a especialidade memorizada e limpa serviço incompatível', async () => {
+    await seedPsiquiatriaCatalog()
+    const sessionId = 'sess-mem-profissional-prioridade'
+
+    await agendaTool.handler(
+      callWithMemory('listar_opcoes_agenda', { unidade: 'Lisboa', especialidade: 'Psiquiatria' }, sessionId),
+    )
+    await waitForJourneyField(sessionId, 'resolvedSpecialtyId', 'esp-psiquiatria')
+    await SessionModel.updateOne(
+      { sessionId, tenantSlug: TENANT },
+      { $set: { 'journey.resolvedServiceId': 'servico-psiquiatria-antigo' } },
+    )
+
+    const result = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { profissional: 'Dr. Bruno' },
+        sessionId,
+        'Quero marcar com o Dr. Bruno para amanhã',
+      ),
+    )) as ListarOpcoesResponse & { mensagem: string }
+
+    expect(result.ofertas?.[0]).toMatchObject({
+      specialtyId: 'esp-cardiologia',
+      professionalId: 'dr-bruno',
+    })
+    expect(result.mensagem).not.toContain('não está disponível')
+    await waitForJourneyField(sessionId, 'resolvedSpecialtyId', 'esp-cardiologia')
+    const stored = await SessionModel.findOne({ sessionId, tenantSlug: TENANT }).lean()
+    expect(stored?.journey?.resolvedServiceId).toBeUndefined()
+  })
+
+  it('ignora a especialidade antiga reenviada pelo LLM quando ela não aparece no turno do paciente', async () => {
+    await seedPsiquiatriaCatalog()
+    const sessionId = 'sess-llm-especialidade-antiga'
+
+    const result = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { unidade: 'Lisboa', especialidade: 'Psiquiatria', profissional: 'Dr. Bruno' },
+        sessionId,
+        'Gostaria de marcar com o Dr. Bruno',
+      ),
+    )) as ListarOpcoesResponse & { conflict?: string }
+
+    expect(result.ofertas?.[0]).toMatchObject({
+      specialtyId: 'esp-cardiologia',
+      professionalId: 'dr-bruno',
+    })
+    expect(result.conflict).toBeUndefined()
+  })
+
+  it('pede confirmação quando o paciente pede explicitamente especialidade incompatível', async () => {
+    await seedPsiquiatriaCatalog()
+    const sessionId = 'sess-conflito-explicito'
+
+    const result = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { unidade: 'Lisboa', especialidade: 'Psiquiatria', profissional: 'Dr. Bruno' },
+        sessionId,
+        'Quero marcar Psiquiatria com o Dr. Bruno',
+      ),
+    )) as ListarOpcoesResponse & { conflict?: string; especialidadeReal?: { id: string } }
+
+    expect(result.conflict).toBe('professional_specialty_mismatch')
+    expect(result.especialidadeReal?.id).toBe('esp-cardiologia')
+    expect(result.ofertas).toBeUndefined()
+  })
+
+  it('pede a especialidade quando o mesmo profissional tem mais de uma entrada de especialidade', async () => {
+    await seedPsiquiatriaCatalog()
+    await OperationalCatalogModel.updateOne(
+      { tenantSlug: TENANT },
+      {
+        $push: {
+          professionals: {
+            id: 'dr-bruno-pedopsi',
+            name: 'Dr. Bruno',
+            specialtyId: 'esp-pedopsiquiatria',
+            unitIds: ['lisboa'],
+            active: true,
+          },
+          offers: {
+            id: 'lisboa-pedopsi-bruno-first',
+            unitId: 'lisboa',
+            specialtyId: 'esp-pedopsiquiatria',
+            professionalId: 'dr-bruno-pedopsi',
+            serviceId: 'first-consultation',
+            priceCents: 8000,
+            eligibilityRequired: false,
+            returnEligibilityRole: 'none',
+            active: true,
+          },
+        },
+      },
+    )
+
+    const result = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { unidade: 'Lisboa', profissional: 'Dr. Bruno' },
+        'sess-profissional-multi-especialidade',
+        'Quero marcar com o Dr. Bruno',
+      ),
+    )) as ListarOpcoesResponse
+
+    expect(result.ambiguous).toBe(true)
+    expect(result.candidatosAmbiguos?.[0]?.tipo).toBe('especialidade')
+  })
+
+  it('não trata como indisponível um profissional cuja unidade difere da unidade memorizada', async () => {
+    await seedPsiquiatriaCatalog()
+    await OperationalCatalogModel.updateOne(
+      { tenantSlug: TENANT },
+      {
+        $push: {
+          units: { id: 'porto', name: 'Porto', active: true },
+          specialties: { id: 'esp-dermatologia', name: 'Dermatologia', active: true },
+          professionals: {
+            id: 'dra-ana',
+            name: 'Dra. Ana',
+            specialtyId: 'esp-dermatologia',
+            unitIds: ['porto'],
+            active: true,
+          },
+          offers: {
+            id: 'porto-derm-ana-first',
+            unitId: 'porto',
+            specialtyId: 'esp-dermatologia',
+            professionalId: 'dra-ana',
+            serviceId: 'first-consultation',
+            priceCents: 7000,
+            eligibilityRequired: false,
+            returnEligibilityRole: 'none',
+            active: true,
+          },
+        },
+      },
+    )
+    const sessionId = 'sess-profissional-outra-unidade'
+    await agendaTool.handler(
+      callWithMemory('listar_opcoes_agenda', { unidade: 'Lisboa', especialidade: 'Psiquiatria' }, sessionId),
+    )
+    await waitForJourneyField(sessionId, 'resolvedUnitId', 'lisboa')
+
+    const result = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { profissional: 'Dra. Ana' },
+        sessionId,
+        'Quero marcar com a Dra. Ana',
+      ),
+    )) as ListarOpcoesResponse
+
+    expect(result.ofertas?.[0]).toMatchObject({
+      unitId: 'porto',
+      professionalId: 'dra-ana',
+    })
+    expect(result.mensagem).not.toContain('não está disponível')
+  })
+
   it('reaproveita uma escolha genuinamente ambígua (sem correspondência exacta) guardada em sessão anterior', async () => {
     await seedPsiquiatriaCatalog()
     const sessionId = 'sess-mem-fragmento-ambiguo'

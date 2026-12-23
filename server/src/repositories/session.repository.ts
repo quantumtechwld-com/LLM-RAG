@@ -112,10 +112,10 @@ export interface SessionJourneyState {
   otpSentAt?: Date
   otpVerifiedAt?: Date
   appointmentReservedAt?: Date
-  resolvedUnitId?: string
-  resolvedSpecialtyId?: string
-  resolvedProfessionalId?: string
-  resolvedServiceId?: string
+  resolvedUnitId?: string | null
+  resolvedSpecialtyId?: string | null
+  resolvedProfessionalId?: string | null
+  resolvedServiceId?: string | null
 }
 
 export interface UpdateSessionJourneyInput {
@@ -126,10 +126,10 @@ export interface UpdateSessionJourneyInput {
   otpSentAt?: Date
   otpVerifiedAt?: Date
   appointmentReservedAt?: Date
-  resolvedUnitId?: string
-  resolvedSpecialtyId?: string
-  resolvedProfessionalId?: string
-  resolvedServiceId?: string
+  resolvedUnitId?: string | null
+  resolvedSpecialtyId?: string | null
+  resolvedProfessionalId?: string | null
+  resolvedServiceId?: string | null
 }
 
 function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState | null {
@@ -262,23 +262,23 @@ export async function updateSessionJourney(
   if (input.appointmentReservedAt !== undefined) {
     updatePayload['journey.appointmentReservedAt'] = input.appointmentReservedAt
   }
-  if (input.resolvedUnitId !== undefined) {
-    updatePayload['journey.resolvedUnitId'] = input.resolvedUnitId
-  }
-  if (input.resolvedSpecialtyId !== undefined) {
-    updatePayload['journey.resolvedSpecialtyId'] = input.resolvedSpecialtyId
-  }
-  if (input.resolvedProfessionalId !== undefined) {
-    updatePayload['journey.resolvedProfessionalId'] = input.resolvedProfessionalId
-  }
-  if (input.resolvedServiceId !== undefined) {
-    updatePayload['journey.resolvedServiceId'] = input.resolvedServiceId
+  const unsetPayload: Record<string, 1> = {}
+  for (const field of [
+    'resolvedUnitId',
+    'resolvedSpecialtyId',
+    'resolvedProfessionalId',
+    'resolvedServiceId',
+  ] as const) {
+    const value = input[field]
+    if (value === null) unsetPayload[`journey.${field}`] = 1
+    else if (value !== undefined) updatePayload[`journey.${field}`] = value
   }
 
   await SessionModel.findOneAndUpdate(
     { sessionId, tenantSlug },
     {
       $set: updatePayload,
+      ...(Object.keys(unsetPayload).length > 0 ? { $unset: unsetPayload } : {}),
       $setOnInsert: {
         actorKey: actorKey ?? `session:${tenantSlug}:${sessionId}`,
         sessionId,
