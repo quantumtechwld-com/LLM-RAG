@@ -361,6 +361,12 @@ function containsKnownTemplateMarker(text: string): boolean {
   )
 }
 
+function looksLikeUnbackedProposalRequest(text: string): boolean {
+  return /\bconfirma(?:r)?\b[\s\S]{0,80}\bmarca(?:ção|cao)\b|\bconfirma a marca(?:ção|cao)\b/i.test(
+    text,
+  )
+}
+
 /**
  * Decide o texto final a enviar ao utilizador quando `reservar_consulta` participou nesta
  * resposta: nunca deixa o texto livre do LLM ser a única fonte de verdade sobre o sucesso/
@@ -398,6 +404,9 @@ function resolveBookingAwareFinalText(
     return bookingState.lastError
       ? `Não foi possível concluir a marcação: ${bookingState.lastError}`
       : 'Não foi possível confirmar a marcação. Por favor, tente novamente ou repita o pedido ao utilizador.'
+  }
+  if (looksLikeUnbackedProposalRequest(llmText)) {
+    return 'Não foi possível preparar uma proposta real para esse horário. Indique outro horário disponível.'
   }
   if (containsKnownTemplateMarker(llmText)) {
     return 'Não há uma marcação pendente de confirmação. Pode indicar o horário que prefere?'
@@ -448,24 +457,8 @@ async function* chunkGenerator(
       if (!hasReservationTool) {
         const fullText = contentParts.join('')
         if (!containsKnownTemplateMarker(fullText)) {
-          const bracketIndex = fullText.indexOf('[')
-          if (bracketIndex < 0) {
-            yield { delta: content, done: false }
-            emittedContentLength = fullText.length
-          } else {
-            const safePrefix = fullText.slice(0, bracketIndex)
-            const pending = fullText.slice(bracketIndex)
-            const knownPrefix =
-              /^(?:\[(?:especialidade|nome da unidade|morada da unidade)\b)/i.test(pending)
-            if (safePrefix.length > emittedContentLength) {
-              yield { delta: safePrefix.slice(emittedContentLength), done: false }
-              emittedContentLength = safePrefix.length
-            }
-            if (!knownPrefix) {
-              yield { delta: pending, done: false }
-              emittedContentLength = fullText.length
-            }
-          }
+          yield { delta: content, done: false }
+          emittedContentLength = fullText.length
         }
       }
     }

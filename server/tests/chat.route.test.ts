@@ -351,6 +351,42 @@ describe('POST /chat/:tenant — SSE streaming', () => {
     expect(mockChatCreate).not.toHaveBeenCalled()
   })
 
+  it('preserves a natural time phrase in the journey before OTP and uses it for the verified reservation flow', async () => {
+    const sessionId = uuidv4()
+    const now = new Date()
+    await upsertOperationalCatalog(TENANT, clinicaDemoCatalog)
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      consentGiven: true,
+      journey: {
+        currentStage: 'otp_pending',
+        isPhoneVerified: false,
+        patientName: 'Paciente Teste',
+        startedAt: now,
+        lastUpdatedAt: now,
+        resolvedUnitId: 'uc',
+        resolvedSpecialtyId: 'dermatology',
+        resolvedProfessionalId: 'miguel-azevedo',
+        resolvedServiceId: 'first-consultation',
+        resolvedDate: '2027-01-04',
+      },
+    })
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) return ok(makeTenantConfig({ tools: ['agenda'], timezone: 'Europe/Lisbon' }))
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+
+    const response = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'pode ser às 16:00' }], sessionId })
+
+    expect(response.status).toBe(200)
+    const session = await SessionModel.findOne({ sessionId, tenantSlug: TENANT })
+    expect(session?.journey?.resolvedTime).toBe('16:00')
+  })
+
   it('does not treat an unrelated affirmative as missing booking confirmation', async () => {
     const sessionId = uuidv4()
     const now = new Date()

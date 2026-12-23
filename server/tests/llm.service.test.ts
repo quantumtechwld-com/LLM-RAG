@@ -692,6 +692,18 @@ describe('streamChat — booking confirmation preserves "aviso_consulta_existent
     ])
   })
 
+  it('never emits a booking confirmation when the model asks for confirmation without a proposal', async () => {
+    mockCreate.mockResolvedValueOnce(makeStream('Para confirmar a marcação às 16:00, confirma a marcação?', null))
+
+    const result = await streamChat(MESSAGES, '', CONFIG, [reservationTool(async () => ({ sucesso: false }))])
+    if (!result.ok) throw new Error('expected ok result')
+    const chunks = await collect(result.value)
+
+    expect(chunks.filter((c) => !c.done).map((c) => c.delta).join('')).toBe(
+      'Não foi possível preparar uma proposta real para esse horário. Indique outro horário disponível.',
+    )
+  })
+
   it('emits the complete deterministic proposal summary in the SSE payload', async () => {
     mockCreate.mockResolvedValueOnce(makeToolCallStream('reservar_consulta', '{}'))
     mockCreate.mockResolvedValueOnce(makeStream('Proposta criada.', null))

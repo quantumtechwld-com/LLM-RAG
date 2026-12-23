@@ -71,3 +71,21 @@ export function extractStrictTimeSelection(
   }
   return normalizeAppointmentTime(candidate)
 }
+
+/** Extracts an explicit time embedded in a natural scheduling sentence. */
+export function extractNaturalTimeSelection(
+  value: string | undefined,
+): AppointmentTimeParseResult | null {
+  if (!value) return null
+  const raw = value.normalize('NFKC').trim().toLowerCase()
+  if (/^\d{6}$/.test(raw) || /\b(?:otp|código|codigo)\b/i.test(raw)) return null
+  const match = raw.match(/(?:^|\s)(\d{1,2}(?::|\.)\d{1,2}|\d{1,2}h\d{0,2}|\d{4})(?=$|[\s,.;!?])/i)
+  if (!match?.[1]) return null
+  const candidate = match[1]
+  if (/^\d{4}$/.test(candidate)) {
+    const hour = Number(candidate.slice(0, 2))
+    const minute = Number(candidate.slice(2))
+    if (hour > 23 || ![0, 30].includes(minute)) return null
+  }
+  return normalizeAppointmentTime(candidate)
+}

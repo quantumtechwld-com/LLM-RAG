@@ -1229,7 +1229,7 @@ async function handleReservarConsulta(
       `Unidade: ${quote.offer.unitName}`,
       ...(quote.offer.unitAddress ? [`Morada: ${quote.offer.unitAddress}`] : []),
       'Confirma?',
-    ].join('\\n'),
+    ].join('\n'),
     instrucao_assistente:
       'A proposta não é uma consulta marcada. Só confirma se o turno literal mais recente do utilizador for uma afirmação inequívoca; nunca aceites dúvida, negação, ressalva ou mudança como confirmação.',
   }

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { extractStrictTimeSelection, normalizeAppointmentTime } from '../src/utils/appointment-time'
+import {
+  extractNaturalTimeSelection,
+  extractStrictTimeSelection,
+  normalizeAppointmentTime,
+} from '../src/utils/appointment-time'
 
 describe('appointment time normalization', () => {
   it.each([
@@ -26,6 +30,22 @@ describe('appointment time normalization', () => {
     expect(extractStrictTimeSelection('2026')).toBeNull()
     expect(extractStrictTimeSelection('1000')).toMatchObject({ ok: true, time: '10:00' })
     expect(extractStrictTimeSelection('10:15')).toMatchObject({
+      ok: false,
+      code: 'INVALID_TIME_FORMAT',
+    })
+  })
+
+  it.each([
+    ['pode ser às 16:00', '16:00'],
+    ['quero marcar, pode ser 16h', '16:00'],
+    ['às 14.30, por favor', '14:30'],
+  ])('extracts %s from a natural scheduling sentence', (input, expected) => {
+    expect(extractNaturalTimeSelection(input)).toEqual({ ok: true, time: expected })
+  })
+
+  it('rejects natural years and off-grid times without turning them into appointments', () => {
+    expect(extractNaturalTimeSelection('o ano é 2026')).toBeNull()
+    expect(extractNaturalTimeSelection('pode ser às 10:15')).toMatchObject({
       ok: false,
       code: 'INVALID_TIME_FORMAT',
     })

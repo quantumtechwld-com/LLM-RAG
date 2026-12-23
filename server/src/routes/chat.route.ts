@@ -34,7 +34,7 @@ import {
 import type { ProposalScope } from '@repositories/appointment-proposal.repository'
 import { isUnambiguousProposalAffirmation } from '@services/appointment-proposal.service'
 import { confirmProposalAtTransportBoundary } from '../tools/agenda.tool'
-import { extractStrictTimeSelection } from '@utils/appointment-time'
+import { extractNaturalTimeSelection, extractStrictTimeSelection } from '@utils/appointment-time'
 import { env } from '../env'
 
 // SEC-016: mergeParams exposes req.params['tenant'] set by app.use('/chat/:tenant', ...)
@@ -704,9 +704,31 @@ router.post(
 
     let forceToolName: string | undefined
     let forcedToolArguments: Record<string, unknown> | undefined
-    const timeSelection = extractStrictTimeSelection(lastUserTurn)
-    if (timeSelection?.ok) {
-      const journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
+    const strictTimeSelection = extractStrictTimeSelection(lastUserTurn)
+    const naturalTimeSelection = strictTimeSelection ?? extractNaturalTimeSelection(lastUserTurn)
+    const timeSelection = naturalTimeSelection
+    let timeJourney = await getSessionJourney(sessionId, tenantSlug, actorKey)
+    if (timeSelection?.ok && timeJourney?.resolvedTime !== timeSelection.time) {
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+        resolvedTime: timeSelection.time,
+      })
+      if (timeJourney) timeJourney = { ...timeJourney, resolvedTime: timeSelection.time }
+    }
+    const canReuseStoredTime = Boolean(
+      timeSelection?.ok ||
+      (timeSelection === null &&
+        lastUserTurn &&
+        isUnambiguousProposalAffirmation(lastUserTurn) &&
+        assistantRequestedBookingConfirmation(chatContext.allMessages)),
+    )
+    const selectedTime =
+      timeSelection && !timeSelection.ok
+        ? undefined
+        : canReuseStoredTime
+          ? (timeJourney?.resolvedTime ?? (timeSelection?.ok ? timeSelection.time : undefined))
+          : undefined
+    if (selectedTime) {
+      const journey = timeJourney
       const otpSatisfied = !env.OTP_ENABLED || journey?.isPhoneVerified === true
       const contextComplete = Boolean(
         journey?.resolvedUnitId &&
@@ -721,9 +743,6 @@ router.post(
         otpSatisfied &&
         contextComplete
       ) {
-        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
-          resolvedTime: timeSelection.time,
-        })
         forceToolName = 'reservar_consulta'
         forcedToolArguments = {
           ...(journey?.patientName ? { paciente: journey.patientName } : {}),
@@ -732,7 +751,7 @@ router.post(
           professionalId: journey?.resolvedProfessionalId,
           serviceId: journey?.resolvedServiceId,
           data: journey?.resolvedDate,
-          hora: timeSelection.time,
+          hora: selectedTime,
         }
       }
     }
@@ -807,17 +826,39 @@ router.post(
       assistantRequestedBookingConfirmation(chatContext.allMessages)
     ) {
       const journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
-      if (journey?.currentStage === 'otp_verified') {
-        await writeOperationalFallback(
-          res,
-          sessionId,
-          tenantSlug,
-          actorKey,
-          chatContext.turnMessages,
-          chatContext.ragSources,
-          'Não há uma marcação pendente de confirmação. Pode indicar o horário que prefere?',
-        )
-        return
+      const canCreateProposal = Boolean(
+        journey?.resolvedUnitId &&
+        journey.resolvedSpecialtyId &&
+        journey.resolvedProfessionalId &&
+        journey.resolvedServiceId &&
+        journey.resolvedDate &&
+        journey.resolvedTime &&
+        journey.isPhoneVerified,
+      )
+      if (journey && canCreateProposal && tenantResult.value.tools?.includes('agenda')) {
+        forceToolName = 'reservar_consulta'
+        forcedToolArguments = {
+          ...(journey.patientName ? { paciente: journey.patientName } : {}),
+          unitId: journey.resolvedUnitId,
+          specialtyId: journey.resolvedSpecialtyId,
+          professionalId: journey.resolvedProfessionalId,
+          serviceId: journey.resolvedServiceId,
+          data: journey.resolvedDate,
+          hora: journey.resolvedTime,
+        }
+      } else {
+        if (journey?.currentStage === 'otp_verified') {
+          await writeOperationalFallback(
+            res,
+            sessionId,
+            tenantSlug,
+            actorKey,
+            chatContext.turnMessages,
+            chatContext.ragSources,
+            'Não há uma marcação pendente de confirmação. Pode indicar o horário que prefere?',
+          )
+          return
+        }
       }
     }
 

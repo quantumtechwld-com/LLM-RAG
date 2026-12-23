@@ -1815,6 +1815,8 @@ describe('reservar_consulta — OTP gate (OTP_ENABLED=true)', () => {
         expect(proposalResult.mensagem).toContain('Especialidade: Dermatologia')
         expect(proposalResult.mensagem).toContain('Unidade: UC Unidade Centro Lisboa')
         expect(proposalResult.mensagem).toContain('Confirma?')
+        expect(proposalResult.mensagem).toContain('Especialidade: Dermatologia\nServiço: primeira consulta')
+        expect(proposalResult.mensagem).not.toContain('\\n')
         expect(proposalResult.mensagem).not.toContain('Pergunta ao paciente')
         expect(mockCreateAppointment).not.toHaveBeenCalled()
         expect(mockConsumeReturnGrantAndCreateAppointment).not.toHaveBeenCalled()
