@@ -8,6 +8,7 @@ import {
   BookingProposalError,
   cancelPendingPayment,
   confirmBookingProposal,
+  getPaymentStatus,
   invalidateBookingProposal,
   streamMessage,
   submitFeedback,
@@ -132,11 +133,51 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
   )
   const [feedbackMap, setFeedbackMap] = useState<Record<string, 'up' | 'down'>>({})
   const [ragSourcesMap, setRagSourcesMap] = useState<Record<string, string[]>>({})
-  const sessionIdRef = useRef<string | undefined>(undefined)
+  const [paymentRetry, setPaymentRetry] = useState<{ appointmentId: string; sessionId: string } | null>(null)
+  const sessionIdRef = useRef<string | undefined>(
+    sessionStorage.getItem(`de_chat_session_${tenant}`) ?? undefined,
+  )
   const bookingProposalRef = useRef<BookingProposal | null>(null)
   const proposalActionInFlightRef = useRef(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
+  const paymentVerificationControllerRef = useRef<AbortController | null>(null)
+
+  const verifyPayment = useCallback(async (appointmentId: string, sessionId: string): Promise<void> => {
+    paymentVerificationControllerRef.current?.abort()
+    const controller = new AbortController()
+    paymentVerificationControllerRef.current = controller
+    setPaymentRetry(null)
+    const message = (key: string): void => {
+      setMessages([{ id: 'payment-status', role: 'assistant', content: t(key as never), createdAt: new Date() }])
+    }
+    try {
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const status = await getPaymentStatus(tenant, appointmentId, sessionId, controller.signal)
+        if (status.status === 'paid' && status.appointment) {
+          const details = status.appointment
+          const summary = [details.date, details.time, details.professional, details.service, details.unit]
+            .filter(Boolean)
+            .join(' — ')
+          setMessages([{ id: 'payment-status', role: 'assistant', content: `${t('chat.payment_confirmed')} ${summary}`, createdAt: new Date() }])
+          return
+        }
+        if (status.status === 'cancelled' || status.status === 'expired') { message('chat.payment_cancelled'); return }
+        if (status.status === 'reconciliation_required') { message('chat.payment_reconciliation'); return }
+        if (status.status === 'failed') { message('chat.payment_failed'); return }
+        if (attempt < 9) await new Promise((resolve) => window.setTimeout(resolve, 2700))
+      }
+      if (!controller.signal.aborted) {
+        message('chat.payment_pending_verification')
+        setPaymentRetry({ appointmentId, sessionId })
+      }
+    } catch (error) {
+      if ((error as Error).name !== 'AbortError') {
+        message('chat.payment_pending_verification')
+        setPaymentRetry({ appointmentId, sessionId })
+      }
+    }
+  }, [t, tenant])
 
   useEffect(() => {
     if (!bookingProposal?.expiresAt) return
@@ -166,10 +207,9 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
     const clean = new URL(window.location.href)
     let shouldCleanUrl = false
 
-    if (paymentStatus === 'success' || paymentStatus === 'cancelled') {
-      const key = paymentStatus === 'success' ? 'chat.payment_success' : 'chat.payment_cancelled'
-      setMessages([{ id: 'payment-status', role: 'assistant', content: t(key), createdAt: new Date() }])
-      if (paymentStatus === 'cancelled' && appointmentId && cancelToken) {
+    if (paymentStatus === 'cancelled') {
+      setMessages([{ id: 'payment-status', role: 'assistant', content: t('chat.payment_cancelled'), createdAt: new Date() }])
+      if (appointmentId && cancelToken) {
         void cancelPendingPayment(tenant, appointmentId, cancelToken).catch(() => {
           setMessages([{
             id: 'payment-status-error',
@@ -184,6 +224,20 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
       shouldCleanUrl = true
     }
 
+    if (paymentStatus === 'success' && appointmentId) {
+      const sessionId = sessionIdRef.current
+      if (!sessionId) {
+        setMessages([{ id: 'payment-status', role: 'assistant', content: t('chat.payment_pending_verification'), createdAt: new Date() }])
+      } else {
+        void verifyPayment(appointmentId, sessionId)
+      }
+      clean.searchParams.delete('payment')
+      clean.searchParams.delete('appointmentId')
+      shouldCleanUrl = true
+      window.history.replaceState({}, '', clean.toString())
+      return () => paymentVerificationControllerRef.current?.abort()
+    }
+
     if (params.has('cancelToken')) {
       clean.searchParams.delete('cancelToken')
       shouldCleanUrl = true
@@ -192,7 +246,7 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
     if (shouldCleanUrl) {
       window.history.replaceState({}, '', clean.toString())
     }
-  }, [t, tenant])
+  }, [t, tenant, verifyPayment])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -266,6 +320,7 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
         consentGiven,
       )
       sessionIdRef.current = sessionId
+      sessionStorage.setItem(`de_chat_session_${tenant}`, sessionId)
 
       // Map ragSources to the assistant message placeholder (set when first token arrives)
       let assistantId: string | null = null
@@ -620,6 +675,15 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
                       <div className="flex justify-center">
                         <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600">{chatError}</p>
                       </div>
+                    )}
+                    {paymentRetry && (
+                      <button
+                        type="button"
+                        onClick={() => void verifyPayment(paymentRetry.appointmentId, paymentRetry.sessionId)}
+                        className="mx-auto rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                      >
+                        {t('chat.payment_retry')}
+                      </button>
                     )}
                     <div ref={bottomRef} />
                   </div>

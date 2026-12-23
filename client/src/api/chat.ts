@@ -41,6 +41,56 @@ export class BookingProposalError extends Error {
   }
 }
 
+export interface PaymentStatus {
+  status: 'pending' | 'paid' | 'expired' | 'cancelled' | 'failed' | 'reconciliation_required'
+  appointment?: {
+    date: string
+    time: string
+    professional?: string
+    service?: string
+    unit?: string
+  }
+}
+
+export async function getPaymentStatus(
+  tenant: string,
+  appointmentId: string,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<PaymentStatus> {
+  const res = await apiFetch(
+    tenant,
+    `/api/payments/${encodeURIComponent(tenant)}/status/${encodeURIComponent(appointmentId)}?sessionId=${encodeURIComponent(sessionId)}`,
+    'chat',
+    { signal, cache: 'no-store' },
+  )
+  const body = (await res.text()).trim()
+  let parsed: unknown = null
+  try { parsed = body ? JSON.parse(body) : null } catch { parsed = null }
+  if (!res.ok || !isRecord(parsed) || typeof parsed['status'] !== 'string') {
+    throw new Error(`Payment status unavailable: ${res.status}`)
+  }
+  const status = parsed['status']
+  if (!['pending', 'paid', 'expired', 'cancelled', 'failed', 'reconciliation_required'].includes(status)) {
+    throw new Error('Invalid payment status')
+  }
+  const appointment = parsed['appointment']
+  return {
+    status: status as PaymentStatus['status'],
+    ...(isRecord(appointment) && typeof appointment['date'] === 'string' && typeof appointment['time'] === 'string'
+      ? {
+          appointment: {
+            date: appointment['date'],
+            time: appointment['time'],
+            ...(typeof appointment['professional'] === 'string' ? { professional: appointment['professional'] } : {}),
+            ...(typeof appointment['service'] === 'string' ? { service: appointment['service'] } : {}),
+            ...(typeof appointment['unit'] === 'string' ? { unit: appointment['unit'] } : {}),
+          },
+        }
+      : {}),
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }

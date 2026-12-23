@@ -22,6 +22,7 @@ import {
   paymentPublicRouter,
   paymentAdminRouter,
   stripeWebhookRouter,
+  paymentStatusRouter,
 } from './routes/payment.route'
 import adminPaymentsRouter from './routes/admin-payments.route'
 import { whatsappRouter } from './routes/whatsapp.route'
@@ -231,6 +232,7 @@ export function createApp(): express.Application {
   // PAY-001: separate webhook router (no auth) and admin router (with auth)
   app.use('/payments/:tenant/webhook', paymentWebhookLimiter, paymentWebhookRouter)
   app.use('/webhook/stripe/:tenant', paymentWebhookLimiter, stripeWebhookRouter)
+  app.use('/payments/:tenant/status', generalLimiter, asyncRoute(authenticate), paymentStatusRouter)
   app.use('/payments/:tenant', generalLimiter, paymentPublicRouter)
   app.use('/payments/:tenant', generalLimiter, asyncRoute(authenticate), paymentAdminRouter)
   // TASK-07: admin payment management routes (list, detail, settle-balance)

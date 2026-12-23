@@ -29,6 +29,8 @@ import {
   rotateExpiredWaitlistOffers,
 } from '@services/waitlist-automatic.service'
 import { sendManualAppointmentConfirmation } from '@services/notification.service'
+import { sendTenantWhatsAppMessage } from '@services/whatsapp-outbound.service'
+import { appendPaymentConfirmationIfAbsent } from '@repositories/session.repository'
 import { AuditLogModel } from '@models/audit-log.model'
 import { PaymentModel, type IPayment } from '@models/payment.model'
 import type { Document } from 'mongoose'
@@ -432,6 +434,7 @@ export async function handleWebhook(
     { event: 'payment.confirmed', tenantSlug, appointmentId: paid.appointmentId },
     'Payment confirmed — appointment activated',
   )
+  await notifyPaidAppointment(tenantSlug, paid, pendingAppointment)
   getAppointmentById(paid.appointmentId, tenantSlug)
     .then((appt) => {
       if (!appt?.telefone) return
@@ -486,6 +489,83 @@ async function recordWebhookAudit(
     },
     { upsert: true },
   ).exec()
+}
+
+function paymentConfirmationMessage(
+  appointment: Awaited<ReturnType<typeof getAppointmentById>>,
+): string {
+  const professional = appointment?.offerSnapshot?.professionalName
+  const service = appointment?.offerSnapshot?.serviceName
+  const unit = appointment?.offerSnapshot?.unitName
+  return [
+    `Pagamento confirmado! A sua consulta está agendada para ${appointment?.date} às ${appointment?.time}.`,
+    professional ? `Profissional: ${professional}.` : '',
+    service ? `Serviço: ${service}.` : '',
+    unit ? `Unidade: ${unit}.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+async function notifyPaidAppointment(
+  tenantSlug: string,
+  payment: IPayment,
+  appointment: NonNullable<Awaited<ReturnType<typeof getAppointmentById>>>,
+): Promise<void> {
+  const channel = appointment.proposalChannel
+  const sessionId = appointment.proposalSessionId
+  const actorKey = appointment.proposalActorKey
+  if (!sessionId || !actorKey || !channel) return
+  const key = `payment-confirmed:${payment.providerRef}`
+  const content = paymentConfirmationMessage(appointment)
+
+  if (channel === 'whatsapp') {
+    if (!env.WHATSAPP_ENABLED) return
+    const claimed = await PaymentModel.updateOne(
+      {
+        tenantSlug,
+        providerRef: payment.providerRef,
+        status: 'paid',
+        $or: [
+          { confirmationNotificationStatus: { $exists: false } },
+          { confirmationNotificationStatus: 'failed' },
+        ],
+      },
+      { $set: { confirmationNotificationStatus: 'sending' } },
+    ).exec()
+    if (claimed.modifiedCount === 0) return
+    try {
+      await sendTenantWhatsAppMessage(
+        tenantSlug,
+        appointment.telefone ?? actorKey.replace(/^whatsapp:/i, ''),
+        content,
+      )
+      await appendPaymentConfirmationIfAbsent({ sessionId, tenantSlug, actorKey, key, content })
+      await PaymentModel.updateOne(
+        { tenantSlug, providerRef: payment.providerRef },
+        { $set: { confirmationNotificationStatus: 'sent' } },
+      ).exec()
+    } catch (error) {
+      await PaymentModel.updateOne(
+        { tenantSlug, providerRef: payment.providerRef },
+        { $set: { confirmationNotificationStatus: 'failed' } },
+      ).exec()
+      logger.warn(
+        {
+          event: 'payment.confirmation.whatsapp_failed',
+          tenantSlug,
+          appointmentId: payment.appointmentId,
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+        },
+        'WhatsApp payment confirmation failed; appointment remains active',
+      )
+    }
+    return
+  }
+
+  if (channel === 'web') {
+    await appendPaymentConfirmationIfAbsent({ sessionId, tenantSlug, actorKey, key, content })
+  }
 }
 
 async function reconcilePaidWithoutActiveAppointment(

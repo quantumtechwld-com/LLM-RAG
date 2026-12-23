@@ -16,6 +16,9 @@ const mockHandleWebhook = vi.hoisted(() => vi.fn())
 const mockGetPaymentProvider = vi.hoisted(() => vi.fn())
 const mockCancelBooking = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockVerifyCancelToken = vi.hoisted(() => vi.fn())
+const mockGetAppointmentById = vi.hoisted(() => vi.fn())
+const mockFindPaymentByAppointment = vi.hoisted(() => vi.fn())
+const mockGetSessionActorBinding = vi.hoisted(() => vi.fn())
 
 vi.mock('openai', () => ({
   default: vi.fn().mockImplementation(() => ({
@@ -38,6 +41,16 @@ vi.mock('../src/services/payment/payment.service', () => ({
 }))
 vi.mock('../src/services/payment/registry', () => ({
   getPaymentProvider: mockGetPaymentProvider,
+}))
+vi.mock('../src/repositories/appointment.repository', () => ({
+  findAppointmentByShortCode: vi.fn(),
+  getAppointmentById: mockGetAppointmentById,
+}))
+vi.mock('../src/repositories/payment.repository', () => ({
+  findPaymentByAppointment: mockFindPaymentByAppointment,
+}))
+vi.mock('../src/repositories/session.repository', () => ({
+  getSessionActorBinding: mockGetSessionActorBinding,
 }))
 
 import { createApp } from '../src/app'
@@ -86,6 +99,9 @@ beforeEach(async () => {
   mockGetTenant.mockResolvedValue(ok(makeTenant()))
   mockGetPaymentProvider.mockReturnValue(STUB_ADAPTER)
   mockHandleWebhook.mockResolvedValue(undefined)
+  mockGetAppointmentById.mockResolvedValue(null)
+  mockFindPaymentByAppointment.mockResolvedValue(null)
+  mockGetSessionActorBinding.mockResolvedValue(null)
 })
 
 describe('POST /webhook/stripe/:tenant — endpoint canónico', () => {
@@ -222,6 +238,80 @@ describe('separação webhook vs admin routes', () => {
 
     expect(res.status).toBe(410)
     expect(mockHandleWebhook).not.toHaveBeenCalled()
+  })
+})
+
+describe('GET /payments/:tenant/status/:appointmentId', () => {
+  const statusUrl = `/payments/${TENANT}/status/appt_status?sessionId=11111111-1111-4111-8111-111111111111`
+
+  it('returns a safe paid status bound to the originating session', async () => {
+    mockGetAppointmentById.mockResolvedValueOnce({
+      proposalSessionId: '11111111-1111-4111-8111-111111111111',
+      proposalActorKey: 'web:actor-1',
+      status: 'active',
+      date: '2026-12-24',
+      time: '10:30',
+      paciente: 'Should not be returned',
+      telefone: '+351900000000',
+      offerSnapshot: {
+        professionalName: 'Dra. Teste',
+        serviceName: 'Consulta',
+        unitName: 'Unidade Central',
+      },
+    })
+    mockGetSessionActorBinding.mockResolvedValueOnce({ actorKey: 'web:actor-1' })
+    mockFindPaymentByAppointment.mockResolvedValueOnce({
+      status: 'paid',
+      humanFollowUpRequired: false,
+      providerRef: 'cs_test_redacted',
+    })
+
+    const res = await request(app).get(statusUrl)
+
+    expect(res.status).toBe(200)
+    expect(res.headers['cache-control']).toContain('no-store')
+    expect(res.headers.etag).toBeUndefined()
+    expect(res.body).toEqual({
+      status: 'paid',
+      appointment: {
+        date: '2026-12-24',
+        time: '10:30',
+        professional: 'Dra. Teste',
+        service: 'Consulta',
+        unit: 'Unidade Central',
+      },
+    })
+    expect(JSON.stringify(res.body)).not.toContain('Should not be returned')
+    expect(JSON.stringify(res.body)).not.toContain('+351')
+  })
+
+  it('does not disclose status when the session binding does not match', async () => {
+    mockGetAppointmentById.mockResolvedValueOnce({
+      proposalSessionId: '11111111-1111-4111-8111-111111111111',
+      proposalActorKey: 'web:owner',
+      status: 'active',
+    })
+    mockGetSessionActorBinding.mockResolvedValueOnce({ actorKey: 'web:other' })
+
+    const res = await request(app).get(statusUrl)
+
+    expect(res.status).toBe(404)
+    expect(mockFindPaymentByAppointment).not.toHaveBeenCalled()
+  })
+
+  it('maps a paid appointment requiring human reconciliation without claiming confirmation', async () => {
+    mockGetAppointmentById.mockResolvedValueOnce({
+      proposalSessionId: '11111111-1111-4111-8111-111111111111',
+      proposalActorKey: 'web:actor-1',
+      status: 'active',
+    })
+    mockGetSessionActorBinding.mockResolvedValueOnce({ actorKey: 'web:actor-1' })
+    mockFindPaymentByAppointment.mockResolvedValueOnce({ status: 'paid', humanFollowUpRequired: true })
+
+    const res = await request(app).get(statusUrl)
+
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ status: 'reconciliation_required' })
   })
 })
 

@@ -7,6 +7,7 @@ interface IMessage {
   actor?: string
   messageSid?: string
   audioTranscribed?: boolean
+  paymentConfirmationKey?: string
   createdAt?: Date
 }
 
@@ -97,6 +98,7 @@ const SessionSchema = new Schema<ISession>(
         actor: { type: String },
         messageSid: { type: String },
         audioTranscribed: { type: Boolean },
+        paymentConfirmationKey: { type: String },
         createdAt: { type: Date, default: Date.now },
         _id: false,
       },

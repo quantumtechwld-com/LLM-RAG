@@ -5,6 +5,7 @@ vi.mock('./http', () => ({ apiFetch: vi.fn() }))
 import {
   BookingProposalError,
   confirmBookingProposal,
+  getPaymentStatus,
   invalidateBookingProposal,
   streamMessage,
 } from './chat'
@@ -21,6 +22,36 @@ beforeEach(() => {
 })
 
 describe('booking proposal API', () => {
+  it('parses the safe payment status response and sends no-store', async () => {
+    mockedApiFetch.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: 'paid',
+          appointment: { date: '2026-12-24', time: '10:30', professional: 'Dra. Teste' },
+        }),
+        { status: 200 },
+      ),
+    )
+
+    await expect(getPaymentStatus(tenant, 'appointment-1', sessionId)).resolves.toEqual({
+      status: 'paid',
+      appointment: { date: '2026-12-24', time: '10:30', professional: 'Dra. Teste' },
+    })
+    expect(mockedApiFetch).toHaveBeenCalledWith(
+      tenant,
+      `/api/payments/${tenant}/status/appointment-1?sessionId=${sessionId}`,
+      'chat',
+      expect.objectContaining({ cache: 'no-store' }),
+    )
+  })
+
+  it('rejects empty or non-JSON payment status responses safely', async () => {
+    mockedApiFetch.mockResolvedValue(new Response('', { status: 503 }))
+    await expect(getPaymentStatus(tenant, 'appointment-1', sessionId)).rejects.toThrow(
+      'Payment status unavailable',
+    )
+  })
+
   it('confirms the exact proposal using the current chat session', async () => {
     mockedApiFetch.mockResolvedValue(
       new Response(JSON.stringify({ confirmado: true }), { status: 200 }),

@@ -37,6 +37,7 @@ export interface IPayment extends Document {
   providerRefundRef?: string
   humanFollowUpRequired?: boolean
   humanFollowUpReason?: string
+  confirmationNotificationStatus?: 'sending' | 'sent' | 'failed'
   webhookEventIds: string[]
   createdAt: Date
   updatedAt: Date
@@ -77,6 +78,7 @@ const PaymentSchema = new Schema<IPayment>(
     providerRefundRef: { type: String },
     humanFollowUpRequired: { type: Boolean, default: false },
     humanFollowUpReason: { type: String },
+    confirmationNotificationStatus: { type: String, enum: ['sending', 'sent', 'failed'] },
     webhookEventIds: { type: [String], default: [] },
     // deposit fields
     isDeposit: { type: Boolean },

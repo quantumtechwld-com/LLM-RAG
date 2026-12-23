@@ -987,6 +987,9 @@ export async function cancelActiveAppointmentsForProfessionalInRange(
 export type ReschedulableAppointment = Pick<
   IAppointment,
   | 'tenantSlug'
+  | 'proposalSessionId'
+  | 'proposalActorKey'
+  | 'proposalChannel'
   | 'slotId'
   | 'paciente'
   | 'date'
@@ -1019,7 +1022,7 @@ export async function getAppointmentById(
   }
   return AppointmentModel.findOne({ _id: id, tenantSlug })
     .select(
-      'tenantSlug slotId paciente date time telefone unitId specialtyId professionalId serviceId offerSnapshot commercialSnapshot paymentRequiredAtBooking calendarSync status shortCode',
+      'tenantSlug proposalSessionId proposalActorKey proposalChannel slotId paciente date time telefone unitId specialtyId professionalId serviceId offerSnapshot commercialSnapshot paymentRequiredAtBooking calendarSync status shortCode',
     )
     .lean()
     .exec()

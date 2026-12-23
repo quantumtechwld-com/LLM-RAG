@@ -59,7 +59,12 @@
     "booking_proposal_alter_first": "Altere a proposta pendente antes de iniciar uma nova conversa.",
     "payment_success": "O checkout foi encerrado. A sua reserva permanece pendente até à confirmação do pagamento ou à expiração.",
     "payment_cancelled": "O checkout foi encerrado. A sua reserva permanece pendente até à confirmação do pagamento ou à expiração.",
-    "payment_cancel_error": "Não foi possível processar o encerramento do checkout. A sua reserva permanece pendente até à confirmação do pagamento ou à expiração."
+    "payment_cancel_error": "Não foi possível processar o encerramento do checkout. A sua reserva permanece pendente até à confirmação do pagamento ou à expiração.",
+    "payment_pending_verification": "Estamos a verificar a confirmação do seu pagamento. Aguarde alguns instantes.",
+    "payment_confirmed": "Pagamento confirmado! A sua consulta está agendada para",
+    "payment_reconciliation": "Recebemos o pagamento após o prazo da reserva. A clínica entrará em contacto para regularizar a consulta.",
+    "payment_failed": "Não foi possível confirmar o pagamento. Contacte a clínica para verificar a situação.",
+    "payment_retry": "Verificar novamente"
   },
   "admin": {
     "page_title": "Painel Admin",

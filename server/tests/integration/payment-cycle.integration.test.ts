@@ -37,6 +37,7 @@ const mockParseWebhookEvent = vi.hoisted(() => vi.fn())
 const mockRefund = vi.hoisted(() => vi.fn())
 const mockSendSmsConfirmation = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockSendPaymentLinkSms = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockSendWhatsAppMessage = vi.hoisted(() => vi.fn().mockResolvedValue({ messageSids: ['SM-fixture'] }))
 
 vi.mock('../../src/services/payment/registry', () => ({
   getPaymentProvider: vi.fn().mockReturnValue({
@@ -55,6 +56,10 @@ vi.mock('../../src/services/notification.service', async (importOriginal) => {
     sendPaymentLinkSms: mockSendPaymentLinkSms,
   }
 })
+
+vi.mock('../../src/services/whatsapp-outbound.service', () => ({
+  sendTenantWhatsAppMessage: mockSendWhatsAppMessage,
+}))
 
 // env mock — payment.service usa NODE_ENV, PORT e STRIPE_WEBHOOK_SECRET
 const mockEnv = vi.hoisted(() => ({
@@ -87,6 +92,7 @@ const mockEnv = vi.hoisted(() => ({
   TWELVE_DATA_API_KEY: '',
   FMP_API_KEY: '',
   LOCAL_SMOKE_ENV_TOKEN: '',
+  WHATSAPP_ENABLED: false,
 }))
 
 vi.mock('../../src/env', () => ({ env: mockEnv }))
@@ -225,6 +231,7 @@ async function seedVerifiedSessionPhone(): Promise<void> {
 
 beforeEach(async () => {
   webhookAppointmentId = ''
+  mockEnv.WHATSAPP_ENABLED = false
   vi.stubEnv('STRIPE_PAYMENT_CYCLE_TEST_SECRET_KEY', 'sk_test_payment_cycle_fixture')
   vi.stubEnv('STRIPE_PAYMENT_CYCLE_TEST_WEBHOOK_SECRET', 'whsec_payment_cycle_fixture')
   await Promise.all([
@@ -257,6 +264,7 @@ beforeEach(async () => {
   } satisfies PaymentCheckoutResult)
   mockRefund.mockResolvedValue({ providerRefundRef: 're_stub_001', status: 'refunded' })
   mockSendPaymentLinkSms.mockReset().mockResolvedValue(undefined)
+  mockSendWhatsAppMessage.mockReset().mockResolvedValue({ messageSids: ['SM-fixture'] })
 })
 
 afterEach(() => {
@@ -513,6 +521,31 @@ describe('handleWebhook — confirmação de pagamento', () => {
     const callArgs = mockSendSmsConfirmation.mock.calls[0]?.[0] as Record<string, unknown>
     expect(callArgs['tenantSlug']).toBe(TENANT)
     expect(callArgs['paciente']).toBe('Teste Pagamento')
+  })
+
+  it('paid → envia confirmação no WhatsApp uma vez e persiste a confirmação na sessão', async () => {
+    mockEnv.WHATSAPP_ENABLED = true
+    await AppointmentModel.updateOne(
+      { _id: appointmentId },
+      { $set: { proposalChannel: 'whatsapp', proposalSessionId: SESSION_ID, proposalActorKey: 'whatsapp:351900000099' } },
+    )
+    await SessionModel.updateOne(
+      { sessionId: SESSION_ID, tenantSlug: TENANT },
+      { $set: { channel: 'whatsapp', actorKey: 'whatsapp:351900000099' } },
+    )
+    mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
+
+    await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
+
+    expect(mockSendWhatsAppMessage).toHaveBeenCalledOnce()
+    expect(mockSendWhatsAppMessage).toHaveBeenCalledWith(
+      TENANT,
+      '+351900000099',
+      expect.stringContaining('Pagamento confirmado!'),
+    )
+    const session = await SessionModel.findOne({ sessionId: SESSION_ID, tenantSlug: TENANT }).lean()
+    expect(session?.messages.filter((message) => message.paymentConfirmationKey?.startsWith('payment-confirmed:'))).toHaveLength(1)
+    expect((await PaymentModel.findOne({ tenantSlug: TENANT }).lean())?.confirmationNotificationStatus).toBe('sent')
   })
 
   it('paid → idempotente (segunda chamada não muda estado)', async () => {

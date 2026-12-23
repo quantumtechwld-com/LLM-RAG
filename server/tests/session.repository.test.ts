@@ -1,6 +1,12 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { SessionModel } from '../src/models/session.model'
-import { getHistory, appendMessage, getSessionJourney, updateSessionJourney } from '../src/repositories/session.repository'
+import {
+  appendMessage,
+  appendPaymentConfirmationIfAbsent,
+  getHistory,
+  getSessionJourney,
+  updateSessionJourney,
+} from '../src/repositories/session.repository'
 
 const TENANT = 'clinica-demo'
 const SESSION = 'session-abc-123'
@@ -90,6 +96,31 @@ describe('appendMessage', () => {
     const result = await appendMessage(SESSION, TENANT, 'public:clinica-demo:attacker', { role: 'user', content: 'Ataque' })
 
     expect(result).toBe('conflict')
+  })
+})
+
+describe('payment confirmation persistence', () => {
+  it('appends a confirmation once and remains idempotent on retries', async () => {
+    await appendMessage(SESSION, TENANT, ACTOR, { role: 'user', content: 'Pagamento iniciado' })
+
+    await expect(appendPaymentConfirmationIfAbsent({
+      sessionId: SESSION,
+      tenantSlug: TENANT,
+      actorKey: ACTOR,
+      key: 'payment-confirmed:cs_test_1',
+      content: 'Pagamento confirmado!'
+    })).resolves.toBe(true)
+
+    await expect(appendPaymentConfirmationIfAbsent({
+      sessionId: SESSION,
+      tenantSlug: TENANT,
+      actorKey: ACTOR,
+      key: 'payment-confirmed:cs_test_1',
+      content: 'Pagamento confirmado!'
+    })).resolves.toBe(false)
+
+    const history = await getHistory(SESSION, TENANT, ACTOR)
+    expect(history.filter((message) => message.paymentConfirmationKey === 'payment-confirmed:cs_test_1')).toHaveLength(1)
   })
 })
 

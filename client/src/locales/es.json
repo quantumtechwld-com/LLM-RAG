@@ -59,7 +59,12 @@
     "booking_proposal_alter_first": "Cambie la propuesta pendiente antes de iniciar una nueva conversación.",
     "payment_success": "El checkout ha finalizado. Su reserva sigue pendiente hasta que se confirme el pago o caduque.",
     "payment_cancelled": "El checkout ha finalizado. Su reserva sigue pendiente hasta que se confirme el pago o caduque.",
-    "payment_cancel_error": "No se pudo procesar el cierre del checkout. Su reserva sigue pendiente hasta que se confirme el pago o caduque."
+    "payment_cancel_error": "No se pudo procesar el cierre del checkout. Su reserva sigue pendiente hasta que se confirme el pago o caduque.",
+    "payment_pending_verification": "Estamos verificando la confirmación de su pago. Espere unos instantes.",
+    "payment_confirmed": "¡Pago confirmado! Su consulta está programada para",
+    "payment_reconciliation": "Recibimos el pago después de que venciera la reserva. La clínica se pondrá en contacto para regularizar la consulta.",
+    "payment_failed": "No pudimos confirmar el pago. Contacte con la clínica.",
+    "payment_retry": "Verificar de nuevo"
   },
   "admin": {
     "page_title": "Panel de Administración",

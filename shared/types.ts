@@ -281,6 +281,7 @@ export interface Message {
   actor?: string
   messageSid?: string
   audioTranscribed?: boolean
+  paymentConfirmationKey?: string
 }
 
 // ─── API Shapes ────────────────────────────────────────────────────────────────

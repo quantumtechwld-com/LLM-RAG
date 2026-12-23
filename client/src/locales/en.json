@@ -59,7 +59,12 @@
     "booking_proposal_alter_first": "Change the pending proposal before starting a new conversation.",
     "payment_success": "Checkout has ended. Your booking remains pending until payment is confirmed or it expires.",
     "payment_cancelled": "Checkout has ended. Your booking remains pending until payment is confirmed or it expires.",
-    "payment_cancel_error": "We could not process the checkout closure. Your booking remains pending until payment is confirmed or it expires."
+    "payment_cancel_error": "We could not process the checkout closure. Your booking remains pending until payment is confirmed or it expires.",
+    "payment_pending_verification": "We are checking your payment confirmation. Please wait a moment.",
+    "payment_confirmed": "Payment confirmed! Your appointment is scheduled for",
+    "payment_reconciliation": "We received the payment after the reservation expired. The clinic will contact you to resolve the appointment.",
+    "payment_failed": "We could not confirm the payment. Please contact the clinic.",
+    "payment_retry": "Check again"
   },
   "admin": {
     "page_title": "Admin Panel",
