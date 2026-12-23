@@ -244,6 +244,16 @@ describe('separação webhook vs admin routes', () => {
 describe('GET /payments/:tenant/status/:appointmentId', () => {
   const statusUrl = `/payments/${TENANT}/status/appt_status?sessionId=11111111-1111-4111-8111-111111111111`
 
+  it('returns 401 with no-store and no ETag before authentication', async () => {
+    mockGetTenant.mockResolvedValueOnce(ok({ ...makeTenant(), secretHash: 'test-only-hash' }))
+
+    const res = await request(app).get(statusUrl)
+
+    expect(res.status).toBe(401)
+    expect(res.headers['cache-control']).toContain('no-store')
+    expect(res.headers.etag).toBeUndefined()
+  })
+
   it('returns a safe paid status bound to the originating session', async () => {
     mockGetAppointmentById.mockResolvedValueOnce({
       proposalSessionId: '11111111-1111-4111-8111-111111111111',

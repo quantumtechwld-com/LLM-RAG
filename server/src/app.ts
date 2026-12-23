@@ -162,13 +162,14 @@ export function createApp(): express.Application {
     }),
   )
 
-  // Never cache authenticated Admin/Knowledge responses or the Google OAuth callback.
+  // Never cache authenticated Admin/Knowledge/Payment responses or the Google OAuth callback.
   // This must run before authentication and route handlers so error responses receive the
   // same policy as successful JSON responses.
   app.use((req, res, next) => {
     if (
       req.path.startsWith('/admin/') ||
       req.path.startsWith('/knowledge/') ||
+      req.path.startsWith('/payments/') ||
       req.path.startsWith('/integrations/')
     ) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
