@@ -350,6 +350,48 @@ describe('POST /chat/:tenant — SSE streaming', () => {
     expect(response.text).not.toContain('10:15')
     expect(mockChatCreate).not.toHaveBeenCalled()
   })
+
+  it('does not treat an unrelated affirmative as missing booking confirmation', async () => {
+    const sessionId = uuidv4()
+    const now = new Date()
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      consentGiven: true,
+      messages: [{ role: 'assistant', content: 'Quer ver outras datas?' }],
+      journey: { currentStage: 'otp_verified', isPhoneVerified: true, startedAt: now, lastUpdatedAt: now },
+    })
+
+    const response = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'sim' }], sessionId })
+
+    expect(response.status).toBe(200)
+    expect(response.text).not.toContain('Não há uma marcação pendente de confirmação')
+    expect(mockChatCreate).toHaveBeenCalled()
+  })
+
+  it('intercepts an affirmative only after the assistant requested booking confirmation', async () => {
+    const sessionId = uuidv4()
+    const now = new Date()
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      consentGiven: true,
+      messages: [{ role: 'assistant', content: 'Confirma a marcação?' }],
+      journey: { currentStage: 'otp_verified', isPhoneVerified: true, startedAt: now, lastUpdatedAt: now },
+    })
+
+    const response = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'sim' }], sessionId })
+
+    expect(response.status).toBe(200)
+    expect(response.text).toContain('Não há uma marcação pendente de confirmação')
+    expect(mockChatCreate).not.toHaveBeenCalled()
+  })
 })
 
 // BUG-T1-02-RAG-STARVATION — camada determinística: um chunk narrativo que descreva uma

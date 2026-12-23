@@ -105,6 +105,7 @@ export async function recordSessionConsent(input: {
 export interface SessionJourneyState {
   currentStage: SessionJourneyStage
   normalizedPhone?: string
+  patientName?: string
   isPhoneVerified?: boolean
   specialty?: string
   startedAt: Date
@@ -127,6 +128,7 @@ export interface SessionJourneyState {
 export interface UpdateSessionJourneyInput {
   currentStage?: SessionJourneyStage
   normalizedPhone?: string
+  patientName?: string
   isPhoneVerified?: boolean
   specialty?: string
   otpSentAt?: Date
@@ -150,6 +152,7 @@ function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState |
   return {
     currentStage: journey.currentStage,
     ...(journey.normalizedPhone ? { normalizedPhone: journey.normalizedPhone } : {}),
+    ...(journey.patientName ? { patientName: journey.patientName } : {}),
     ...(journey.isPhoneVerified !== undefined ? { isPhoneVerified: journey.isPhoneVerified } : {}),
     ...(journey.specialty ? { specialty: journey.specialty } : {}),
     startedAt: journey.startedAt,
@@ -268,6 +271,9 @@ export async function updateSessionJourney(
 
   if (input.normalizedPhone !== undefined) {
     updatePayload['journey.normalizedPhone'] = normalizePhone(input.normalizedPhone)
+  }
+  if (input.patientName !== undefined) {
+    updatePayload['journey.patientName'] = input.patientName.trim()
   }
   if (input.isPhoneVerified !== undefined) {
     updatePayload['journey.isPhoneVerified'] = input.isPhoneVerified

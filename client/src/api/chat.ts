@@ -126,6 +126,11 @@ function parseBookingProposal(value: unknown): BookingProposal | undefined {
       profissional: summary['profissional'],
       data: summary['data'],
       hora: summary['hora'],
+      ...(typeof summary['unidade'] === 'string' ? { unidade: summary['unidade'] } : {}),
+      ...(typeof summary['morada'] === 'string' ? { morada: summary['morada'] } : {}),
+      ...(typeof summary['especialidade'] === 'string'
+        ? { especialidade: summary['especialidade'] }
+        : {}),
     },
     ...(typeof expiresAt === 'string' ? { expiresAt } : {}),
   }

@@ -39,12 +39,13 @@ function sanitizeToolArguments(args: Record<string, unknown>): Record<string, un
   )
 }
 
-function toolResultCode(result: unknown): string {
+export function toolResultCode(result: unknown): string {
   if (!result || typeof result !== 'object') return 'UNKNOWN'
   const value = result as Record<string, unknown>
   if (typeof value.error === 'string') return value.error
   if (typeof value.code === 'string') return value.code
   if (value.sucesso === true || value.confirmado === true) return 'OK'
+  if (Array.isArray(value.horarios)) return 'OK'
   return 'UNKNOWN'
 }
 
@@ -429,7 +430,7 @@ async function* chunkGenerator(
 
   const accumulator: Record<number, AccumulatedCall> = {}
   const contentParts: string[] = []
-  let suppressedPotentialTemplate = false
+  let emittedContentLength = 0
   let finishReason: string | null = null
   const generationStartedAt = Date.now()
   let firstChunkAt: number | undefined
@@ -444,12 +445,28 @@ async function* chunkGenerator(
     const content = choice.delta.content
     if (content) {
       contentParts.push(content)
-      // Keep ordinary answers streaming, but stop emitting as soon as a template marker begins.
-      // The completed response is replaced by the deterministic safe fallback below.
-      if (!hasReservationTool && !contentParts.join('').includes('[')) {
-        yield { delta: content, done: false }
-      } else if (!hasReservationTool) {
-        suppressedPotentialTemplate = true
+      if (!hasReservationTool) {
+        const fullText = contentParts.join('')
+        if (!containsKnownTemplateMarker(fullText)) {
+          const bracketIndex = fullText.indexOf('[')
+          if (bracketIndex < 0) {
+            yield { delta: content, done: false }
+            emittedContentLength = fullText.length
+          } else {
+            const safePrefix = fullText.slice(0, bracketIndex)
+            const pending = fullText.slice(bracketIndex)
+            const knownPrefix =
+              /^(?:\[(?:especialidade|nome da unidade|morada da unidade)\b)/i.test(pending)
+            if (safePrefix.length > emittedContentLength) {
+              yield { delta: safePrefix.slice(emittedContentLength), done: false }
+              emittedContentLength = safePrefix.length
+            }
+            if (!knownPrefix) {
+              yield { delta: pending, done: false }
+              emittedContentLength = fullText.length
+            }
+          }
+        }
       }
     }
 
@@ -743,13 +760,17 @@ async function* chunkGenerator(
 
   if (
     hasReservationTool ||
-    suppressedPotentialTemplate ||
+    contentParts.length > emittedContentLength ||
     containsKnownTemplateMarker(contentParts.join(''))
   ) {
     const fullText = contentParts.join('')
     const finalText = resolveBookingAwareFinalText(fullText, currentBookingState, detectedLanguage)
     if (finalText) {
-      yield { delta: finalText, done: false }
+      if (hasReservationTool || containsKnownTemplateMarker(fullText)) {
+        yield { delta: finalText, done: false }
+      } else if (fullText.length > emittedContentLength) {
+        yield { delta: fullText.slice(emittedContentLength), done: false }
+      }
     }
   }
 

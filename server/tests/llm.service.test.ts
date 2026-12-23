@@ -10,7 +10,7 @@ vi.mock('openai', () => ({
   })),
 }))
 
-import { streamChat } from '../src/services/llm.service'
+import { streamChat, toolResultCode } from '../src/services/llm.service'
 
 const CONFIG = {
   slug: 'demo',
@@ -148,6 +148,22 @@ describe('streamChat', () => {
       { delta: ' mundo', done: false },
       { delta: '', done: true },
     ])
+  })
+
+  it('streams Markdown links containing square brackets without duplicating them', async () => {
+    mockCreate.mockResolvedValueOnce(makeStream('[Site](https://example.com)', null))
+
+    const result = await streamChat(MESSAGES, '', CONFIG)
+    if (!result.ok) throw new Error('expected ok result')
+    const chunks = await collect(result.value)
+
+    expect(chunks.filter((chunk) => !chunk.done).map((chunk) => chunk.delta).join('')).toBe(
+      '[Site](https://example.com)',
+    )
+  })
+
+  it('classifies a successful availability result as OK', () => {
+    expect(toolResultCode({ horarios: [{ horario: '10:00' }] })).toBe('OK')
   })
 
   it('injects RAG context into system prompt', async () => {
@@ -312,6 +328,7 @@ describe('streamChat — booking confirmation cannot be hallucinated (BUG-FIX 20
         serviceId: 'service-canonical',
         data: '2026-12-24',
         hora: '10:00',
+        paciente: 'Paciente Teste',
       },
     )
     if (!result.ok) throw new Error('expected ok result')
@@ -330,6 +347,7 @@ describe('streamChat — booking confirmation cannot be hallucinated (BUG-FIX 20
         serviceId: 'service-canonical',
         data: '2026-12-24',
         hora: '10:00',
+        paciente: 'Paciente Teste',
       },
     }))
   })

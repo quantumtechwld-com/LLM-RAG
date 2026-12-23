@@ -23,5 +23,11 @@ describe('appointment time normalization', () => {
     expect(extractStrictTimeSelection('às 14h')).toMatchObject({ ok: true, time: '14:00' })
     expect(extractStrictTimeSelection('quanto custa às 10h?')).toBeNull()
     expect(extractStrictTimeSelection('254955')).toBeNull()
+    expect(extractStrictTimeSelection('2026')).toBeNull()
+    expect(extractStrictTimeSelection('1000')).toMatchObject({ ok: true, time: '10:00' })
+    expect(extractStrictTimeSelection('10:15')).toMatchObject({
+      ok: false,
+      code: 'INVALID_TIME_FORMAT',
+    })
   })
 })

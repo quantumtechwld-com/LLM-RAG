@@ -63,6 +63,11 @@ export function extractStrictTimeSelection(
   const raw = value.normalize('NFKC').trim().toLowerCase()
   if (/^\d{6}$/.test(raw) || /\b(?:otp|código|codigo)\b/i.test(raw)) return null
   const candidate = raw.replace(/^(?:às|as|a)\s+/i, '')
-  if (!/^(?:\d{4}|\d{1,2}(?::|\.)\d{1,2}|\d{1,2}h(?:\d{1,2})?)$/i.test(candidate)) return null
+  if (!/^(?:\d{1,2}(?::|\.)\d{1,2}|\d{1,2}h(?:\d{1,2})?)$/i.test(candidate)) {
+    if (!/^\d{4}$/.test(candidate)) return null
+    const hour = Number(candidate.slice(0, 2))
+    const minute = Number(candidate.slice(2))
+    if (hour > 23 || ![0, 30].includes(minute)) return null
+  }
   return normalizeAppointmentTime(candidate)
 }

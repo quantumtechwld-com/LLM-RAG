@@ -141,6 +141,15 @@ function getLastUserMessage(messages: Message[]): Message | undefined {
   return [...messages].reverse().find((message) => message.role === 'user')
 }
 
+function getLastAssistantMessage(messages: Message[]): Message | undefined {
+  return [...messages].reverse().find((message) => message.role === 'assistant')
+}
+
+function assistantRequestedBookingConfirmation(messages: Message[]): boolean {
+  const content = getLastAssistantMessage(messages)?.content ?? ''
+  return /\b(?:confirma|confirmar|confirm|proposta expirou|proposta pendente)\b/i.test(content)
+}
+
 function respondBadRequest(res: Response, message: string): void {
   res.status(400).json({ error: { code: 'BAD_REQUEST', message } })
 }
@@ -647,7 +656,7 @@ router.post(
       actorKey,
       channel: 'web',
     }
-    const pendingProposal = await getCurrentProposal(proposalScope)
+    let pendingProposal = await getCurrentProposal(proposalScope)
     if (pendingProposal && lastUserTurn) {
       const proposalCall = {
         function: 'confirmar_proposta_consulta',
@@ -690,6 +699,7 @@ router.post(
         )
         return
       }
+      if (state === 'invalidated') pendingProposal = null
     }
 
     let forceToolName: string | undefined
@@ -716,6 +726,7 @@ router.post(
         })
         forceToolName = 'reservar_consulta'
         forcedToolArguments = {
+          ...(journey?.patientName ? { paciente: journey.patientName } : {}),
           unitId: journey?.resolvedUnitId,
           specialtyId: journey?.resolvedSpecialtyId,
           professionalId: journey?.resolvedProfessionalId,
@@ -789,7 +800,12 @@ router.post(
       }
     }
 
-    if (!pendingProposal && lastUserTurn && isUnambiguousProposalAffirmation(lastUserTurn)) {
+    if (
+      !pendingProposal &&
+      lastUserTurn &&
+      isUnambiguousProposalAffirmation(lastUserTurn) &&
+      assistantRequestedBookingConfirmation(chatContext.allMessages)
+    ) {
       const journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
       if (journey?.currentStage === 'otp_verified') {
         await writeOperationalFallback(

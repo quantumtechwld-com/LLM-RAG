@@ -28,6 +28,7 @@ export type SessionJourneyStage =
 export interface ISessionJourney {
   currentStage: SessionJourneyStage
   normalizedPhone?: string
+  patientName?: string
   isPhoneVerified?: boolean
   specialty?: string
   startedAt: Date
@@ -79,6 +80,7 @@ const SessionJourneySchema = new Schema<ISessionJourney>(
       enum: ['started', 'otp_pending', 'otp_verified', 'appointment_reserved'],
     },
     normalizedPhone: { type: String },
+    patientName: { type: String },
     isPhoneVerified: { type: Boolean },
     specialty: { type: String },
     startedAt: { type: Date, required: true },

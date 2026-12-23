@@ -64,6 +64,24 @@ export function BookingProposalCard({
               {proposal.resumo.profissional}
             </dd>
           </div>
+          {proposal.resumo.especialidade && (
+            <div>
+              <dt className="text-muted-foreground">Especialidade</dt>
+              <dd className="font-medium">{proposal.resumo.especialidade}</dd>
+            </div>
+          )}
+          {proposal.resumo.unidade && (
+            <div>
+              <dt className="text-muted-foreground">Unidade</dt>
+              <dd className="font-medium">{proposal.resumo.unidade}</dd>
+            </div>
+          )}
+          {proposal.resumo.morada && (
+            <div className="sm:col-span-2">
+              <dt className="text-muted-foreground">Morada</dt>
+              <dd className="font-medium">{proposal.resumo.morada}</dd>
+            </div>
+          )}
           <div className="sm:col-span-2">
             <dt className="text-muted-foreground">{t('chat.booking_datetime')}</dt>
             <dd className="flex items-center gap-1.5 font-medium">

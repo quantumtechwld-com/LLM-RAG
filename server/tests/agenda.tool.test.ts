@@ -1811,6 +1811,11 @@ describe('reservar_consulta — OTP gate (OTP_ENABLED=true)', () => {
         expect(Date.parse(result.proposta.expiresAt)).toBe(
           new Date('2027-01-01T10:10:00.000Z').getTime(),
         )
+        const proposalResult = result as unknown as { mensagem: string }
+        expect(proposalResult.mensagem).toContain('Especialidade: Dermatologia')
+        expect(proposalResult.mensagem).toContain('Unidade: UC Unidade Centro Lisboa')
+        expect(proposalResult.mensagem).toContain('Confirma?')
+        expect(proposalResult.mensagem).not.toContain('Pergunta ao paciente')
         expect(mockCreateAppointment).not.toHaveBeenCalled()
         expect(mockConsumeReturnGrantAndCreateAppointment).not.toHaveBeenCalled()
         expect(mockSendReminder).not.toHaveBeenCalled()

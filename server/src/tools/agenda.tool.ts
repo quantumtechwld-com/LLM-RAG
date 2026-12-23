@@ -101,6 +101,7 @@ async function persistJourneyState(
   input: {
     currentStage?: 'started' | 'otp_pending' | 'otp_verified' | 'appointment_reserved'
     normalizedPhone?: string
+    patientName?: string
     isPhoneVerified?: boolean
     specialty?: string
     otpSentAt?: Date
@@ -1218,7 +1219,17 @@ async function handleReservarConsulta(
       },
       expiresAt: proposal.expiresAt.toISOString(),
     },
-    mensagem: `Proposta de consulta para ${quote.offer.serviceName}, ${quote.offer.professionalName}, em ${effectiveInput.data} às ${effectiveInput.hora}. Ainda não foi criada uma consulta. Pergunta ao paciente se confirma.`,
+    mensagem: [
+      'Confirme os dados da proposta:',
+      `Especialidade: ${quote.offer.specialtyName}`,
+      `Serviço: ${quote.offer.serviceName}`,
+      `Profissional: ${quote.offer.professionalName}`,
+      `Data: ${effectiveInput.data}`,
+      `Hora: ${effectiveInput.hora}`,
+      `Unidade: ${quote.offer.unitName}`,
+      ...(quote.offer.unitAddress ? [`Morada: ${quote.offer.unitAddress}`] : []),
+      'Confirma?',
+    ].join('\\n'),
     instrucao_assistente:
       'A proposta não é uma consulta marcada. Só confirma se o turno literal mais recente do utilizador for uma afirmação inequívoca; nunca aceites dúvida, negação, ressalva ou mudança como confirmação.',
   }
@@ -2124,6 +2135,8 @@ async function handleConsultarMinhasConsultas(
         'Verificação de identidade necessária. Use a ferramenta enviar_otp com o número de telefone do utente antes de prosseguir.',
     }
   }
+
+  await persistJourneyState(call, { patientName: paciente })
 
   // Últimos 30 dias + futuro
   const dateFrom = new Date()
