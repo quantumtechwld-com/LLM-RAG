@@ -54,6 +54,52 @@ class CancelledCalendarEventConflictError extends Error {
   }
 }
 
+const GOOGLE_CALENDAR_EVENTS_URL = 'https://www.googleapis.com/calendar/v3/calendars/primary/events'
+
+type CalendarDeleteDisposition = 'already_deleted' | 'needs_delete'
+
+function isCalendarDeleteTerminal(status: number, eventStatus?: string): boolean {
+  return status === 404 || status === 410 || eventStatus === 'cancelled'
+}
+
+/** Provider-side idempotency check for Calendar deletion. */
+export async function inspectCalendarEventForDeletion(input: {
+  accessToken: string
+  eventId: string
+  timeoutMs: number
+}): Promise<CalendarDeleteDisposition> {
+  const response = await fetch(
+    `${GOOGLE_CALENDAR_EVENTS_URL}/${encodeURIComponent(input.eventId)}`,
+    {
+      headers: { authorization: `Bearer ${input.accessToken}` },
+      signal: AbortSignal.timeout(input.timeoutMs),
+    },
+  )
+  if (isCalendarDeleteTerminal(response.status)) return 'already_deleted'
+  if (!response.ok) throw new Error('Google Calendar event inspection failed')
+  const body = (await response.json()) as { status?: string }
+  return isCalendarDeleteTerminal(response.status, body.status) ? 'already_deleted' : 'needs_delete'
+}
+
+/** Deletes an event while preserving real provider errors for retry/alerting. */
+export async function deleteGoogleCalendarEvent(input: {
+  accessToken: string
+  eventId: string
+  timeoutMs: number
+}): Promise<void> {
+  const response = await fetch(
+    `${GOOGLE_CALENDAR_EVENTS_URL}/${encodeURIComponent(input.eventId)}`,
+    {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${input.accessToken}` },
+      signal: AbortSignal.timeout(input.timeoutMs),
+    },
+  )
+  if (!response.ok && !isCalendarDeleteTerminal(response.status)) {
+    throw new Error('Google Calendar event deletion failed')
+  }
+}
+
 let batchRunning = false
 
 function getLocalParts(
@@ -222,7 +268,7 @@ function getRetryTime(attempts: number, now: Date): Date | undefined {
   return new Date(now.getTime() + delay)
 }
 
-async function sendCalendarEvent(input: {
+export async function sendCalendarEvent(input: {
   accessToken: string
   appointment: CalendarSyncJob
   timezone: string
@@ -239,17 +285,14 @@ async function sendCalendarEvent(input: {
     input.appointment.calendarSync?.operation === 'delete' ||
     input.appointment.calendarSync?.operation === 'move'
   const eventId = input.appointment.calendarSync?.eventId
-  const baseUrl = 'https://www.googleapis.com/calendar/v3/calendars/primary/events'
+  const baseUrl = GOOGLE_CALENDAR_EVENTS_URL
   if (isCancellation) {
     if (!eventId) return undefined
-    const response = await fetch(`${baseUrl}/${encodeURIComponent(eventId)}`, {
-      method: 'DELETE',
-      headers: { authorization: `Bearer ${input.accessToken}` },
-      signal: AbortSignal.timeout(10_000),
+    await deleteGoogleCalendarEvent({
+      accessToken: input.accessToken,
+      eventId,
+      timeoutMs: input.timeoutMs ?? 10_000,
     })
-    if (!response.ok && response.status !== 404) {
-      throw new Error('Google Calendar event deletion failed')
-    }
     return undefined
   }
 
@@ -412,17 +455,16 @@ export async function deleteCalendarEventSynchronously(input: {
   )
   if (!connection) return
   const accessToken = await refreshProfessionalCalendarAccessToken(connection)
-  const response = await fetch(
-    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(input.eventId)}`,
-    {
-      method: 'DELETE',
-      headers: { authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(5_000),
-    },
-  )
-  if (!response.ok && response.status !== 404) {
-    throw new Error('Google Calendar event deletion failed')
-  }
+  await deleteGoogleCalendarEvent({
+    accessToken,
+    eventId: input.eventId,
+    timeoutMs: 5_000,
+  })
+  invalidateCalendarAvailabilityCache({
+    tenantSlug: input.tenantSlug,
+    professionalId: input.professionalId,
+    ...(input.date ? { date: input.date } : {}),
+  })
 }
 
 export async function updateCalendarEventSynchronously(input: {
@@ -737,8 +779,18 @@ async function processConnection(
           )
         } else {
           await markCalendarSyncSucceeded(connection.tenantSlug, appointment._id, eventId)
+          invalidateCalendarAvailabilityCache({
+            tenantSlug: connection.tenantSlug,
+            professionalId: connection.professionalId,
+            date: appointment.date,
+          })
         }
       } catch (error) {
+        invalidateCalendarAvailabilityCache({
+          tenantSlug: connection.tenantSlug,
+          professionalId: connection.professionalId,
+          date: appointment.date,
+        })
         const nextAttemptAt = getRetryTime(appointment.calendarSync?.attempts ?? 1, now)
         await markCalendarSyncFailed({
           tenantSlug: connection.tenantSlug,
