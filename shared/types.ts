@@ -301,6 +301,9 @@ export interface ChatChunk {
       profissional: string
       data: string
       hora: string
+      unidade?: string
+      morada?: string
+      especialidade?: string
     }
     expiresAt?: string
   }

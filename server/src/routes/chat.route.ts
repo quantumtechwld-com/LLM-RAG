@@ -25,7 +25,7 @@ import { getTools } from '../tools/registry'
 import { routeMessage } from '@core/agent-router'
 import { logger } from '../logger'
 import { asyncRoute } from '@core/async-route'
-import type { Message, TenantConfig } from '@shared/types'
+import type { Message, TenantConfig, ToolCall } from '@shared/types'
 import {
   getCurrentProposal,
   invalidateProposal,
@@ -726,6 +726,69 @@ router.post(
       }
     }
 
+    // A complete-turn value that parses as a time but is outside the appointment grid must not
+    // reach the LLM: the model could treat it as a valid slot or invent a refusal reason. Query
+    // availability afresh and return the authoritative current grid instead of replaying a
+    // previously listed slot list.
+    if (timeSelection && !timeSelection.ok && tenantResult.value.tools?.includes('agenda')) {
+      const journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
+      const otpSatisfied = !env.OTP_ENABLED || journey?.isPhoneVerified === true
+      const contextComplete = Boolean(
+        journey?.resolvedUnitId &&
+        journey.resolvedSpecialtyId &&
+        journey.resolvedProfessionalId &&
+        journey.resolvedServiceId &&
+        journey.resolvedDate,
+      )
+      if (
+        otpSatisfied &&
+        contextComplete &&
+        journey?.resolvedDate &&
+        journey.resolvedProfessionalId
+      ) {
+        const agenda = getTools(['agenda']).find((tool) =>
+          tool.functions.some((fn) => fn.name === 'buscar_disponibilidade'),
+        )
+        if (agenda) {
+          const availability = await agenda.handler({
+            function: 'buscar_disponibilidade',
+            arguments: {
+              data: journey.resolvedDate,
+              professionalId: journey.resolvedProfessionalId,
+              forceFresh: true,
+            },
+            tenantSlug,
+            tenantConfig: tenantResult.value,
+            sessionId,
+            actorKey,
+            channel: 'web',
+            ...(lastUserTurn ? { userTurnText: lastUserTurn } : {}),
+          } satisfies ToolCall)
+          const result = availability as {
+            horarios?: Array<{ horario?: string }>
+            mensagem?: string
+          }
+          const horarios = (result.horarios ?? [])
+            .map((slot) => slot.horario)
+            .filter((slot): slot is string => typeof slot === 'string')
+          const response = horarios.length
+            ? `${timeSelection.message} Horários disponíveis para ${journey.resolvedDate}: ${horarios.join(', ')}.`
+            : (result.mensagem ??
+              `${timeSelection.message} Não há horários disponíveis para essa data.`)
+          await writeOperationalFallback(
+            res,
+            sessionId,
+            tenantSlug,
+            actorKey,
+            chatContext.turnMessages,
+            chatContext.ragSources,
+            response,
+          )
+          return
+        }
+      }
+    }
+
     if (!pendingProposal && lastUserTurn && isUnambiguousProposalAffirmation(lastUserTurn)) {
       const journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
       if (journey?.currentStage === 'otp_verified') {
@@ -736,7 +799,7 @@ router.post(
           actorKey,
           chatContext.turnMessages,
           chatContext.ragSources,
-          'Não há uma proposta ativa de marcação neste momento. Indique o horário que pretende e volto a verificar a disponibilidade.',
+          'Não há uma marcação pendente de confirmação. Pode indicar o horário que prefere?',
         )
         return
       }

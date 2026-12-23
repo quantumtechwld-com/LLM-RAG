@@ -6,6 +6,9 @@ export interface BookingProposalSummary {
   profissional: string
   data: string
   hora: string
+  unidade?: string
+  morada?: string
+  especialidade?: string
 }
 
 export interface BookingProposal {

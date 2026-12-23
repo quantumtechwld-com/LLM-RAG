@@ -311,6 +311,45 @@ describe('POST /chat/:tenant — SSE streaming', () => {
       { delta: '!', done: false },
     ])
   })
+
+  it('intercepts an off-grid time and returns a fresh availability grid without calling the LLM', async () => {
+    const sessionId = uuidv4()
+    const actorKey = `public-legacy:${TENANT}:${sessionId}`
+    const now = new Date()
+    await upsertOperationalCatalog(TENANT, clinicaDemoCatalog)
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey,
+      messages: [],
+      consentGiven: true,
+      journey: {
+        currentStage: 'otp_verified',
+        isPhoneVerified: true,
+        startedAt: now,
+        lastUpdatedAt: now,
+        resolvedUnitId: 'uc',
+        resolvedSpecialtyId: 'dermatology',
+        resolvedProfessionalId: 'miguel-azevedo',
+        resolvedServiceId: 'first-consultation',
+        resolvedDate: '2027-01-04',
+      },
+    })
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) return ok(makeTenantConfig({ tools: ['agenda'], timezone: 'Europe/Lisbon' }))
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+
+    const response = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: '10:15' }], sessionId })
+
+    expect(response.status).toBe(200)
+    expect(response.text).toContain('Escolha um horário disponível de 30 em 30 minutos.')
+    expect(response.text).toContain('10:00')
+    expect(response.text).not.toContain('10:15')
+    expect(mockChatCreate).not.toHaveBeenCalled()
+  })
 })
 
 // BUG-T1-02-RAG-STARVATION — camada determinística: um chunk narrativo que descreva uma

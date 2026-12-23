@@ -761,6 +761,7 @@ describe('reservar_consulta', () => {
       data: '2026-07-09',
       hora: '10:00',
       unidade: 'UC Unidade Centro Lisboa',
+      especialidade: 'Dermatologia',
     })
   })
 

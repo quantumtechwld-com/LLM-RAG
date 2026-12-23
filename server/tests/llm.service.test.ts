@@ -22,7 +22,11 @@ const CONFIG = {
 
 const MESSAGES = [{ role: 'user' as const, content: 'Olá!' }]
 
-type ChatChunk = { delta: string; done: boolean }
+type ChatChunk = {
+  delta: string
+  done: boolean
+  proposta?: { resumo?: Record<string, string> }
+}
 
 async function collect(gen: AsyncGenerator<ChatChunk>) {
   const chunks: ChatChunk[] = []
@@ -625,5 +629,82 @@ describe('streamChat — booking confirmation preserves "aviso_consulta_existent
     expect(contentChunks).toEqual([
       { delta: 'Consulta confirmada! ID: appt-clean-1 | Paciente: Ana | Data: 2026-07-06 | Hora: 09:00.', done: false },
     ])
+  })
+
+  it('builds the deterministic confirmation with specialty, unit and address from the tool', async () => {
+    mockCreate.mockResolvedValueOnce(makeToolCallStream('reservar_consulta', '{}'))
+    mockCreate.mockResolvedValueOnce(makeStream('Consulta confirmada!', null))
+
+    const tool = reservationTool(async () => ({
+      sucesso: true,
+      consultaId: 'appt-address-1',
+      mensagem: 'ignored by the deterministic formatter',
+      detalhes: {
+        consultaId: 'appt-address-1',
+        paciente: 'Ana',
+        data: '2026-07-06',
+        hora: '09:00',
+        especialidade: 'Cardiologia',
+        unidade: 'Unidade Central',
+        morada: 'Avenida da República, 45 — Lisboa',
+      },
+    }))
+
+    const result = await streamChat(MESSAGES, '', CONFIG, [tool])
+    if (!result.ok) throw new Error('expected ok result')
+    const chunks = await collect(result.value)
+    const contentChunks = chunks.filter((c) => !c.done)
+
+    expect(contentChunks[0]?.delta).toContain('Especialidade: Cardiologia')
+    expect(contentChunks[0]?.delta).toContain('Unidade: Unidade Central')
+    expect(contentChunks[0]?.delta).toContain('Morada: Avenida da República, 45 — Lisboa')
+  })
+
+  it('returns the exact safe message when the model emits a template marker without a proposal', async () => {
+    mockCreate.mockResolvedValueOnce(
+      makeStream('Especialidade: [Especialidade do Dr. Ricardo Oli]', null),
+    )
+
+    const result = await streamChat(MESSAGES, '', CONFIG)
+    if (!result.ok) throw new Error('expected ok result')
+    const chunks = await collect(result.value)
+
+    expect(chunks.filter((c) => !c.done)).toEqual([
+      { delta: 'Não há uma marcação pendente de confirmação. Pode indicar o horário que prefere?', done: false },
+    ])
+  })
+
+  it('emits the complete deterministic proposal summary in the SSE payload', async () => {
+    mockCreate.mockResolvedValueOnce(makeToolCallStream('reservar_consulta', '{}'))
+    mockCreate.mockResolvedValueOnce(makeStream('Proposta criada.', null))
+
+    const tool = reservationTool(async () => ({
+      sucesso: true,
+      propostaId: 'proposal-1',
+      proposta: {
+        resumo: {
+          servico: 'Primeira consulta',
+          profissional: 'Dr. Ricardo Oli',
+          especialidade: 'Cardiologia',
+          unidade: 'Unidade Central',
+          morada: 'Avenida da República, 45 — Lisboa',
+          data: '2026-07-06',
+          hora: '09:00',
+        },
+        expiresAt: '2026-07-06T10:00:00.000Z',
+      },
+      mensagem: 'A proposta foi criada.',
+    }))
+
+    const result = await streamChat(MESSAGES, '', CONFIG, [tool])
+    if (!result.ok) throw new Error('expected ok result')
+    const chunks = await collect(result.value)
+    const proposalChunk = chunks.find((chunk) => chunk.proposta)
+
+    expect(proposalChunk?.proposta?.resumo).toMatchObject({
+      especialidade: 'Cardiologia',
+      unidade: 'Unidade Central',
+      morada: 'Avenida da República, 45 — Lisboa',
+    })
   })
 })

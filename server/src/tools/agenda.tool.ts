@@ -233,6 +233,7 @@ interface ReservarConsultaInput {
   hora: string
   telefone?: string
   unidade?: string
+  unitAddress?: string
   especialidade?: string
   unitId: string
   specialtyId: string
@@ -566,7 +567,9 @@ function buildReservationResponse(
   existentes: Awaited<ReturnType<typeof getAppointmentsByPhone>>,
   noShowScore: NoShowAssessment,
 ) {
+  const specialtyInfo = input.especialidade ? ` | Especialidade: ${input.especialidade}` : ''
   const unidadeInfo = input.unidade ? ` | Unidade: ${input.unidade}` : ''
+  const addressInfo = input.unitAddress ? ` | Morada: ${input.unitAddress}` : ''
   const base = {
     sucesso: true,
     consultaId,
@@ -575,7 +578,7 @@ function buildReservationResponse(
     // este campo é devolvido verbatim ao utilizador em caso de sucesso, sem passar pela
     // reformulação do LLM. Nunca incluir aqui instruções dirigidas ao LLM (isso pertence a
     // `instrucao_assistente`, que o LLM lê no JSON da tool mas que nunca é mostrado ao utilizador).
-    mensagem: `Consulta confirmada! ID: ${consultaId} | Paciente: ${input.paciente} | Data: ${input.data} | Hora: ${input.hora}${unidadeInfo}.`,
+    mensagem: `Consulta confirmada! ID: ${consultaId} | Paciente: ${input.paciente} | Data: ${input.data} | Hora: ${input.hora}${specialtyInfo}${unidadeInfo}${addressInfo}.`,
     // `detalhes` expõe os mesmos dados de `mensagem` de forma estruturada — permite que
     // `llm.service.ts` (resolveBookingAwareFinalText) construa a confirmação no idioma
     // detetado da conversa em vez de forçar sempre o texto em português (2026-07-24: sem isto,
@@ -587,6 +590,8 @@ function buildReservationResponse(
       data: input.data,
       hora: input.hora,
       ...(input.unidade ? { unidade: input.unidade } : {}),
+      ...(input.especialidade ? { especialidade: input.especialidade } : {}),
+      ...(input.unitAddress ? { morada: input.unitAddress } : {}),
     },
     instrucao_assistente: `Mostra sempre o ID da consulta (${consultaId}) de forma clara ao paciente — ele precisa deste ID para cancelar a marcação mais tarde.`,
     ...(existentes.length > 0
@@ -676,7 +681,7 @@ async function handleBuscarDisponibilidade(
       professionalId,
       date: data,
       timezone: call.tenantConfig?.timezone ?? '',
-      useCache: true,
+      useCache: args['forceFresh'] !== true,
     })
   } catch (error) {
     if (error instanceof CalendarAvailabilityError) {
@@ -1367,6 +1372,9 @@ async function handleConfirmarPropostaConsulta(
             hora: proposal.hora,
             ...(proposal.telefone ? { telefone: proposal.telefone } : {}),
             ...(quoteResult.offer.unitName ? { unidade: quoteResult.offer.unitName } : {}),
+            ...(quoteResult.offer.unitAddress
+              ? { unitAddress: quoteResult.offer.unitAddress }
+              : {}),
             especialidade: quoteResult.offer.specialtyName,
             unitId: proposal.unitId,
             specialtyId: proposal.specialtyId,

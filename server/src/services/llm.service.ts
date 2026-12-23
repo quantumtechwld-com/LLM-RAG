@@ -273,6 +273,8 @@ interface BookingDetails {
   data: string
   hora: string
   unidade?: string
+  especialidade?: string
+  morada?: string
 }
 
 interface BookingWarnings {
@@ -292,10 +294,14 @@ interface BookingWarnings {
 function formatBookingConfirmation(details: BookingDetails, lang: DetectedLanguage): string {
   if (lang === 'en') {
     const unidadeInfo = details.unidade ? ` | Unit: ${details.unidade}` : ''
-    return `Appointment confirmed! ID: ${details.consultaId} | Patient: ${details.paciente} | Date: ${details.data} | Time: ${details.hora}${unidadeInfo}.`
+    const specialtyInfo = details.especialidade ? ` | Specialty: ${details.especialidade}` : ''
+    const addressInfo = details.morada ? ` | Address: ${details.morada}` : ''
+    return `Appointment confirmed! ID: ${details.consultaId} | Patient: ${details.paciente} | Date: ${details.data} | Time: ${details.hora}${specialtyInfo}${unidadeInfo}${addressInfo}.`
   }
+  const specialtyInfo = details.especialidade ? ` | Especialidade: ${details.especialidade}` : ''
   const unidadeInfo = details.unidade ? ` | Unidade: ${details.unidade}` : ''
-  return `Consulta confirmada! ID: ${details.consultaId} | Paciente: ${details.paciente} | Data: ${details.data} | Hora: ${details.hora}${unidadeInfo}.`
+  const addressInfo = details.morada ? ` | Morada: ${details.morada}` : ''
+  return `Consulta confirmada! ID: ${details.consultaId} | Paciente: ${details.paciente} | Data: ${details.data} | Hora: ${details.hora}${specialtyInfo}${unidadeInfo}${addressInfo}.`
 }
 
 /**
@@ -393,7 +399,7 @@ function resolveBookingAwareFinalText(
       : 'Não foi possível confirmar a marcação. Por favor, tente novamente ou repita o pedido ao utilizador.'
   }
   if (containsKnownTemplateMarker(llmText)) {
-    return 'Não há uma proposta ativa de marcação neste momento. Indique o horário que pretende e volto a verificar a disponibilidade.'
+    return 'Não há uma marcação pendente de confirmação. Pode indicar o horário que prefere?'
   }
   return llmText
 }
@@ -423,6 +429,7 @@ async function* chunkGenerator(
 
   const accumulator: Record<number, AccumulatedCall> = {}
   const contentParts: string[] = []
+  let suppressedPotentialTemplate = false
   let finishReason: string | null = null
   const generationStartedAt = Date.now()
   let firstChunkAt: number | undefined
@@ -437,8 +444,12 @@ async function* chunkGenerator(
     const content = choice.delta.content
     if (content) {
       contentParts.push(content)
-      if (!hasReservationTool) {
+      // Keep ordinary answers streaming, but stop emitting as soon as a template marker begins.
+      // The completed response is replaced by the deterministic safe fallback below.
+      if (!hasReservationTool && !contentParts.join('').includes('[')) {
         yield { delta: content, done: false }
+      } else if (!hasReservationTool) {
+        suppressedPotentialTemplate = true
       }
     }
 
@@ -589,6 +600,9 @@ async function* chunkGenerator(
               profissional?: string
               data?: string
               hora?: string
+              unidade?: string
+              morada?: string
+              especialidade?: string
             }
             expiresAt?: string
           }
@@ -619,6 +633,11 @@ async function* chunkGenerator(
                 profissional: r.proposta.resumo.profissional,
                 data: r.proposta.resumo.data,
                 hora: r.proposta.resumo.hora,
+                ...(r.proposta.resumo.unidade ? { unidade: r.proposta.resumo.unidade } : {}),
+                ...(r.proposta.resumo.morada ? { morada: r.proposta.resumo.morada } : {}),
+                ...(r.proposta.resumo.especialidade
+                  ? { especialidade: r.proposta.resumo.especialidade }
+                  : {}),
               },
               ...(typeof r.proposta.expiresAt === 'string'
                 ? { expiresAt: r.proposta.expiresAt }
@@ -722,7 +741,11 @@ async function* chunkGenerator(
     return
   }
 
-  if (hasReservationTool) {
+  if (
+    hasReservationTool ||
+    suppressedPotentialTemplate ||
+    containsKnownTemplateMarker(contentParts.join(''))
+  ) {
     const fullText = contentParts.join('')
     const finalText = resolveBookingAwareFinalText(fullText, currentBookingState, detectedLanguage)
     if (finalText) {
