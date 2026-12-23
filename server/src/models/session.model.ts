@@ -1,4 +1,5 @@
 import { Schema, model, type Document } from 'mongoose'
+import type { PendingAppointmentTime } from '@shared/types'
 
 interface IMessage {
   role: 'user' | 'assistant' | 'system'
@@ -25,7 +26,7 @@ export type SessionJourneyStage =
   | 'otp_verified'
   | 'appointment_reserved'
 
-export interface ISessionJourney {
+export interface ISessionJourney extends PendingAppointmentTime {
   currentStage: SessionJourneyStage
   normalizedPhone?: string
   patientName?: string
@@ -100,6 +101,10 @@ const SessionJourneySchema = new Schema<ISessionJourney>(
     pendingCatalogIntentUpdatedAt: { type: Date },
     resolvedDate: { type: String },
     resolvedTime: { type: String },
+    pendingTime: { type: String },
+    pendingTimeDate: { type: String },
+    pendingTimeExpiresAt: { type: Date },
+    pendingTimeAttempts: { type: Number, min: 0, max: 3 },
   },
   { _id: false },
 )

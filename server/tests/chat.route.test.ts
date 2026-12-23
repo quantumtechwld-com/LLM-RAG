@@ -91,6 +91,24 @@ function makeStream(...tokens: string[]) {
   }
 }
 
+function makeToolCallStream(toolName: string, argumentsStr: string) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield {
+        choices: [
+          {
+            delta: {
+              tool_calls: [{ index: 0, id: 'call-route-test', function: { name: toolName, arguments: argumentsStr } }],
+            },
+            finish_reason: null,
+          },
+        ],
+      }
+      yield { choices: [{ delta: {}, finish_reason: 'tool_calls' }] }
+    },
+  }
+}
+
 function parseSseBody(text: string): Array<{ delta: string; done: boolean }> {
   return text
     .split('\n\n')
@@ -385,6 +403,92 @@ describe('POST /chat/:tenant — SSE streaming', () => {
     expect(response.status).toBe(200)
     const session = await SessionModel.findOne({ sessionId, tenantSlug: TENANT })
     expect(session?.journey?.resolvedTime).toBe('16:00')
+  })
+
+  it('keeps a selected time while asking for the missing service, then reserves it once the service is supplied', async () => {
+    const sessionId = uuidv4()
+    const now = new Date()
+    await upsertOperationalCatalog(TENANT, {
+      units: [{ id: 'uc', name: 'Unidade Central', active: true }],
+      specialties: [{ id: 'cardiology', name: 'Cardiologia', active: true }],
+      professionals: [
+        {
+          id: 'ricardo-oli',
+          name: 'Dr. Ricardo Oli',
+          specialtyId: 'cardiology',
+          unitIds: ['uc'],
+          active: true,
+        },
+      ],
+      services: [
+        { id: 'first-consultation', name: 'Primeira Consulta', active: true },
+        { id: 'follow-up', name: 'Consulta de Retorno', active: true },
+      ],
+      offers: [
+        {
+          id: 'ricardo-first',
+          unitId: 'uc',
+          specialtyId: 'cardiology',
+          professionalId: 'ricardo-oli',
+          serviceId: 'first-consultation',
+          priceCents: 9000,
+          eligibilityRequired: false,
+          returnEligibilityRole: 'none',
+          active: true,
+        },
+        {
+          id: 'ricardo-follow-up',
+          unitId: 'uc',
+          specialtyId: 'cardiology',
+          professionalId: 'ricardo-oli',
+          serviceId: 'follow-up',
+          priceCents: 0,
+          eligibilityRequired: false,
+          returnEligibilityRole: 'none',
+          active: true,
+        },
+      ],
+      insuranceCoverages: [],
+    })
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      consentGiven: true,
+      journey: {
+        currentStage: 'otp_verified',
+        isPhoneVerified: true,
+        patientName: 'Paciente Teste',
+        startedAt: now,
+        lastUpdatedAt: now,
+        pendingProfessionalId: 'ricardo-oli',
+        resolvedDate: '2027-01-04',
+      },
+    })
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) return ok(makeTenantConfig({ tools: ['agenda'], timezone: 'Europe/Lisbon' }))
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+
+    const first = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: '16:00' }], sessionId })
+
+    expect(first.status).toBe(200)
+    expect(first.text).toContain('Qual serviço')
+    expect((await SessionModel.findOne({ sessionId }))?.journey?.pendingTime).toBe('16:00')
+
+    mockChatCreate
+      .mockResolvedValueOnce(makeToolCallStream('reservar_consulta', '{}'))
+      .mockResolvedValueOnce(makeStream('Proposta criada.'))
+
+    const second = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'primeira consulta' }], sessionId })
+
+    expect(second.status).toBe(200)
+    expect((await SessionModel.findOne({ sessionId }))?.journey?.pendingTime).toBeUndefined()
+    expect(await AppointmentProposalModel.countDocuments({ sessionId, tenantSlug: TENANT })).toBe(1)
   })
 
   it('does not treat an unrelated affirmative as missing booking confirmation', async () => {

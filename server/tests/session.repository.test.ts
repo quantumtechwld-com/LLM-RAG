@@ -6,6 +6,7 @@ import {
   getHistory,
   getSessionJourney,
   updateSessionJourney,
+  claimPendingAppointmentTime,
 } from '../src/repositories/session.repository'
 
 const TENANT = 'clinica-demo'
@@ -172,5 +173,54 @@ describe('session journey', () => {
     })
 
     expect(result).toBe('conflict')
+  })
+
+  it('claims pendingTime once and rejects an expired or second claim', async () => {
+    const expiresAt = new Date(Date.now() + 60_000)
+    await updateSessionJourney(SESSION, TENANT, ACTOR, {
+      currentStage: 'otp_verified',
+      pendingTime: '16:00',
+      pendingTimeDate: '2026-12-24',
+      pendingTimeExpiresAt: expiresAt,
+      pendingTimeAttempts: 1,
+    })
+
+    await expect(
+      claimPendingAppointmentTime({
+        sessionId: SESSION,
+        tenantSlug: TENANT,
+        actorKey: ACTOR,
+        time: '16:00',
+        date: '2026-12-24',
+      }),
+    ).resolves.toBe(true)
+    await expect(
+      claimPendingAppointmentTime({
+        sessionId: SESSION,
+        tenantSlug: TENANT,
+        actorKey: ACTOR,
+        time: '16:00',
+        date: '2026-12-24',
+      }),
+    ).resolves.toBe(false)
+    expect((await getSessionJourney(SESSION, TENANT))?.pendingTime).toBeUndefined()
+  })
+
+  it('does not claim a pendingTime after its ten-minute lease expires', async () => {
+    await updateSessionJourney(SESSION, TENANT, ACTOR, {
+      currentStage: 'otp_verified',
+      pendingTime: '16:00',
+      pendingTimeDate: '2026-12-24',
+      pendingTimeExpiresAt: new Date(Date.now() - 1),
+    })
+    await expect(
+      claimPendingAppointmentTime({
+        sessionId: SESSION,
+        tenantSlug: TENANT,
+        actorKey: ACTOR,
+        time: '16:00',
+        date: '2026-12-24',
+      }),
+    ).resolves.toBe(false)
   })
 })

@@ -291,6 +291,14 @@ export interface ChatRequest {
   sessionId?: string
 }
 
+/** Short-lived scheduling selection kept while the server asks for a missing catalog field. */
+export interface PendingAppointmentTime {
+  pendingTime?: string
+  pendingTimeDate?: string
+  pendingTimeExpiresAt?: Date
+  pendingTimeAttempts?: number
+}
+
 export interface ChatChunk {
   delta: string
   done: boolean

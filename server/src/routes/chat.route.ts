@@ -20,6 +20,7 @@ import {
   recordSessionConsent,
   getSessionJourney,
   updateSessionJourney,
+  claimPendingAppointmentTime,
 } from '@repositories/session.repository'
 import { getTools } from '../tools/registry'
 import { routeMessage } from '@core/agent-router'
@@ -147,7 +148,18 @@ function getLastAssistantMessage(messages: Message[]): Message | undefined {
 
 function assistantRequestedBookingConfirmation(messages: Message[]): boolean {
   const content = getLastAssistantMessage(messages)?.content ?? ''
-  return /\b(?:confirma|confirmar|confirm|proposta expirou|proposta pendente)\b/i.test(content)
+  return /(?:confirma(?:r)?\s+(?:a\s+)?marca[cç][aã]o|confirma(?:r)?\s+proposta|proposta\s+(?:expirou|pendente|foi invalidada))/i.test(
+    content,
+  )
+}
+
+function assistantRequestedCatalogInput(messages: Message[]): boolean {
+  const content = getLastAssistantMessage(messages)?.content ?? ''
+  return /qual servi[cç]o|em que unidade|qual unidade/i.test(content)
+}
+
+function isClarificationQuestion(text: string): boolean {
+  return /\bpor\s+qu[eê]\b|\bporque\b|\bcomo\b|\bquais?\s+hor[aá]rios?\b/i.test(text)
 }
 
 function assistantRepeatedProposalGuard(messages: Message[]): boolean {
@@ -274,6 +286,14 @@ export async function capturePendingCatalogIntent(
     ...(hasNewProfessional && !intent.specialtyId ? { pendingSpecialtyId: null } : {}),
     ...(hasNewProfessional && !intent.unitId ? { pendingUnitId: null } : {}),
     ...(hasNewProfessional && !intent.serviceId ? { pendingServiceId: null } : {}),
+    ...(hasNewProfessional
+      ? {
+          pendingTime: null,
+          pendingTimeDate: null,
+          pendingTimeExpiresAt: null,
+          pendingTimeAttempts: null,
+        }
+      : {}),
     ...(hasNewProfessional
       ? {
           resolvedProfessionalId: null,
@@ -778,6 +798,24 @@ router.post(
         resolvedServiceId: resolvedAfterIntent.journey.resolvedServiceId!,
       })
     }
+    let journeyAfterPendingTime = await getSessionJourney(sessionId, tenantSlug, actorKey)
+    if (journeyAfterPendingTime?.pendingTimeExpiresAt) {
+      if (journeyAfterPendingTime.pendingTimeExpiresAt.getTime() <= Date.now()) {
+        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+          pendingTime: null,
+          pendingTimeDate: null,
+          pendingTimeExpiresAt: null,
+          pendingTimeAttempts: null,
+        })
+        journeyAfterPendingTime = {
+          ...journeyAfterPendingTime,
+          pendingTime: null,
+          pendingTimeDate: null,
+          pendingTimeExpiresAt: null,
+          pendingTimeAttempts: null,
+        }
+      }
+    }
     const journeyForLog =
       resolvedAfterIntent?.kind === 'ready' ? resolvedAfterIntent.journey : journeyAfterIntent
     if (journeyForLog) {
@@ -795,6 +833,7 @@ router.post(
           hasResolvedService: Boolean(journeyForLog.resolvedServiceId),
           hasResolvedDate: Boolean(journeyForLog.resolvedDate),
           hasResolvedTime: Boolean(journeyForLog.resolvedTime),
+          hasPendingTime: Boolean(journeyForLog.pendingTime),
         },
         'Session journey field presence',
       )
@@ -876,6 +915,21 @@ router.post(
       timeJourney = { ...timeJourney, resolvedTime: null }
     }
     const selectedTime = timeSelection?.ok ? timeSelection.time : undefined
+    if (selectedTime && timeJourney?.pendingTime) {
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+        pendingTime: null,
+        pendingTimeDate: null,
+        pendingTimeExpiresAt: null,
+        pendingTimeAttempts: null,
+      })
+      timeJourney = {
+        ...timeJourney,
+        pendingTime: null,
+        pendingTimeDate: null,
+        pendingTimeExpiresAt: null,
+        pendingTimeAttempts: null,
+      }
+    }
     if (selectedTime) {
       const pendingCatalog = timeJourney ? await getOperationalCatalog(tenantSlug) : null
       const pendingResolution =
@@ -883,6 +937,18 @@ router.post(
           ? resolvePendingBookingContext(pendingCatalog, timeJourney)
           : null
       if (pendingResolution?.kind === 'needs-input') {
+        const pendingDate = timeJourney?.resolvedDate
+        if (
+          (timeJourney?.resolvedProfessionalId || timeJourney?.pendingProfessionalId) &&
+          pendingDate
+        ) {
+          await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+            pendingTime: selectedTime,
+            pendingTimeDate: pendingDate,
+            pendingTimeExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+            pendingTimeAttempts: 0,
+          })
+        }
         await writeOperationalFallback(
           res,
           sessionId,
@@ -928,6 +994,128 @@ router.post(
           serviceId: journey?.resolvedServiceId,
           data: journey?.resolvedDate,
           hora: selectedTime,
+        }
+      }
+    }
+
+    // A previous turn may have selected a time while the server was still asking for a
+    // service/unit. Reuse it only after the missing catalog field is now resolved, and claim
+    // it atomically before forcing the reservation tool.
+    if (!selectedTime && !pendingProposal && journeyAfterPendingTime?.pendingTime) {
+      const pendingDate = journeyAfterPendingTime.pendingTimeDate
+      const pendingTime = journeyAfterPendingTime.pendingTime
+      const currentDateReference = extractDateReference(lastUserTurn)
+      const currentDate = currentDateReference
+        ? calcularDataFn(currentDateReference, tenantResult.value.timezone).data
+        : journeyAfterPendingTime.resolvedDate
+      if (currentDateReference && currentDate !== pendingDate) {
+        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+          pendingTime: null,
+          pendingTimeDate: null,
+          pendingTimeExpiresAt: null,
+          pendingTimeAttempts: null,
+        })
+        journeyAfterPendingTime = {
+          ...journeyAfterPendingTime,
+          pendingTime: null,
+          pendingTimeDate: null,
+          pendingTimeExpiresAt: null,
+          pendingTimeAttempts: null,
+        }
+      } else {
+        const pendingCatalog = await getOperationalCatalog(tenantSlug)
+        const pendingResolution =
+          pendingCatalog && journeyAfterPendingTime
+            ? resolvePendingBookingContext(pendingCatalog, journeyAfterPendingTime)
+            : null
+        if (pendingResolution?.kind === 'ready') {
+          await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+            resolvedProfessionalId: pendingResolution.journey.resolvedProfessionalId!,
+            resolvedSpecialtyId: pendingResolution.journey.resolvedSpecialtyId!,
+            resolvedUnitId: pendingResolution.journey.resolvedUnitId!,
+            resolvedServiceId: pendingResolution.journey.resolvedServiceId!,
+          })
+          const resolvedJourney = pendingResolution.journey
+          const otpSatisfied = !env.OTP_ENABLED || resolvedJourney.isPhoneVerified === true
+          const contextComplete = Boolean(
+            resolvedJourney.patientName &&
+            resolvedJourney.resolvedUnitId &&
+            resolvedJourney.resolvedSpecialtyId &&
+            resolvedJourney.resolvedProfessionalId &&
+            resolvedJourney.resolvedServiceId &&
+            pendingDate,
+          )
+          if (contextComplete && otpSatisfied && pendingTime) {
+            const claimed = await claimPendingAppointmentTime({
+              sessionId,
+              tenantSlug,
+              actorKey,
+              time: pendingTime,
+              date: pendingDate!,
+            })
+            if (claimed) {
+              forceToolName = 'reservar_consulta'
+              forcedToolArguments = {
+                paciente: resolvedJourney.patientName,
+                unitId: resolvedJourney.resolvedUnitId,
+                specialtyId: resolvedJourney.resolvedSpecialtyId,
+                professionalId: resolvedJourney.resolvedProfessionalId,
+                serviceId: resolvedJourney.resolvedServiceId,
+                data: pendingDate,
+                hora: pendingTime,
+              }
+            }
+          }
+        } else if (
+          pendingResolution?.kind === 'needs-input' &&
+          lastUserTurn &&
+          assistantRequestedCatalogInput(chatContext.allMessages) &&
+          !isClarificationQuestion(lastUserTurn)
+        ) {
+          const attempts = (journeyAfterPendingTime.pendingTimeAttempts ?? 0) + 1
+          if (attempts >= 3) {
+            await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+              pendingTime: null,
+              pendingTimeDate: null,
+              pendingTimeExpiresAt: null,
+              pendingTimeAttempts: null,
+            })
+            await writeOperationalFallback(
+              res,
+              sessionId,
+              tenantSlug,
+              actorKey,
+              chatContext.turnMessages,
+              chatContext.ragSources,
+              'Não consegui identificar essa opção. Posso encaminhar o pedido para a clínica.',
+            )
+            return
+          }
+          await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+            pendingTimeAttempts: attempts,
+          })
+          await writeOperationalFallback(
+            res,
+            sessionId,
+            tenantSlug,
+            actorKey,
+            chatContext.turnMessages,
+            chatContext.ragSources,
+            pendingResolution.message,
+          )
+          return
+        } else if (
+          lastUserTurn &&
+          !isClarificationQuestion(lastUserTurn) &&
+          !extractDateReference(lastUserTurn) &&
+          !extractNaturalTimeSelection(lastUserTurn)
+        ) {
+          await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+            pendingTime: null,
+            pendingTimeDate: null,
+            pendingTimeExpiresAt: null,
+            pendingTimeAttempts: null,
+          })
         }
       }
     }
@@ -1040,18 +1228,16 @@ router.post(
           hora: journey.resolvedTime,
         }
       } else {
-        if (journey?.currentStage === 'otp_verified') {
-          await writeOperationalFallback(
-            res,
-            sessionId,
-            tenantSlug,
-            actorKey,
-            chatContext.turnMessages,
-            chatContext.ragSources,
-            'Não há uma marcação pendente de confirmação. Pode indicar o horário que prefere?',
-          )
-          return
-        }
+        await writeOperationalFallback(
+          res,
+          sessionId,
+          tenantSlug,
+          actorKey,
+          chatContext.turnMessages,
+          chatContext.ragSources,
+          'Não há uma marcação pendente de confirmação. Pode indicar o horário que prefere?',
+        )
+        return
       }
     }
 

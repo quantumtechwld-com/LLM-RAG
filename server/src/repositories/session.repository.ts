@@ -124,6 +124,10 @@ export interface SessionJourneyState {
   pendingCatalogIntentUpdatedAt?: Date | null
   resolvedDate?: string | null
   resolvedTime?: string | null
+  pendingTime?: string | null
+  pendingTimeDate?: string | null
+  pendingTimeExpiresAt?: Date | null
+  pendingTimeAttempts?: number | null
 }
 
 export interface UpdateSessionJourneyInput {
@@ -146,6 +150,10 @@ export interface UpdateSessionJourneyInput {
   pendingCatalogIntentUpdatedAt?: Date | null
   resolvedDate?: string | null
   resolvedTime?: string | null
+  pendingTime?: string | null
+  pendingTimeDate?: string | null
+  pendingTimeExpiresAt?: Date | null
+  pendingTimeAttempts?: number | null
 }
 
 function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState | null {
@@ -181,6 +189,12 @@ function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState |
       : {}),
     ...(journey.resolvedDate ? { resolvedDate: journey.resolvedDate } : {}),
     ...(journey.resolvedTime ? { resolvedTime: journey.resolvedTime } : {}),
+    ...(journey.pendingTime ? { pendingTime: journey.pendingTime } : {}),
+    ...(journey.pendingTimeDate ? { pendingTimeDate: journey.pendingTimeDate } : {}),
+    ...(journey.pendingTimeExpiresAt ? { pendingTimeExpiresAt: journey.pendingTimeExpiresAt } : {}),
+    ...(journey.pendingTimeAttempts !== undefined
+      ? { pendingTimeAttempts: journey.pendingTimeAttempts }
+      : {}),
   }
 }
 
@@ -306,6 +320,10 @@ export async function updateSessionJourney(
     'pendingCatalogIntentUpdatedAt',
     'resolvedDate',
     'resolvedTime',
+    'pendingTime',
+    'pendingTimeDate',
+    'pendingTimeExpiresAt',
+    'pendingTimeAttempts',
   ] as const) {
     const value = input[field]
     if (value === null) unsetPayload[`journey.${field}`] = 1
@@ -328,6 +346,37 @@ export async function updateSessionJourney(
   ).exec()
 
   return existing ? 'updated' : 'created'
+}
+
+/** Atomically claims a short-lived time selection so two rapid turns cannot reserve it twice. */
+export async function claimPendingAppointmentTime(input: {
+  sessionId: string
+  tenantSlug: string
+  actorKey?: string
+  time: string
+  date: string
+  now?: Date
+}): Promise<boolean> {
+  const now = input.now ?? new Date()
+  const filter: QueryFilter<ISession> = {
+    sessionId: input.sessionId,
+    tenantSlug: input.tenantSlug,
+    'journey.pendingTime': input.time,
+    'journey.pendingTimeDate': input.date,
+    'journey.pendingTimeExpiresAt': { $gt: now },
+  }
+  if (input.actorKey) filter.actorKey = input.actorKey
+
+  const result = await SessionModel.updateOne(filter, {
+    $unset: {
+      'journey.pendingTime': 1,
+      'journey.pendingTimeDate': 1,
+      'journey.pendingTimeExpiresAt': 1,
+      'journey.pendingTimeAttempts': 1,
+    },
+    $set: { 'journey.lastUpdatedAt': now },
+  }).exec()
+  return result.modifiedCount === 1
 }
 
 export async function appendMessage(

@@ -118,6 +118,10 @@ async function persistJourneyState(
     pendingCatalogIntentUpdatedAt?: Date | null
     resolvedDate?: string | null
     resolvedTime?: string | null
+    pendingTime?: string | null
+    pendingTimeDate?: string | null
+    pendingTimeExpiresAt?: Date | null
+    pendingTimeAttempts?: number | null
   },
 ): Promise<void> {
   if (!call.sessionId) return
@@ -551,6 +555,10 @@ async function persistReservedJourney(
     pendingCatalogIntentUpdatedAt: null,
     resolvedDate: null,
     resolvedTime: null,
+    pendingTime: null,
+    pendingTimeDate: null,
+    pendingTimeExpiresAt: null,
+    pendingTimeAttempts: null,
   })
 }
 
@@ -563,6 +571,10 @@ async function clearPendingCatalogIntent(call: ToolCall): Promise<void> {
     pendingCatalogIntentUpdatedAt: null,
     resolvedDate: null,
     resolvedTime: null,
+    pendingTime: null,
+    pendingTimeDate: null,
+    pendingTimeExpiresAt: null,
+    pendingTimeAttempts: null,
   })
 }
 
