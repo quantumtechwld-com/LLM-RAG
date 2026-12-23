@@ -116,6 +116,10 @@ export interface SessionJourneyState {
   resolvedSpecialtyId?: string | null
   resolvedProfessionalId?: string | null
   resolvedServiceId?: string | null
+  pendingProfessionalId?: string | null
+  pendingSpecialtyId?: string | null
+  pendingUnitId?: string | null
+  pendingCatalogIntentUpdatedAt?: Date | null
 }
 
 export interface UpdateSessionJourneyInput {
@@ -130,6 +134,10 @@ export interface UpdateSessionJourneyInput {
   resolvedSpecialtyId?: string | null
   resolvedProfessionalId?: string | null
   resolvedServiceId?: string | null
+  pendingProfessionalId?: string | null
+  pendingSpecialtyId?: string | null
+  pendingUnitId?: string | null
+  pendingCatalogIntentUpdatedAt?: Date | null
 }
 
 function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState | null {
@@ -153,6 +161,14 @@ function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState |
       ? { resolvedProfessionalId: journey.resolvedProfessionalId }
       : {}),
     ...(journey.resolvedServiceId ? { resolvedServiceId: journey.resolvedServiceId } : {}),
+    ...(journey.pendingProfessionalId
+      ? { pendingProfessionalId: journey.pendingProfessionalId }
+      : {}),
+    ...(journey.pendingSpecialtyId ? { pendingSpecialtyId: journey.pendingSpecialtyId } : {}),
+    ...(journey.pendingUnitId ? { pendingUnitId: journey.pendingUnitId } : {}),
+    ...(journey.pendingCatalogIntentUpdatedAt
+      ? { pendingCatalogIntentUpdatedAt: journey.pendingCatalogIntentUpdatedAt }
+      : {}),
   }
 }
 
@@ -268,6 +284,10 @@ export async function updateSessionJourney(
     'resolvedSpecialtyId',
     'resolvedProfessionalId',
     'resolvedServiceId',
+    'pendingProfessionalId',
+    'pendingSpecialtyId',
+    'pendingUnitId',
+    'pendingCatalogIntentUpdatedAt',
   ] as const) {
     const value = input[field]
     if (value === null) unsetPayload[`journey.${field}`] = 1

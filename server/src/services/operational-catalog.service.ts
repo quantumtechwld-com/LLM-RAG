@@ -7,6 +7,7 @@ import {
   setOperationalOfferActive,
   updateOperationalOffer,
   type OperationalOfferUpdate,
+  type OperationalCatalog,
 } from '@repositories/operational-catalog.repository'
 import { cancelWaitlistEntriesForOffer } from '@repositories/waitlist.repository'
 import { isReferenced, resolveCatalogCandidates } from '@utils/catalog-text-matcher'
@@ -18,6 +19,30 @@ export interface ActiveOffer extends ICatalogOffer {
   specialtyName: string
   professionalName: string
   serviceName: string
+}
+
+export interface ExplicitCatalogIntent {
+  professionalId?: string
+  specialtyId?: string
+  unitId?: string
+}
+
+/** Extract only unambiguous entities explicitly mentioned in one user turn. */
+export function extractExplicitCatalogIntent(
+  catalog: OperationalCatalog,
+  message: string,
+): ExplicitCatalogIntent {
+  const professional = resolveCatalogCandidates(catalog.professionals, message, {
+    inputType: 'message',
+  })
+  const specialty = resolveCatalogCandidates(catalog.specialties, message, { inputType: 'message' })
+  const unit = resolveCatalogCandidates(catalog.units, message, { inputType: 'message' })
+
+  return {
+    ...(professional.matches.length === 1 ? { professionalId: professional.matches[0]!.id } : {}),
+    ...(specialty.matches.length === 1 ? { specialtyId: specialty.matches[0]!.id } : {}),
+    ...(unit.matches.length === 1 ? { unitId: unit.matches[0]!.id } : {}),
+  }
 }
 
 export interface OfferSelection {

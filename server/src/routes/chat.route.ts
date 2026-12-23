@@ -2,7 +2,11 @@ import { Router, type Request, type Response } from 'express'
 import { z } from 'zod'
 import { v4 as uuidv4 } from 'uuid'
 import { getTenant } from '@services/tenant.service'
-import { evaluateOperationalResponse } from '@services/operational-catalog.service'
+import {
+  evaluateOperationalResponse,
+  extractExplicitCatalogIntent,
+} from '@services/operational-catalog.service'
+import { getOperationalCatalog } from '@repositories/operational-catalog.repository'
 import { streamChat } from '@services/llm.service'
 import { isAbortError } from '@core/abort'
 import { detectSessionLanguage } from '@services/language.service'
@@ -14,6 +18,8 @@ import {
   getSessionChannel,
   getSessionConsent,
   recordSessionConsent,
+  getSessionJourney,
+  updateSessionJourney,
 } from '@repositories/session.repository'
 import { getTools } from '../tools/registry'
 import { routeMessage } from '@core/agent-router'
@@ -214,6 +220,38 @@ async function buildChatContext(
     ragSources: assembly.ragSources,
     injectionDetected: assembly.injectionDetected,
   }
+}
+
+/**
+ * Captures only catalog entities explicitly present in the current user turn. Identity/OTP turns
+ * produce an empty intent and therefore leave this state untouched. The state is deliberately
+ * persisted before the LLM runs so a post-OTP tool call cannot lose the professional selected by
+ * the patient or inherit a specialty from an older session message.
+ */
+export async function capturePendingCatalogIntent(
+  sessionId: string,
+  tenantSlug: string,
+  userTurn: string | undefined,
+): Promise<void> {
+  if (!userTurn) return
+  const catalog = await getOperationalCatalog(tenantSlug)
+  if (!catalog) return
+  const intent = extractExplicitCatalogIntent(catalog, userTurn)
+  if (!intent.professionalId && !intent.specialtyId && !intent.unitId) return
+
+  const existing = await getSessionJourney(sessionId, tenantSlug)
+  const hasNewProfessional = Boolean(intent.professionalId)
+  await updateSessionJourney(sessionId, tenantSlug, undefined, {
+    ...(hasNewProfessional ? { pendingProfessionalId: intent.professionalId } : {}),
+    ...(intent.specialtyId ? { pendingSpecialtyId: intent.specialtyId } : {}),
+    ...(intent.unitId ? { pendingUnitId: intent.unitId } : {}),
+    ...(hasNewProfessional && !intent.specialtyId ? { pendingSpecialtyId: null } : {}),
+    ...(hasNewProfessional && !intent.unitId ? { pendingUnitId: null } : {}),
+    ...(intent.specialtyId && !hasNewProfessional && !existing?.pendingProfessionalId
+      ? { pendingProfessionalId: null }
+      : {}),
+    pendingCatalogIntentUpdatedAt: new Date(),
+  })
 }
 
 function setSseHeaders(res: Response, sessionId: string, ragSources: string[]): void {
@@ -593,6 +631,14 @@ router.post(
     }
 
     const lastUserTurn = getLastUserMessage(chatContext.turnMessages)?.content
+    try {
+      await capturePendingCatalogIntent(sessionId, tenantSlug, lastUserTurn)
+    } catch (intentError) {
+      logger.warn(
+        { event: 'session.catalog_intent.capture_failed', tenantSlug, sessionId, intentError },
+        'Falha ao persistir intenção explícita de catálogo — a manter fluxo normal',
+      )
+    }
     const proposalScope: ProposalScope = {
       tenantSlug,
       sessionId,

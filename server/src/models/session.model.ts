@@ -43,6 +43,13 @@ export interface ISessionJourney {
   resolvedSpecialtyId?: string
   resolvedProfessionalId?: string
   resolvedServiceId?: string
+  // Explicit scheduling intent captured from the user's own message. These fields survive
+  // identity/OTP turns so a model-generated tool call cannot replace a selected professional
+  // with stale context from an older turn.
+  pendingProfessionalId?: string
+  pendingSpecialtyId?: string
+  pendingUnitId?: string
+  pendingCatalogIntentUpdatedAt?: Date
 }
 
 export interface ISession extends Document {
@@ -81,6 +88,10 @@ const SessionJourneySchema = new Schema<ISessionJourney>(
     resolvedSpecialtyId: { type: String },
     resolvedProfessionalId: { type: String },
     resolvedServiceId: { type: String },
+    pendingProfessionalId: { type: String },
+    pendingSpecialtyId: { type: String },
+    pendingUnitId: { type: String },
+    pendingCatalogIntentUpdatedAt: { type: Date },
   },
   { _id: false },
 )

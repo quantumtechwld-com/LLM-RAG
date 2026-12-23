@@ -44,7 +44,11 @@ import {
   toE164,
 } from '@services/otp.service'
 import { getPatientProfile, upsertPatientProfile } from '@repositories/patient-profile.repository'
-import { quoteActiveOfferBySelection, type OfferQuote } from '@services/operational-catalog.service'
+import {
+  extractExplicitCatalogIntent,
+  quoteActiveOfferBySelection,
+  type OfferQuote,
+} from '@services/operational-catalog.service'
 import {
   claimWaitlistOffer,
   closeWaitlistOfferAsUnavailable,
@@ -105,6 +109,10 @@ async function persistJourneyState(
     resolvedSpecialtyId?: string | null
     resolvedProfessionalId?: string | null
     resolvedServiceId?: string | null
+    pendingProfessionalId?: string | null
+    pendingSpecialtyId?: string | null
+    pendingUnitId?: string | null
+    pendingCatalogIntentUpdatedAt?: Date | null
   },
 ): Promise<void> {
   if (!call.sessionId) return
@@ -155,6 +163,31 @@ async function loadDisambiguationMemory(call: ToolCall): Promise<{
         err,
       },
       'Falha ao ler journey da sessão para memória de desambiguação — a prosseguir sem memória',
+    )
+    return null
+  }
+}
+
+async function loadPendingCatalogIntent(call: ToolCall): Promise<{
+  pendingProfessionalId?: string
+  pendingSpecialtyId?: string
+  pendingUnitId?: string
+} | null> {
+  if (!call.sessionId) return null
+  try {
+    const journey = await getSessionJourney(call.sessionId, call.tenantSlug)
+    if (!journey) return null
+    return {
+      ...(journey.pendingProfessionalId
+        ? { pendingProfessionalId: journey.pendingProfessionalId }
+        : {}),
+      ...(journey.pendingSpecialtyId ? { pendingSpecialtyId: journey.pendingSpecialtyId } : {}),
+      ...(journey.pendingUnitId ? { pendingUnitId: journey.pendingUnitId } : {}),
+    }
+  } catch (err) {
+    logger.warn(
+      { event: 'session.catalog_intent.read_error', tenantSlug: call.tenantSlug, err },
+      'Falha ao ler intenção pendente de catálogo — a prosseguir sem override',
     )
     return null
   }
@@ -495,15 +528,24 @@ async function persistReservedJourney(
   telefone: string | undefined,
   especialidade: string | undefined,
 ): Promise<void> {
-  if (!telefone && !especialidade) {
-    return
-  }
-
   await persistJourneyState(call, {
     currentStage: 'appointment_reserved',
     ...(telefone ? { normalizedPhone: normalizePhone(telefone), isPhoneVerified: true } : {}),
     ...(especialidade ? { specialty: especialidade } : {}),
     appointmentReservedAt: new Date(),
+    pendingProfessionalId: null,
+    pendingSpecialtyId: null,
+    pendingUnitId: null,
+    pendingCatalogIntentUpdatedAt: null,
+  })
+}
+
+async function clearPendingCatalogIntent(call: ToolCall): Promise<void> {
+  await persistJourneyState(call, {
+    pendingProfessionalId: null,
+    pendingSpecialtyId: null,
+    pendingUnitId: null,
+    pendingCatalogIntentUpdatedAt: null,
   })
 }
 
@@ -579,8 +621,18 @@ async function handleBuscarDisponibilidade(
 ): Promise<unknown> {
   const tenantSlug = call.tenantSlug
   const data = typeof args['data'] === 'string' ? args['data'] : null
-  const professionalId = typeof args['professionalId'] === 'string' ? args['professionalId'] : null
+  let professionalId = typeof args['professionalId'] === 'string' ? args['professionalId'] : null
   if (!data) return { error: 'Parâmetro "data" é obrigatório (formato: YYYY-MM-DD)' }
+
+  const pendingIntent = await loadPendingCatalogIntent(call)
+  if (pendingIntent?.pendingProfessionalId) {
+    const catalog = await getOperationalCatalog(tenantSlug)
+    const currentExplicitProfessional =
+      call.userTurnText && catalog
+        ? extractExplicitCatalogIntent(catalog, call.userTurnText).professionalId
+        : undefined
+    if (!currentExplicitProfessional) professionalId = pendingIntent.pendingProfessionalId
+  }
   if (!professionalId) {
     return {
       error:
@@ -1579,6 +1631,7 @@ async function handleInvalidarPropostaConsulta(
     return { invalidada: false }
   }
   const result = await invalidateProposal(scope, parsed.data.propostaId)
+  if (result) await clearPendingCatalogIntent(call)
   return { invalidada: result }
 }
 
@@ -1614,6 +1667,7 @@ async function handleRecusarVagaListaEspera(
       mensagem: 'Este código é inválido, já foi utilizado ou expirou.',
     }
   }
+  await clearPendingCatalogIntent(call)
   return {
     recusada: true,
     proximaOfertaEnviada: result.next !== null,
@@ -1929,12 +1983,14 @@ async function handleCancelarConsulta(
     cancelPaymentForAppointment(tenantSlug, preStatus.id).catch((err: unknown) =>
       logger.error({ err }, 'Failed to cancel payment record on appointment cancel'),
     )
+    await clearPendingCatalogIntent(call)
     return {
       sucesso: true,
       mensagem: `Marcação de ${cancelled.paciente} em ${cancelled.date} às ${cancelled.time} cancelada. O pagamento não foi processado e o horário foi libertado sem encargos.${waitlistNote}`,
     }
   }
 
+  await clearPendingCatalogIntent(call)
   return {
     sucesso: true,
     mensagem: `Consulta de ${cancelled.paciente} em ${cancelled.date} às ${cancelled.time} foi cancelada. O horário está disponível novamente.${waitlistNote}`,
@@ -2713,7 +2769,8 @@ async function handleListarOpcoesAgenda(
         'Parâmetros inválidos: unidade, especialidade, profissional e servico devem ser texto quando fornecidos.',
     }
   }
-  const { unidade, especialidade, profissional, servico } = parsed.data
+  let { unidade, especialidade, profissional } = parsed.data
+  const { servico } = parsed.data
   const tenantSlug = call.tenantSlug
 
   const catalog = await getOperationalCatalog(tenantSlug)
@@ -2726,6 +2783,22 @@ async function handleListarOpcoesAgenda(
   }
 
   const memory = await loadDisambiguationMemory(call)
+  const pendingIntent = await loadPendingCatalogIntent(call)
+  const currentExplicitIntent = call.userTurnText
+    ? extractExplicitCatalogIntent(catalog, call.userTurnText)
+    : {}
+
+  // Identity/OTP turns do not repeat the scheduling request. If the model omits the professional
+  // or sends a specialty carried from older history, restore the trusted explicit intent captured
+  // from the patient's own scheduling turn. A new professional in the current turn wins and is
+  // already persisted by the transport boundary.
+  if (pendingIntent?.pendingProfessionalId && !currentExplicitIntent.professionalId) {
+    profissional = pendingIntent.pendingProfessionalId
+    if (!currentExplicitIntent.specialtyId) especialidade = undefined
+  } else if (!currentExplicitIntent.professionalId && !currentExplicitIntent.specialtyId) {
+    if (pendingIntent?.pendingSpecialtyId) especialidade = pendingIntent.pendingSpecialtyId
+    if (pendingIntent?.pendingUnitId) unidade = pendingIntent.pendingUnitId
+  }
 
   const unitResolution = resolveCatalogFilter(catalog.units, unidade)
   const specialtyResolution = resolveCatalogFilter(catalog.specialties, especialidade)

@@ -4,9 +4,11 @@ import { WaitlistModel } from '@models/waitlist.model'
 import { AppointmentModel } from '@models/appointment.model'
 import { ProfessionalAbsenceModel } from '@models/professional-absence.model'
 import { agendaTool } from '../../src/tools/agenda.tool'
+import { capturePendingCatalogIntent } from '../../src/routes/chat.route'
 import { SessionModel } from '@models/session.model'
 import { AppointmentProposalModel } from '@models/appointment-proposal.model'
 import type { ToolCall, TenantConfig } from '@shared/types'
+import { updateSessionJourney } from '@repositories/session.repository'
 
 /**
  * Integration coverage for the listar_opcoes_agenda → reservar_consulta / entrar_na_fila flow.
@@ -271,6 +273,66 @@ async function seedPsiquiatriaCatalog(): Promise<void> {
   })
 }
 
+async function seedCmpRicardoCatalog(): Promise<void> {
+  await OperationalCatalogModel.create({
+    tenantSlug: TENANT,
+    units: [{ id: 'unidade-central-lisboa', name: 'Unidade Central', active: true }],
+    specialties: [
+      { id: 'esp-cardiologia', name: 'Cardiologia', active: true },
+      { id: 'esp-nutricao', name: 'Nutrição Clínica e Dietética', active: true },
+    ],
+    professionals: [
+      {
+        id: 'ricardo-oli',
+        name: 'Dr. Ricardo Oli',
+        specialtyId: 'esp-cardiologia',
+        unitIds: ['unidade-central-lisboa'],
+        active: true,
+      },
+      {
+        id: 'carolina-lopes',
+        name: 'Dra. Carolina Lopes',
+        specialtyId: 'esp-nutricao',
+        unitIds: ['unidade-central-lisboa'],
+        active: true,
+      },
+    ],
+    services: [{ id: 'first-consultation', name: 'Primeira Consulta', active: true }],
+    offers: [
+      {
+        id: 'central-cardio-ricardo-first',
+        unitId: 'unidade-central-lisboa',
+        specialtyId: 'esp-cardiologia',
+        professionalId: 'ricardo-oli',
+        serviceId: 'first-consultation',
+        priceCents: 9000,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+        active: true,
+      },
+      {
+        id: 'central-nutricao-carolina-first',
+        unitId: 'unidade-central-lisboa',
+        specialtyId: 'esp-nutricao',
+        professionalId: 'carolina-lopes',
+        serviceId: 'first-consultation',
+        priceCents: 8000,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none',
+        active: true,
+      },
+    ],
+    insuranceCoverages: [],
+  })
+}
+
+async function updateJourneyIntent(
+  sessionId: string,
+  input: Parameters<typeof updateSessionJourney>[3],
+): Promise<void> {
+  await updateSessionJourney(sessionId, TENANT, undefined, input)
+}
+
 interface ListarOpcoesResponse {
   catalogoDisponivel: boolean
   ambiguous?: boolean
@@ -454,6 +516,115 @@ describe('listar_opcoes_agenda — resolução exacta tem prioridade sobre corre
 
 // ─── F-DISAMBIG — memória de desambiguação por sessão (agent.catalogDisambiguationMemory) ─────
 describe('listar_opcoes_agenda — memória de desambiguação por sessão (catalogDisambiguationMemory)', () => {
+  it('preserva o profissional explícito através de histórico antigo, nome/telefone e OTP', async () => {
+    await seedCmpRicardoCatalog()
+    const sessionId = 'sess-otp-pending-professional'
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `patient:${sessionId}`,
+      messages: [{ role: 'user', content: 'Quero Nutrição na Unidade Central' }],
+    })
+
+    await capturePendingCatalogIntent(
+      sessionId,
+      TENANT,
+      'Quero marcar com o Dr. Ricardo Oli para amanhã',
+    )
+    await capturePendingCatalogIntent(sessionId, TENANT, 'Meu nome é Utilizador de Teste e o telefone é 000000000')
+    await capturePendingCatalogIntent(sessionId, TENANT, '756011')
+    await updateJourneyIntent(sessionId, {
+      currentStage: 'otp_verified',
+      pendingProfessionalId: 'ricardo-oli',
+    })
+
+    const result = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { unidade: 'Unidade Central', especialidade: 'Nutrição Clínica e Dietética' },
+        sessionId,
+        '756011',
+      ),
+    )) as ListarOpcoesResponse
+
+    expect(result.ofertas).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ professionalId: 'ricardo-oli', specialtyId: 'esp-cardiologia' }),
+      ]),
+    )
+    expect(result.ofertas?.some((offer) => offer.professionalId === 'carolina-lopes')).toBe(false)
+  })
+
+  it('rejeita a especialidade antiga no pós-OTP mesmo quando o LLM a envia sem profissional', async () => {
+    await seedCmpRicardoCatalog()
+    const sessionId = 'sess-otp-stale-specialty'
+    await capturePendingCatalogIntent(sessionId, TENANT, 'Quero marcar com o Dr. Ricardo Oli')
+
+    const result = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { especialidade: 'esp-nutricao' },
+        sessionId,
+        '756011',
+      ),
+    )) as ListarOpcoesResponse
+
+    expect(result.ofertas?.[0]).toMatchObject({
+      professionalId: 'ricardo-oli',
+      specialtyId: 'esp-cardiologia',
+    })
+  })
+
+  it('permite um novo pedido explícito depois de limpar a intenção anterior', async () => {
+    await seedCmpRicardoCatalog()
+    const sessionId = 'sess-new-specialty-after-clear'
+    await capturePendingCatalogIntent(sessionId, TENANT, 'Quero marcar com o Dr. Ricardo Oli')
+    await updateJourneyIntent(sessionId, {
+      currentStage: 'appointment_reserved',
+      pendingProfessionalId: null,
+      pendingSpecialtyId: null,
+      pendingUnitId: null,
+      pendingCatalogIntentUpdatedAt: null,
+    })
+    await capturePendingCatalogIntent(sessionId, TENANT, 'Quero marcar Nutrição Clínica e Dietética')
+
+    const result = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { especialidade: 'Nutrição Clínica e Dietética', unidade: 'Unidade Central' },
+        sessionId,
+        'Quero marcar Nutrição Clínica e Dietética',
+      ),
+    )) as ListarOpcoesResponse
+
+    expect(result.ofertas?.[0]).toMatchObject({
+      professionalId: 'carolina-lopes',
+      specialtyId: 'esp-nutricao',
+    })
+  })
+
+  it('pede confirmação para conflito explícito real no mesmo turno', async () => {
+    await seedCmpRicardoCatalog()
+    const sessionId = 'sess-explicit-specialty-conflict'
+    await capturePendingCatalogIntent(
+      sessionId,
+      TENANT,
+      'Quero marcar Nutrição Clínica e Dietética com o Dr. Ricardo Oli',
+    )
+
+    const result = (await agendaTool.handler(
+      callWithMemory(
+        'listar_opcoes_agenda',
+        { profissional: 'ricardo-oli', especialidade: 'esp-nutricao' },
+        sessionId,
+        'Quero marcar Nutrição Clínica e Dietética com o Dr. Ricardo Oli',
+      ),
+    )) as ListarOpcoesResponse & { conflict?: string }
+
+    expect(result.conflict).toBe('professional_specialty_mismatch')
+    expect(result.ofertas).toBeUndefined()
+  })
+
   it('prioriza um novo profissional sobre a especialidade memorizada e limpa serviço incompatível', async () => {
     await seedPsiquiatriaCatalog()
     const sessionId = 'sess-mem-profissional-prioridade'
