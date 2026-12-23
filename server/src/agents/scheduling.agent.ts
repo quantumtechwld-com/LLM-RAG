@@ -24,6 +24,8 @@ export function handleScheduling(
   actorKey?: string,
   channel?: 'web' | 'whatsapp',
   signal?: AbortSignal,
+  forceToolName?: string,
+  forcedToolArguments?: Record<string, unknown>,
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const overlay = config.agent?.specialistOverlays?.[intent] ?? DEFAULT_OVERLAY
   const agentConfig: TenantConfig = {
@@ -40,5 +42,7 @@ export function handleScheduling(
     actorKey,
     channel,
     signal,
+    forceToolName,
+    forcedToolArguments,
   )
 }

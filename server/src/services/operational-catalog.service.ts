@@ -16,6 +16,7 @@ import type { CatalogOffersResponse } from '@shared/types'
 
 export interface ActiveOffer extends ICatalogOffer {
   unitName: string
+  unitAddress?: string
   specialtyName: string
   professionalName: string
   serviceName: string
@@ -369,6 +370,7 @@ function resolveActiveOffer(
   return {
     ...offer,
     unitName: unit.name,
+    ...(unit.address ? { unitAddress: unit.address } : {}),
     specialtyName: specialty.name,
     professionalName: professional.name,
     serviceName: service.name,

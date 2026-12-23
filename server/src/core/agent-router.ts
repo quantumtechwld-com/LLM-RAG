@@ -40,6 +40,8 @@ export async function routeMessage(
   actorKey?: string,
   channel?: 'web' | 'whatsapp',
   signal?: AbortSignal,
+  forceToolName?: string,
+  forcedToolArguments?: Record<string, unknown>,
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const agentConfig = config.agent
 
@@ -75,6 +77,8 @@ export async function routeMessage(
           actorKey,
           channel,
           signal,
+          forceToolName,
+          forcedToolArguments,
         )
       : streamChat(
           compressed,
@@ -85,6 +89,9 @@ export async function routeMessage(
           detectedLanguage,
           actorKey,
           channel,
+          signal,
+          forceToolName,
+          forcedToolArguments,
         )
   }
 
@@ -149,7 +156,36 @@ export async function routeMessage(
 
   // 4. Route to specialist agent based on intent
   if (toolIntents.includes(classification.intent)) {
-    return signal
+    if (signal) {
+      return forceToolName
+        ? handleScheduling(
+            compressed,
+            context,
+            config,
+            tools,
+            classification.intent,
+            sessionId,
+            detectedLanguage,
+            actorKey,
+            channel,
+            signal,
+            forceToolName,
+            forcedToolArguments,
+          )
+        : handleScheduling(
+            compressed,
+            context,
+            config,
+            tools,
+            classification.intent,
+            sessionId,
+            detectedLanguage,
+            actorKey,
+            channel,
+            signal,
+          )
+    }
+    return forceToolName
       ? handleScheduling(
           compressed,
           context,
@@ -160,7 +196,9 @@ export async function routeMessage(
           detectedLanguage,
           actorKey,
           channel,
-          signal,
+          undefined,
+          forceToolName,
+          forcedToolArguments,
         )
       : handleScheduling(
           compressed,

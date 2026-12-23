@@ -284,6 +284,52 @@ describe('streamChat — booking confirmation cannot be hallucinated (BUG-FIX 20
     ])
   })
 
+  it('forces the canonical journey identifiers and time into a strict reservation tool call', async () => {
+    mockCreate.mockResolvedValueOnce(makeToolCallStream('reservar_consulta', '{}'))
+    mockCreate.mockResolvedValueOnce(makeStream('Reserva processada.', null))
+    const handler = vi.fn().mockResolvedValue({ error: 'Horário já reservado.' })
+    const tool = reservationTool(handler)
+
+    const result = await streamChat(
+      MESSAGES,
+      '',
+      CONFIG,
+      [tool],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'reservar_consulta',
+      {
+        unitId: 'unit-canonical',
+        specialtyId: 'specialty-canonical',
+        professionalId: 'professional-canonical',
+        serviceId: 'service-canonical',
+        data: '2026-12-24',
+        hora: '10:00',
+      },
+    )
+    if (!result.ok) throw new Error('expected ok result')
+    await collect(result.value)
+
+    expect(mockCreate.mock.calls[0]?.[0]?.tool_choice).toEqual({
+      type: 'function',
+      function: { name: 'reservar_consulta' },
+    })
+    expect(handler).toHaveBeenCalledWith(expect.objectContaining({
+      function: 'reservar_consulta',
+      arguments: {
+        unitId: 'unit-canonical',
+        specialtyId: 'specialty-canonical',
+        professionalId: 'professional-canonical',
+        serviceId: 'service-canonical',
+        data: '2026-12-24',
+        hora: '10:00',
+      },
+    }))
+  })
+
   it('replaces a hallucinated confirmation with the tool\'s real error when reservar_consulta fails', async () => {
     mockCreate.mockResolvedValueOnce(makeToolCallStream('reservar_consulta', '{}'))
     mockCreate.mockResolvedValueOnce(makeStream('Consulta confirmada! ID: 6a62473a9fbcd0ed388adfda', null))

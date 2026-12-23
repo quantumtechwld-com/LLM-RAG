@@ -20,6 +20,34 @@ const LLM_CALL_MAX_DELAY_MS = 8000
 const FALLBACK_MESSAGE =
   'Desculpe, estou com uma instabilidade técnica neste momento. Por favor, tente novamente em instantes.'
 
+function sanitizeToolArguments(args: Record<string, unknown>): Record<string, unknown> {
+  const allowed = new Set([
+    'unitId',
+    'specialtyId',
+    'professionalId',
+    'serviceId',
+    'data',
+    'hora',
+    'date',
+    'time',
+  ])
+  return Object.fromEntries(
+    Object.entries(args).filter(
+      ([key, value]) =>
+        allowed.has(key) && (typeof value === 'string' || typeof value === 'boolean'),
+    ),
+  )
+}
+
+function toolResultCode(result: unknown): string {
+  if (!result || typeof result !== 'object') return 'UNKNOWN'
+  const value = result as Record<string, unknown>
+  if (typeof value.error === 'string') return value.error
+  if (typeof value.code === 'string') return value.code
+  if (value.sucesso === true || value.confirmado === true) return 'OK'
+  return 'UNKNOWN'
+}
+
 function toOpenAIMessage(m: Message): OpenAI.ChatCompletionMessageParam {
   if (m.role === 'system') return { role: 'system', content: m.content }
   if (m.role === 'assistant') return { role: 'assistant', content: m.content }
@@ -112,6 +140,8 @@ export async function streamChat(
   actorKey?: string,
   channel?: 'web' | 'whatsapp',
   signal?: AbortSignal,
+  forceToolName?: string,
+  forcedToolArguments?: Record<string, unknown>,
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const today = new Date().toISOString().slice(0, 10)
   const basePrompt = `${config.persona.systemPrompt}\n\nData de hoje: ${today}`
@@ -146,6 +176,10 @@ export async function streamChat(
       max_tokens: config.llm.maxTokens,
       messages: allMessages,
       stream: true as const,
+      ...(forceToolName &&
+      openaiTools?.some((tool) => tool.type === 'function' && tool.function.name === forceToolName)
+        ? { tool_choice: { type: 'function' as const, function: { name: forceToolName } } }
+        : {}),
     }
 
     const createStartedAt = Date.now()
@@ -178,6 +212,7 @@ export async function streamChat(
         channel,
         undefined,
         signal,
+        forcedToolArguments,
       ),
     )
   } catch (error) {
@@ -313,6 +348,12 @@ function looksLikeUnverifiedBookingConfirmation(
   return CONFIRMATION_WORD_PATTERN.test(text)
 }
 
+function containsKnownTemplateMarker(text: string): boolean {
+  return /\[(?:Especialidade|especialidade)\b|\[(?:Nome da Unidade|nome da unidade)\b|\[(?:Morada da Unidade|morada da unidade)\b/i.test(
+    text,
+  )
+}
+
 /**
  * Decide o texto final a enviar ao utilizador quando `reservar_consulta` participou nesta
  * resposta: nunca deixa o texto livre do LLM ser a única fonte de verdade sobre o sucesso/
@@ -351,6 +392,9 @@ function resolveBookingAwareFinalText(
       ? `Não foi possível concluir a marcação: ${bookingState.lastError}`
       : 'Não foi possível confirmar a marcação. Por favor, tente novamente ou repita o pedido ao utilizador.'
   }
+  if (containsKnownTemplateMarker(llmText)) {
+    return 'Não há uma proposta ativa de marcação neste momento. Indique o horário que pretende e volto a verificar a disponibilidade.'
+  }
   return llmText
 }
 
@@ -367,6 +411,7 @@ async function* chunkGenerator(
   channel?: 'web' | 'whatsapp',
   bookingState?: BookingState,
   signal?: AbortSignal,
+  forcedToolArguments?: Record<string, unknown>,
 ): AsyncGenerator<ChatChunk> {
   const currentBookingState: BookingState = bookingState ?? { attempted: false, confirmed: false }
   // Só entra em modo "buffered" (sem streaming token-a-token da ronda final) quando o tenant tem
@@ -471,6 +516,13 @@ async function* chunkGenerator(
         /* malformed JSON — proceed with empty args */
       }
 
+      // A strict time turn is resolved from the session journey at the HTTP boundary.  Do not
+      // let a stale/omitted LLM argument reintroduce a different professional, date or slot.
+      // Only non-PII canonical identifiers and the normalized date/time are injected here.
+      if (tc.name === RESERVAR_CONSULTA_TOOL_NAME && forcedToolArguments) {
+        args = { ...args, ...forcedToolArguments }
+      }
+
       const contract = tools.find((t) => t.functions.some((f) => f.name === tc.name))
       const latestUserTurn = [...allMessages].reverse().find((message) => message.role === 'user')
       const userTurnText = latestUserTurn?.content
@@ -496,7 +548,21 @@ async function* chunkGenerator(
       }
       const handlerDurationMs = Date.now() - handlerStartedAt
       logger.info(
-        { event: 'llm.tool_call', tool: tc.name, depth, durationMs: handlerDurationMs },
+        {
+          event: 'llm.tool_call',
+          tool: tc.name,
+          depth,
+          durationMs: handlerDurationMs,
+          ...(contract?.name === 'agenda'
+            ? {
+                toolName: tc.name,
+                tenantSlug: config.slug,
+                args: sanitizeToolArguments(args),
+                ok: toolResultCode(result) === 'OK',
+                resultCode: toolResultCode(result),
+              }
+            : {}),
+        },
         'Tool handler finished',
       )
 

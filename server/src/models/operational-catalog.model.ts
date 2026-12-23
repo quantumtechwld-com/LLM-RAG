@@ -8,6 +8,7 @@ export interface ICatalogUnit {
   name: string
   active: boolean
   timezone?: string
+  address?: string
 }
 
 export interface ICatalogSpecialty {
@@ -70,10 +71,12 @@ const CatalogItemSchema = new Schema<ICatalogUnit>(
     timezone: {
       type: String,
       validate: {
-        validator: (value: string | undefined): boolean => value === undefined || isValidIanaTimezone(value),
+        validator: (value: string | undefined): boolean =>
+          value === undefined || isValidIanaTimezone(value),
         message: 'Unit timezone must be a valid IANA timezone',
       },
     },
+    address: { type: String, maxlength: 300 },
   },
   { _id: false },
 )

@@ -34,6 +34,8 @@ import {
 import type { ProposalScope } from '@repositories/appointment-proposal.repository'
 import { isUnambiguousProposalAffirmation } from '@services/appointment-proposal.service'
 import { confirmProposalAtTransportBoundary } from '../tools/agenda.tool'
+import { extractStrictTimeSelection } from '@utils/appointment-time'
+import { env } from '../env'
 
 // SEC-016: mergeParams exposes req.params['tenant'] set by app.use('/chat/:tenant', ...)
 const router = Router({ mergeParams: true })
@@ -690,6 +692,56 @@ router.post(
       }
     }
 
+    let forceToolName: string | undefined
+    let forcedToolArguments: Record<string, unknown> | undefined
+    const timeSelection = extractStrictTimeSelection(lastUserTurn)
+    if (timeSelection?.ok) {
+      const journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
+      const otpSatisfied = !env.OTP_ENABLED || journey?.isPhoneVerified === true
+      const contextComplete = Boolean(
+        journey?.resolvedUnitId &&
+        journey.resolvedSpecialtyId &&
+        journey.resolvedProfessionalId &&
+        journey.resolvedServiceId &&
+        journey.resolvedDate,
+      )
+      if (
+        !pendingProposal &&
+        tenantResult.value.tools?.includes('agenda') &&
+        otpSatisfied &&
+        contextComplete
+      ) {
+        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+          resolvedTime: timeSelection.time,
+        })
+        forceToolName = 'reservar_consulta'
+        forcedToolArguments = {
+          unitId: journey?.resolvedUnitId,
+          specialtyId: journey?.resolvedSpecialtyId,
+          professionalId: journey?.resolvedProfessionalId,
+          serviceId: journey?.resolvedServiceId,
+          data: journey?.resolvedDate,
+          hora: timeSelection.time,
+        }
+      }
+    }
+
+    if (!pendingProposal && lastUserTurn && isUnambiguousProposalAffirmation(lastUserTurn)) {
+      const journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
+      if (journey?.currentStage === 'otp_verified') {
+        await writeOperationalFallback(
+          res,
+          sessionId,
+          tenantSlug,
+          actorKey,
+          chatContext.turnMessages,
+          chatContext.ragSources,
+          'Não há uma proposta ativa de marcação neste momento. Indique o horário que pretende e volto a verificar a disponibilidade.',
+        )
+        return
+      }
+    }
+
     const operationalContext = await resolveOperationalContext(
       res,
       tenantSlug,
@@ -717,6 +769,8 @@ router.post(
             actorKey,
             'web',
             abortController.signal,
+            forceToolName,
+            forcedToolArguments,
           )
         : await streamChat(
             chatContext.allMessages,
@@ -728,6 +782,8 @@ router.post(
             actorKey,
             'web',
             abortController.signal,
+            forceToolName,
+            forcedToolArguments,
           )
     } catch (error) {
       if (abortController.signal.aborted || isAbortError(error)) {

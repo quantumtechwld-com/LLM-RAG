@@ -60,6 +60,7 @@ import {
 import { matchesCatalogFilter, resolveCatalogCandidates } from '@utils/catalog-text-matcher'
 import { env } from '../env'
 import { generateSlotsForDate, type Slot } from '@utils/appointment-slots'
+import { normalizeAppointmentTime } from '@utils/appointment-time'
 import { getTenantToday, localDateTimeToEpoch } from '@utils/tenant-datetime'
 import {
   CalendarAvailabilityError,
@@ -113,6 +114,8 @@ async function persistJourneyState(
     pendingSpecialtyId?: string | null
     pendingUnitId?: string | null
     pendingCatalogIntentUpdatedAt?: Date | null
+    resolvedDate?: string | null
+    resolvedTime?: string | null
   },
 ): Promise<void> {
   if (!call.sessionId) return
@@ -319,6 +322,9 @@ function parseReservarConsultaInput(
     return { error: 'Parâmetros obrigatórios: paciente, data, hora' }
   }
 
+  const normalizedTime = normalizeAppointmentTime(hora)
+  if (!normalizedTime.ok) return { error: `${normalizedTime.code}: ${normalizedTime.message}` }
+
   const offerSelection = parseOfferSelectionArgs(args)
   if ('error' in offerSelection) {
     return offerSelection
@@ -332,7 +338,7 @@ function parseReservarConsultaInput(
     tenantSlug,
     paciente,
     data,
-    hora,
+    hora: normalizedTime.time,
     ...(telefone ? { telefone } : {}),
     ...(unidade ? { unidade } : {}),
     ...(especialidade ? { especialidade } : {}),
@@ -537,6 +543,8 @@ async function persistReservedJourney(
     pendingSpecialtyId: null,
     pendingUnitId: null,
     pendingCatalogIntentUpdatedAt: null,
+    resolvedDate: null,
+    resolvedTime: null,
   })
 }
 
@@ -546,6 +554,8 @@ async function clearPendingCatalogIntent(call: ToolCall): Promise<void> {
     pendingSpecialtyId: null,
     pendingUnitId: null,
     pendingCatalogIntentUpdatedAt: null,
+    resolvedDate: null,
+    resolvedTime: null,
   })
 }
 
@@ -1181,6 +1191,7 @@ async function handleReservarConsulta(
     specialtyId: effectiveInput.specialtyId,
     professionalId: effectiveInput.professionalId,
     serviceId: effectiveInput.serviceId,
+    ...(quote.offer.unitAddress ? { unitAddress: quote.offer.unitAddress } : {}),
     ...(effectiveInput.insurerId ? { insurerId: effectiveInput.insurerId } : {}),
     data: effectiveInput.data,
     hora: effectiveInput.hora,
@@ -1193,6 +1204,7 @@ async function handleReservarConsulta(
     proposta: {
       resumo: {
         unidade: quote.offer.unitName,
+        ...(quote.offer.unitAddress ? { morada: quote.offer.unitAddress } : {}),
         especialidade: quote.offer.specialtyName,
         servico: quote.offer.serviceName,
         profissional: quote.offer.professionalName,
@@ -2278,13 +2290,17 @@ function calcularDataFn(
   }
 }
 
-function handleCalcularData(args: Record<string, unknown>, timezone?: string): unknown {
+async function handleCalcularData(args: Record<string, unknown>, call: ToolCall): Promise<unknown> {
   const ref = typeof args['referencia'] === 'string' ? args['referencia'] : null
   if (!ref)
     return {
       error: 'Parâmetro obrigatório: referencia (ex: "quarta-feira", "amanhã", "2026-07-16")',
     }
-  return calcularDataFn(ref, timezone)
+  const result = calcularDataFn(ref, call.tenantConfig?.timezone)
+  if (call.sessionId && !('error' in result) && typeof result.data === 'string') {
+    await persistJourneyState(call, { resolvedDate: result.data })
+  }
+  return result
 }
 
 async function handleConsultarMinhaFila(
@@ -2461,6 +2477,7 @@ const listarOpcoesAgendaSchema = z.object({
 interface CatalogOptionRef {
   id: string
   name: string
+  address?: string
 }
 
 interface AmbiguousCandidate {
@@ -2468,8 +2485,12 @@ interface AmbiguousCandidate {
   opcoes: CatalogOptionRef[]
 }
 
-function toCatalogOptionRef(item: { id: string; name: string }): CatalogOptionRef {
-  return { id: item.id, name: item.name }
+function toCatalogOptionRef(item: {
+  id: string
+  name: string
+  address?: string
+}): CatalogOptionRef {
+  return { id: item.id, name: item.name, ...(item.address ? { address: item.address } : {}) }
 }
 
 /** Resolves an optional free-text filter against a list of active catalog entities.
@@ -2656,6 +2677,7 @@ function buildOfertasForSelection(
       professionalId: offer.professionalId,
       serviceId: offer.serviceId,
       unitName: unitResolved.name,
+      ...(unitResolved.address ? { unitAddress: unitResolved.address } : {}),
       specialtyName: specialtyResolved.name,
       professionalName: professionalsById.get(offer.professionalId)?.name ?? offer.professionalId,
       serviceName: servicesById.get(offer.serviceId)?.name ?? offer.serviceId,
@@ -3358,8 +3380,7 @@ export const agendaTool: ToolContract = {
     },
   ],
   handler: async (call: ToolCall): Promise<unknown> => {
-    if (call.function === 'calcular_data')
-      return handleCalcularData(call.arguments, call.tenantConfig?.timezone)
+    if (call.function === 'calcular_data') return handleCalcularData(call.arguments, call)
     if (call.function === 'listar_opcoes_agenda')
       return handleListarOpcoesAgenda(call.arguments, call)
     if (call.function === 'buscar_disponibilidade')

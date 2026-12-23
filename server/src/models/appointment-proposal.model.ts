@@ -27,6 +27,7 @@ export interface IAppointmentProposal extends Document {
   data: string
   hora: string
   unidade?: string
+  unitAddress?: string
   claimToken?: string
   appointmentId?: string
   shortCode?: string
@@ -66,6 +67,7 @@ const AppointmentProposalSchema = new Schema<IAppointmentProposal>(
     data: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
     hora: { type: String, required: true, match: /^\d{2}:\d{2}$/ },
     unidade: { type: String },
+    unitAddress: { type: String, maxlength: 300 },
     claimToken: { type: String },
     appointmentId: { type: String },
     shortCode: { type: String },

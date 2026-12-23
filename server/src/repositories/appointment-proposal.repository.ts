@@ -22,6 +22,7 @@ export interface NewAppointmentProposal extends ProposalScope {
   data: string
   hora: string
   unidade?: string
+  unitAddress?: string
   now?: Date
 }
 
@@ -58,8 +59,7 @@ export async function findActiveAppointmentProposal(
     ...scope,
     active: true,
     ...(proposalId ? { proposalId } : {}),
-  })
-    .exec()
+  }).exec()
 }
 
 export async function findAppointmentProposal(
@@ -216,7 +216,9 @@ export async function releaseAppointmentProposalClaim(
   await AppointmentProposalModel.updateOne(
     { ...scope, proposalId, active: true, status: 'confirming', claimToken },
     {
-      ...(keepConfirming ? { $set: { updatedAt: new Date() } } : { $set: { status: 'pending', updatedAt: new Date() } }),
+      ...(keepConfirming
+        ? { $set: { updatedAt: new Date() } }
+        : { $set: { status: 'pending', updatedAt: new Date() } }),
       $unset: { claimToken: '', claimExpiresAt: '' },
     },
   ).exec()
@@ -240,7 +242,13 @@ export async function expireAppointmentProposal(
   now = new Date(),
 ): Promise<boolean> {
   const result = await AppointmentProposalModel.updateOne(
-    { ...scope, proposalId, active: true, status: { $in: ['pending', 'confirming'] }, expiresAt: { $lte: now } },
+    {
+      ...scope,
+      proposalId,
+      active: true,
+      status: { $in: ['pending', 'confirming'] },
+      expiresAt: { $lte: now },
+    },
     { $set: { status: 'invalidated', active: false, updatedAt: now }, $unset: { claimToken: '' } },
   ).exec()
   return result.modifiedCount > 0
