@@ -114,6 +114,7 @@ async function persistJourneyState(
     pendingProfessionalId?: string | null
     pendingSpecialtyId?: string | null
     pendingUnitId?: string | null
+    pendingServiceId?: string | null
     pendingCatalogIntentUpdatedAt?: Date | null
     resolvedDate?: string | null
     resolvedTime?: string | null
@@ -176,6 +177,7 @@ async function loadPendingCatalogIntent(call: ToolCall): Promise<{
   pendingProfessionalId?: string
   pendingSpecialtyId?: string
   pendingUnitId?: string
+  pendingServiceId?: string
 } | null> {
   if (!call.sessionId) return null
   try {
@@ -187,6 +189,7 @@ async function loadPendingCatalogIntent(call: ToolCall): Promise<{
         : {}),
       ...(journey.pendingSpecialtyId ? { pendingSpecialtyId: journey.pendingSpecialtyId } : {}),
       ...(journey.pendingUnitId ? { pendingUnitId: journey.pendingUnitId } : {}),
+      ...(journey.pendingServiceId ? { pendingServiceId: journey.pendingServiceId } : {}),
     }
   } catch (err) {
     logger.warn(
@@ -544,6 +547,7 @@ async function persistReservedJourney(
     pendingProfessionalId: null,
     pendingSpecialtyId: null,
     pendingUnitId: null,
+    pendingServiceId: null,
     pendingCatalogIntentUpdatedAt: null,
     resolvedDate: null,
     resolvedTime: null,
@@ -555,6 +559,7 @@ async function clearPendingCatalogIntent(call: ToolCall): Promise<void> {
     pendingProfessionalId: null,
     pendingSpecialtyId: null,
     pendingUnitId: null,
+    pendingServiceId: null,
     pendingCatalogIntentUpdatedAt: null,
     resolvedDate: null,
     resolvedTime: null,
@@ -2189,7 +2194,7 @@ async function handleConsultarMinhasConsultas(
 // ─── Internal helpers ────────────────────────────────────────────────────────
 
 /** Pure date calculator — no LLM arithmetic needed */
-function calcularDataFn(
+export function calcularDataFn(
   referencia: string,
   timezone?: string,
 ): {

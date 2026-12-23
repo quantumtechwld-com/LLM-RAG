@@ -50,6 +50,7 @@ export interface ISessionJourney {
   pendingProfessionalId?: string
   pendingSpecialtyId?: string
   pendingUnitId?: string
+  pendingServiceId?: string
   pendingCatalogIntentUpdatedAt?: Date
   resolvedDate?: string
   resolvedTime?: string
@@ -95,6 +96,7 @@ const SessionJourneySchema = new Schema<ISessionJourney>(
     pendingProfessionalId: { type: String },
     pendingSpecialtyId: { type: String },
     pendingUnitId: { type: String },
+    pendingServiceId: { type: String },
     pendingCatalogIntentUpdatedAt: { type: Date },
     resolvedDate: { type: String },
     resolvedTime: { type: String },

@@ -33,7 +33,7 @@ import {
 } from '@services/appointment-proposal.service'
 import type { ProposalScope } from '@repositories/appointment-proposal.repository'
 import { isUnambiguousProposalAffirmation } from '@services/appointment-proposal.service'
-import { confirmProposalAtTransportBoundary } from '../tools/agenda.tool'
+import { calcularDataFn, confirmProposalAtTransportBoundary } from '../tools/agenda.tool'
 import { extractNaturalTimeSelection, extractStrictTimeSelection } from '@utils/appointment-time'
 import { env } from '../env'
 
@@ -150,6 +150,20 @@ function assistantRequestedBookingConfirmation(messages: Message[]): boolean {
   return /\b(?:confirma|confirmar|confirm|proposta expirou|proposta pendente)\b/i.test(content)
 }
 
+function assistantRepeatedProposalGuard(messages: Message[]): boolean {
+  return /Não foi possível preparar uma proposta real para esse horário/i.test(
+    getLastAssistantMessage(messages)?.content ?? '',
+  )
+}
+
+function extractDateReference(text: string | undefined): string | undefined {
+  if (!text) return undefined
+  const match = text.match(
+    /\b(hoje|amanh(?:ã|a)|depois de amanh(?:ã|a)|pr[oó]xima semana|semana que vem|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|s[aá]bado|domingo|\d{4}-\d{2}-\d{2})\b/i,
+  )
+  return match?.[1]
+}
+
 function respondBadRequest(res: Response, message: string): void {
   res.status(400).json({ error: { code: 'BAD_REQUEST', message } })
 }
@@ -248,7 +262,7 @@ export async function capturePendingCatalogIntent(
   const catalog = await getOperationalCatalog(tenantSlug)
   if (!catalog) return
   const intent = extractExplicitCatalogIntent(catalog, userTurn)
-  if (!intent.professionalId && !intent.specialtyId && !intent.unitId) return
+  if (!intent.professionalId && !intent.specialtyId && !intent.unitId && !intent.serviceId) return
 
   const existing = await getSessionJourney(sessionId, tenantSlug)
   const hasNewProfessional = Boolean(intent.professionalId)
@@ -256,13 +270,110 @@ export async function capturePendingCatalogIntent(
     ...(hasNewProfessional ? { pendingProfessionalId: intent.professionalId } : {}),
     ...(intent.specialtyId ? { pendingSpecialtyId: intent.specialtyId } : {}),
     ...(intent.unitId ? { pendingUnitId: intent.unitId } : {}),
+    ...(intent.serviceId ? { pendingServiceId: intent.serviceId } : {}),
     ...(hasNewProfessional && !intent.specialtyId ? { pendingSpecialtyId: null } : {}),
     ...(hasNewProfessional && !intent.unitId ? { pendingUnitId: null } : {}),
+    ...(hasNewProfessional && !intent.serviceId ? { pendingServiceId: null } : {}),
+    ...(hasNewProfessional
+      ? {
+          resolvedProfessionalId: null,
+          resolvedSpecialtyId: null,
+          resolvedUnitId: null,
+          resolvedServiceId: null,
+        }
+      : {}),
     ...(intent.specialtyId && !hasNewProfessional && !existing?.pendingProfessionalId
       ? { pendingProfessionalId: null }
       : {}),
     pendingCatalogIntentUpdatedAt: new Date(),
   })
+}
+
+type PendingBookingResolution =
+  | { kind: 'ready'; journey: NonNullable<Awaited<ReturnType<typeof getSessionJourney>>> }
+  | { kind: 'needs-input'; message: string }
+
+/** Resolve the explicit professional path without allowing the LLM to invent a fallback doctor. */
+export function resolvePendingBookingContext(
+  catalog: NonNullable<Awaited<ReturnType<typeof getOperationalCatalog>>>,
+  journey: NonNullable<Awaited<ReturnType<typeof getSessionJourney>>>,
+): PendingBookingResolution | null {
+  if (!journey.pendingProfessionalId) return null
+  const professional = catalog.professionals.find(
+    (candidate) => candidate.id === journey.pendingProfessionalId && candidate.active,
+  )
+  if (!professional) {
+    return {
+      kind: 'needs-input',
+      message:
+        'Não encontrei esse profissional ativo no catálogo. Posso encaminhar para a clínica.',
+    }
+  }
+
+  const specialty = catalog.specialties.find(
+    (candidate) => candidate.id === professional.specialtyId && candidate.active,
+  )
+  if (!specialty) {
+    return {
+      kind: 'needs-input',
+      message:
+        'A especialidade desse profissional não está ativa no catálogo. Posso encaminhar para a clínica.',
+    }
+  }
+
+  const units = professional.unitIds
+    .map((id) => catalog.units.find((candidate) => candidate.id === id && candidate.active))
+    .filter((unit): unit is NonNullable<typeof unit> => Boolean(unit))
+  const selectedUnit = journey.pendingUnitId
+    ? units.find((unit) => unit.id === journey.pendingUnitId)
+    : units.length === 1
+      ? units[0]
+      : undefined
+  if (!selectedUnit) {
+    return {
+      kind: 'needs-input',
+      message:
+        units.length > 0
+          ? `Em que unidade pretende marcar com ${professional.name}? Opções: ${units.map((unit) => unit.name).join('; ')}.`
+          : 'Esse profissional não tem uma unidade ativa no catálogo. Posso encaminhar para a clínica.',
+    }
+  }
+
+  const offers = catalog.offers.filter(
+    (offer) =>
+      offer.active &&
+      !offer.eligibilityRequired &&
+      offer.professionalId === professional.id &&
+      offer.specialtyId === specialty.id &&
+      offer.unitId === selectedUnit.id,
+  )
+  const serviceIds = [...new Set(offers.map((offer) => offer.serviceId))]
+  const selectedServiceId =
+    journey.pendingServiceId && serviceIds.includes(journey.pendingServiceId)
+      ? journey.pendingServiceId
+      : serviceIds.length === 1
+        ? serviceIds[0]
+        : undefined
+  if (!selectedServiceId) {
+    const serviceNames = serviceIds
+      .map((id) => catalog.services.find((service) => service.id === id)?.name)
+      .filter((name): name is string => Boolean(name))
+    return {
+      kind: 'needs-input',
+      message:
+        serviceNames.length > 0
+          ? `Qual serviço pretende marcar com ${professional.name}: ${serviceNames.join(' ou ')}?`
+          : `Não encontrei um serviço elegível para ${professional.name} nessa unidade. Posso encaminhar para a clínica.`,
+    }
+  }
+
+  const resolved = {
+    resolvedProfessionalId: professional.id,
+    resolvedSpecialtyId: specialty.id,
+    resolvedUnitId: selectedUnit.id,
+    resolvedServiceId: selectedServiceId,
+  }
+  return { kind: 'ready', journey: { ...journey, ...resolved } }
 }
 
 function setSseHeaders(res: Response, sessionId: string, ragSources: string[]): void {
@@ -650,6 +761,44 @@ router.post(
         'Falha ao persistir intenção explícita de catálogo — a manter fluxo normal',
       )
     }
+    // Resolve explicit professional context independently of the optional catalog-memory flag.
+    // This only persists a complete, unambiguous selection; missing service/unit remains a
+    // question for the patient and never causes a silent fallback to another professional.
+    const journeyAfterIntent = await getSessionJourney(sessionId, tenantSlug, actorKey)
+    const catalogAfterIntent = journeyAfterIntent ? await getOperationalCatalog(tenantSlug) : null
+    const resolvedAfterIntent =
+      journeyAfterIntent && catalogAfterIntent
+        ? resolvePendingBookingContext(catalogAfterIntent, journeyAfterIntent)
+        : null
+    if (resolvedAfterIntent?.kind === 'ready') {
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+        resolvedProfessionalId: resolvedAfterIntent.journey.resolvedProfessionalId!,
+        resolvedSpecialtyId: resolvedAfterIntent.journey.resolvedSpecialtyId!,
+        resolvedUnitId: resolvedAfterIntent.journey.resolvedUnitId!,
+        resolvedServiceId: resolvedAfterIntent.journey.resolvedServiceId!,
+      })
+    }
+    const journeyForLog =
+      resolvedAfterIntent?.kind === 'ready' ? resolvedAfterIntent.journey : journeyAfterIntent
+    if (journeyForLog) {
+      logger.info(
+        {
+          event: 'session.journey.presence',
+          tenantSlug,
+          hasPendingProfessional: Boolean(journeyForLog.pendingProfessionalId),
+          hasPendingSpecialty: Boolean(journeyForLog.pendingSpecialtyId),
+          hasPendingUnit: Boolean(journeyForLog.pendingUnitId),
+          hasPendingService: Boolean(journeyForLog.pendingServiceId),
+          hasResolvedProfessional: Boolean(journeyForLog.resolvedProfessionalId),
+          hasResolvedSpecialty: Boolean(journeyForLog.resolvedSpecialtyId),
+          hasResolvedUnit: Boolean(journeyForLog.resolvedUnitId),
+          hasResolvedService: Boolean(journeyForLog.resolvedServiceId),
+          hasResolvedDate: Boolean(journeyForLog.resolvedDate),
+          hasResolvedTime: Boolean(journeyForLog.resolvedTime),
+        },
+        'Session journey field presence',
+      )
+    }
     const proposalScope: ProposalScope = {
       tenantSlug,
       sessionId,
@@ -708,29 +857,56 @@ router.post(
     const naturalTimeSelection = strictTimeSelection ?? extractNaturalTimeSelection(lastUserTurn)
     const timeSelection = naturalTimeSelection
     let timeJourney = await getSessionJourney(sessionId, tenantSlug, actorKey)
-    if (timeSelection?.ok && timeJourney?.resolvedTime !== timeSelection.time) {
+    if (timeSelection?.ok && timeJourney) {
+      const dateReference = extractDateReference(lastUserTurn)
+      const resolvedDate = dateReference
+        ? calcularDataFn(dateReference, tenantResult.value.timezone).data
+        : timeJourney.resolvedDate
       await updateSessionJourney(sessionId, tenantSlug, actorKey, {
         resolvedTime: timeSelection.time,
+        ...(resolvedDate ? { resolvedDate } : {}),
       })
-      if (timeJourney) timeJourney = { ...timeJourney, resolvedTime: timeSelection.time }
+      timeJourney = {
+        ...timeJourney,
+        resolvedTime: timeSelection.time,
+        ...(resolvedDate ? { resolvedDate } : {}),
+      }
+    } else if (!timeSelection?.ok && timeJourney?.resolvedTime) {
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, { resolvedTime: null })
+      timeJourney = { ...timeJourney, resolvedTime: null }
     }
-    const canReuseStoredTime = Boolean(
-      timeSelection?.ok ||
-      (timeSelection === null &&
-        lastUserTurn &&
-        isUnambiguousProposalAffirmation(lastUserTurn) &&
-        assistantRequestedBookingConfirmation(chatContext.allMessages)),
-    )
-    const selectedTime =
-      timeSelection && !timeSelection.ok
-        ? undefined
-        : canReuseStoredTime
-          ? (timeJourney?.resolvedTime ?? (timeSelection?.ok ? timeSelection.time : undefined))
-          : undefined
+    const selectedTime = timeSelection?.ok ? timeSelection.time : undefined
     if (selectedTime) {
-      const journey = timeJourney
+      const pendingCatalog = timeJourney ? await getOperationalCatalog(tenantSlug) : null
+      const pendingResolution =
+        timeJourney && pendingCatalog
+          ? resolvePendingBookingContext(pendingCatalog, timeJourney)
+          : null
+      if (pendingResolution?.kind === 'needs-input') {
+        await writeOperationalFallback(
+          res,
+          sessionId,
+          tenantSlug,
+          actorKey,
+          chatContext.turnMessages,
+          chatContext.ragSources,
+          pendingResolution.message,
+        )
+        return
+      }
+      const journey = pendingResolution?.kind === 'ready' ? pendingResolution.journey : timeJourney
+      if (pendingResolution?.kind === 'ready' && timeJourney) {
+        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+          resolvedProfessionalId: pendingResolution.journey.resolvedProfessionalId!,
+          resolvedSpecialtyId: pendingResolution.journey.resolvedSpecialtyId!,
+          resolvedUnitId: pendingResolution.journey.resolvedUnitId!,
+          resolvedServiceId: pendingResolution.journey.resolvedServiceId!,
+        })
+        timeJourney = journey
+      }
       const otpSatisfied = !env.OTP_ENABLED || journey?.isPhoneVerified === true
       const contextComplete = Boolean(
+        journey?.patientName &&
         journey?.resolvedUnitId &&
         journey.resolvedSpecialtyId &&
         journey.resolvedProfessionalId &&
@@ -745,7 +921,7 @@ router.post(
       ) {
         forceToolName = 'reservar_consulta'
         forcedToolArguments = {
-          ...(journey?.patientName ? { paciente: journey.patientName } : {}),
+          paciente: journey?.patientName,
           unitId: journey?.resolvedUnitId,
           specialtyId: journey?.resolvedSpecialtyId,
           professionalId: journey?.resolvedProfessionalId,
@@ -754,6 +930,23 @@ router.post(
           hora: selectedTime,
         }
       }
+    }
+
+    if (
+      !timeSelection &&
+      !pendingProposal &&
+      assistantRepeatedProposalGuard(chatContext.allMessages)
+    ) {
+      await writeOperationalFallback(
+        res,
+        sessionId,
+        tenantSlug,
+        actorKey,
+        chatContext.turnMessages,
+        chatContext.ragSources,
+        'Não consegui concluir essa marcação com segurança. Posso encaminhar o pedido para a clínica.',
+      )
+      return
     }
 
     // A complete-turn value that parses as a time but is outside the appointment grid must not

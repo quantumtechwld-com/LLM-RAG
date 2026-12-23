@@ -120,6 +120,7 @@ export interface SessionJourneyState {
   pendingProfessionalId?: string | null
   pendingSpecialtyId?: string | null
   pendingUnitId?: string | null
+  pendingServiceId?: string | null
   pendingCatalogIntentUpdatedAt?: Date | null
   resolvedDate?: string | null
   resolvedTime?: string | null
@@ -141,6 +142,7 @@ export interface UpdateSessionJourneyInput {
   pendingProfessionalId?: string | null
   pendingSpecialtyId?: string | null
   pendingUnitId?: string | null
+  pendingServiceId?: string | null
   pendingCatalogIntentUpdatedAt?: Date | null
   resolvedDate?: string | null
   resolvedTime?: string | null
@@ -173,6 +175,7 @@ function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState |
       : {}),
     ...(journey.pendingSpecialtyId ? { pendingSpecialtyId: journey.pendingSpecialtyId } : {}),
     ...(journey.pendingUnitId ? { pendingUnitId: journey.pendingUnitId } : {}),
+    ...(journey.pendingServiceId ? { pendingServiceId: journey.pendingServiceId } : {}),
     ...(journey.pendingCatalogIntentUpdatedAt
       ? { pendingCatalogIntentUpdatedAt: journey.pendingCatalogIntentUpdatedAt }
       : {}),
@@ -299,6 +302,7 @@ export async function updateSessionJourney(
     'pendingProfessionalId',
     'pendingSpecialtyId',
     'pendingUnitId',
+    'pendingServiceId',
     'pendingCatalogIntentUpdatedAt',
     'resolvedDate',
     'resolvedTime',

@@ -46,6 +46,13 @@ export function toolResultCode(result: unknown): string {
   if (typeof value.code === 'string') return value.code
   if (value.sucesso === true || value.confirmado === true) return 'OK'
   if (Array.isArray(value.horarios)) return 'OK'
+  if (
+    value.catalogoDisponivel === true ||
+    Array.isArray(value.ofertas) ||
+    typeof value.propostaId === 'string' ||
+    typeof value.data === 'string'
+  )
+    return 'OK'
   return 'UNKNOWN'
 }
 
@@ -581,6 +588,33 @@ async function* chunkGenerator(
                 args: sanitizeToolArguments(args),
                 ok: toolResultCode(result) === 'OK',
                 resultCode: toolResultCode(result),
+                ...(result &&
+                typeof result === 'object' &&
+                typeof (result as Record<string, unknown>).calendarStatus === 'string'
+                  ? { calendarStatus: (result as Record<string, unknown>).calendarStatus }
+                  : {}),
+                ...(result && typeof result === 'object'
+                  ? {
+                      unitCount: Array.isArray((result as Record<string, unknown>).unidades)
+                        ? ((result as Record<string, unknown>).unidades as unknown[]).length
+                        : undefined,
+                      professionalCount: Array.isArray(
+                        (result as Record<string, unknown>).profissionais,
+                      )
+                        ? ((result as Record<string, unknown>).profissionais as unknown[]).length
+                        : undefined,
+                      serviceCount: Array.isArray((result as Record<string, unknown>).servicos)
+                        ? ((result as Record<string, unknown>).servicos as unknown[]).length
+                        : undefined,
+                      offerCount: Array.isArray((result as Record<string, unknown>).ofertas)
+                        ? ((result as Record<string, unknown>).ofertas as unknown[]).length
+                        : undefined,
+                      hasAmbiguity: Boolean(
+                        (result as Record<string, unknown>).ambiguous ||
+                        (result as Record<string, unknown>).ambiguidade,
+                      ),
+                    }
+                  : {}),
               }
             : {}),
         },

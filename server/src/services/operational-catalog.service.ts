@@ -26,6 +26,7 @@ export interface ExplicitCatalogIntent {
   professionalId?: string
   specialtyId?: string
   unitId?: string
+  serviceId?: string
 }
 
 /** Extract only unambiguous entities explicitly mentioned in one user turn. */
@@ -38,11 +39,13 @@ export function extractExplicitCatalogIntent(
   })
   const specialty = resolveCatalogCandidates(catalog.specialties, message, { inputType: 'message' })
   const unit = resolveCatalogCandidates(catalog.units, message, { inputType: 'message' })
+  const service = resolveCatalogCandidates(catalog.services, message, { inputType: 'message' })
 
   return {
     ...(professional.matches.length === 1 ? { professionalId: professional.matches[0]!.id } : {}),
     ...(specialty.matches.length === 1 ? { specialtyId: specialty.matches[0]!.id } : {}),
     ...(unit.matches.length === 1 ? { unitId: unit.matches[0]!.id } : {}),
+    ...(service.matches.length === 1 ? { serviceId: service.matches[0]!.id } : {}),
   }
 }
 
