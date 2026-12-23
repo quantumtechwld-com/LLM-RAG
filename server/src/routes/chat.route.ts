@@ -162,6 +162,12 @@ function isClarificationQuestion(text: string): boolean {
   return /\bpor\s+qu[eê]\b|\bporque\b|\bcomo\b|\bquais?\s+hor[aá]rios?\b/i.test(text)
 }
 
+function isAmbiguousCatalogAnswer(text: string): boolean {
+  return /\b(?:n[aã]o\s+sei|n[aã]o\s+consigo\s+escolher|tanto\s+faz|qualquer\s+um|qualquer\s+uma|indiferente|n[aã]o\s+importa)\b/i.test(
+    text,
+  )
+}
+
 function assistantRepeatedProposalGuard(messages: Message[]): boolean {
   return /Não foi possível preparar uma proposta real para esse horário/i.test(
     getLastAssistantMessage(messages)?.content ?? '',
@@ -1070,6 +1076,7 @@ router.post(
           pendingResolution?.kind === 'needs-input' &&
           lastUserTurn &&
           assistantRequestedCatalogInput(chatContext.allMessages) &&
+          isAmbiguousCatalogAnswer(lastUserTurn) &&
           !isClarificationQuestion(lastUserTurn)
         ) {
           const attempts = (journeyAfterPendingTime.pendingTimeAttempts ?? 0) + 1

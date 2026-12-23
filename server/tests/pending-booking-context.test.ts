@@ -83,6 +83,33 @@ describe('pending professional booking context', () => {
     })
   })
 
+  it('asks for the unit when the explicit professional works at multiple units', () => {
+    const baseCatalog = catalog()
+    const multiUnitCatalog = {
+      ...baseCatalog,
+      units: [
+        { id: 'unidade-central-lisboa', name: 'Unidade Central', active: true },
+        { id: 'unidade-norte', name: 'Unidade Norte', active: true },
+      ],
+      professionals: [
+        {
+          ...baseCatalog.professionals[0],
+          unitIds: ['unidade-central-lisboa', 'unidade-norte'],
+        },
+      ],
+      offers: baseCatalog.offers.flatMap((offer) => [
+        offer,
+        { ...offer, id: 'ricardo-first-norte', unitId: 'unidade-norte' },
+      ]),
+    }
+
+    const result = resolvePendingBookingContext(multiUnitCatalog, baseJourney)
+    expect(result).toEqual({
+      kind: 'needs-input',
+      message: expect.stringContaining('Em que unidade'),
+    })
+  })
+
   it('never resolves the pending Ricardo request to another professional', () => {
     const result = resolvePendingBookingContext(catalog(), {
       ...baseJourney,

@@ -80,6 +80,58 @@ function makeOrthogonalEmbedding(): number[] {
   return v
 }
 
+function makePendingTimeCatalog() {
+  return {
+    units: [{ id: 'uc', name: 'Unidade Central', active: true }],
+    specialties: [{ id: 'cardiology', name: 'Cardiologia', active: true }],
+    professionals: [
+      {
+        id: 'ricardo-oli',
+        name: 'Dr. Ricardo Oli',
+        specialtyId: 'cardiology',
+        unitIds: ['uc'],
+        active: true,
+      },
+      {
+        id: 'ana-monteiro',
+        name: 'Dra. Ana Monteiro',
+        specialtyId: 'cardiology',
+        unitIds: ['uc'],
+        active: true,
+      },
+    ],
+    services: [
+      { id: 'first-consultation', name: 'Primeira Consulta', active: true },
+      { id: 'follow-up', name: 'Consulta de Retorno', active: true },
+    ],
+    offers: [
+      {
+        id: 'ricardo-first',
+        unitId: 'uc',
+        specialtyId: 'cardiology',
+        professionalId: 'ricardo-oli',
+        serviceId: 'first-consultation',
+        priceCents: 9000,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none' as const,
+        active: true,
+      },
+      {
+        id: 'ricardo-follow-up',
+        unitId: 'uc',
+        specialtyId: 'cardiology',
+        professionalId: 'ricardo-oli',
+        serviceId: 'follow-up',
+        priceCents: 0,
+        eligibilityRequired: false,
+        returnEligibilityRole: 'none' as const,
+        active: true,
+      },
+    ],
+    insuranceCoverages: [],
+  }
+}
+
 function makeStream(...tokens: string[]) {
   return {
     async *[Symbol.asyncIterator]() {
@@ -522,6 +574,156 @@ describe('POST /chat/:tenant — SSE streaming', () => {
       consentGiven: true,
       messages: [{ role: 'assistant', content: 'Confirma a marcação?' }],
       journey: { currentStage: 'otp_verified', isPhoneVerified: true, startedAt: now, lastUpdatedAt: now },
+    })
+
+    const response = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'sim' }], sessionId })
+
+    expect(response.status).toBe(200)
+    expect(response.text).toContain('Não há uma marcação pendente de confirmação')
+    expect(mockChatCreate).not.toHaveBeenCalled()
+  })
+
+  it('repeats the missing catalog question twice and escalates on the third ambiguous answer', async () => {
+    const sessionId = uuidv4()
+    const now = new Date()
+    await upsertOperationalCatalog(TENANT, makePendingTimeCatalog())
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      consentGiven: true,
+      messages: [{ role: 'assistant', content: 'Qual serviço pretende marcar?' }],
+      journey: {
+        currentStage: 'otp_verified',
+        isPhoneVerified: true,
+        patientName: 'Paciente Teste',
+        pendingProfessionalId: 'ricardo-oli',
+        resolvedDate: '2027-01-04',
+        pendingTime: '16:00',
+        pendingTimeDate: '2027-01-04',
+        pendingTimeExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        pendingTimeAttempts: 0,
+        startedAt: now,
+        lastUpdatedAt: now,
+      },
+    })
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) return ok(makeTenantConfig({ tools: ['agenda'], timezone: 'Europe/Lisbon' }))
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+
+    for (const answer of ['não sei', 'ainda não sei']) {
+      const response = await request(app)
+        .post(`/chat/${TENANT}`)
+        .send({ messages: [{ role: 'user', content: answer }], sessionId })
+      expect(response.status).toBe(200)
+      expect(response.text).toContain('Qual serviço')
+    }
+
+    const final = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'não consigo escolher' }], sessionId })
+    expect(final.status).toBe(200)
+    expect(final.text).toContain('encaminhar o pedido para a clínica')
+    expect((await SessionModel.findOne({ sessionId }))?.journey?.pendingTime).toBeUndefined()
+  })
+
+  it('answers a clarification question without consuming pendingTime', async () => {
+    const sessionId = uuidv4()
+    const now = new Date()
+    await upsertOperationalCatalog(TENANT, makePendingTimeCatalog())
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      consentGiven: true,
+      messages: [{ role: 'assistant', content: 'Qual serviço pretende marcar?' }],
+      journey: {
+        currentStage: 'otp_verified',
+        isPhoneVerified: true,
+        patientName: 'Paciente Teste',
+        pendingProfessionalId: 'ricardo-oli',
+        resolvedDate: '2027-01-04',
+        pendingTime: '16:00',
+        pendingTimeDate: '2027-01-04',
+        pendingTimeExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        startedAt: now,
+        lastUpdatedAt: now,
+      },
+    })
+    mockChatCreate.mockResolvedValue(makeStream('Posso esclarecer a sua dúvida.'))
+
+    const response = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'por que?' }], sessionId })
+
+    expect(response.status).toBe(200)
+    expect((await SessionModel.findOne({ sessionId }))?.journey?.pendingTime).toBe('16:00')
+  })
+
+  it('clears pendingTime when the patient changes professional or subject', async () => {
+    const sessionId = uuidv4()
+    const now = new Date()
+    await upsertOperationalCatalog(TENANT, makePendingTimeCatalog())
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      consentGiven: true,
+      messages: [{ role: 'assistant', content: 'Qual serviço pretende marcar?' }],
+      journey: {
+        currentStage: 'otp_verified',
+        isPhoneVerified: true,
+        pendingProfessionalId: 'ricardo-oli',
+        pendingTime: '16:00',
+        pendingTimeDate: '2027-01-04',
+        pendingTimeExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        startedAt: now,
+        lastUpdatedAt: now,
+      },
+    })
+    mockChatCreate.mockResolvedValue(makeStream('Certo.'))
+
+    const response = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'quero saber os preços' }], sessionId })
+
+    expect(response.status).toBe(200)
+    expect((await SessionModel.findOne({ sessionId }))?.journey?.pendingTime).toBeUndefined()
+
+    await SessionModel.updateOne(
+      { sessionId, tenantSlug: TENANT },
+      {
+        $set: {
+          'journey.pendingProfessionalId': 'ricardo-oli',
+          'journey.pendingTime': '16:00',
+          'journey.pendingTimeDate': '2027-01-04',
+          'journey.pendingTimeExpiresAt': new Date(Date.now() + 10 * 60 * 1000),
+        },
+      },
+    )
+    const professionalChange = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'quero marcar com Dra. Ana Monteiro' }], sessionId })
+    expect(professionalChange.status).toBe(200)
+    expect((await SessionModel.findOne({ sessionId }))?.journey?.pendingTime).toBeUndefined()
+    expect((await SessionModel.findOne({ sessionId }))?.journey?.pendingProfessionalId).toBe(
+      'ana-monteiro',
+    )
+  })
+
+  it('intercepts sim after an expired proposal even when the stage is no longer otp_verified', async () => {
+    const sessionId = uuidv4()
+    const now = new Date()
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      consentGiven: true,
+      messages: [{ role: 'assistant', content: 'A proposta expirou.' }],
+      journey: { currentStage: 'appointment_reserved', startedAt: now, lastUpdatedAt: now },
     })
 
     const response = await request(app)

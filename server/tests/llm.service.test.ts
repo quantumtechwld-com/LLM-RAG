@@ -166,6 +166,18 @@ describe('streamChat', () => {
     expect(toolResultCode({ horarios: [{ horario: '10:00' }] })).toBe('OK')
   })
 
+  it('streams citation brackets without duplicating them for a tenant without reservation tools', async () => {
+    mockCreate.mockResolvedValueOnce(makeStream('Resposta baseada na fonte [1].', null))
+
+    const result = await streamChat(MESSAGES, '', CONFIG)
+    if (!result.ok) throw new Error('expected ok result')
+    const chunks = await collect(result.value)
+
+    expect(chunks.filter((chunk) => !chunk.done).map((chunk) => chunk.delta).join('')).toBe(
+      'Resposta baseada na fonte [1].',
+    )
+  })
+
   it('injects RAG context into system prompt', async () => {
     mockCreate.mockResolvedValueOnce(makeStream(null))
 
