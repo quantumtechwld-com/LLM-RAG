@@ -39,8 +39,16 @@ describe('appointment time normalization', () => {
     ['pode ser às 16:00', '16:00'],
     ['quero marcar, pode ser 16h', '16:00'],
     ['às 14.30, por favor', '14:30'],
+    ['quero com a Dra. Ana Monteiro às 16:00', '16:00'],
+    ['pode ser às 00:00', '00:00'],
+    ['pode ser à 01:00', '01:00'],
   ])('extracts %s from a natural scheduling sentence', (input, expected) => {
     expect(extractNaturalTimeSelection(input)).toEqual({ ok: true, time: expected })
+  })
+
+  it('does not interpret OTP or a year as a natural appointment time', () => {
+    expect(extractNaturalTimeSelection('756011')).toBeNull()
+    expect(extractNaturalTimeSelection('2026')).toBeNull()
   })
 
   it('rejects natural years and off-grid times without turning them into appointments', () => {

@@ -630,6 +630,49 @@ describe('POST /chat/:tenant — SSE streaming', () => {
     expect((await SessionModel.findOne({ sessionId }))?.journey?.pendingTime).toBeUndefined()
   })
 
+  it('treats a catalog answer as resolved instead of ambiguous', async () => {
+    const sessionId = uuidv4()
+    const now = new Date()
+    await upsertOperationalCatalog(TENANT, makePendingTimeCatalog())
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      consentGiven: true,
+      messages: [{ role: 'assistant', content: 'Qual serviço pretende marcar?' }],
+      journey: {
+        currentStage: 'otp_verified',
+        isPhoneVerified: true,
+        patientName: 'Paciente Teste',
+        pendingProfessionalId: 'ricardo-oli',
+        resolvedDate: '2027-01-04',
+        pendingTime: '16:00',
+        pendingTimeDate: '2027-01-04',
+        pendingTimeExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        pendingTimeAttempts: 0,
+        startedAt: now,
+        lastUpdatedAt: now,
+      },
+    })
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) return ok(makeTenantConfig({ tools: ['agenda'], timezone: 'Europe/Lisbon' }))
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+    mockChatCreate
+      .mockResolvedValueOnce(makeToolCallStream('reservar_consulta', '{}'))
+      .mockResolvedValueOnce(makeStream('Proposta criada.'))
+
+    const response = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'primeira consulta' }], sessionId })
+
+    expect(response.status).toBe(200)
+    const journey = (await SessionModel.findOne({ sessionId }))?.journey
+    expect(journey?.pendingTimeAttempts).toBeUndefined()
+    expect(journey?.pendingTime).toBeUndefined()
+    expect(await AppointmentProposalModel.countDocuments({ sessionId, tenantSlug: TENANT })).toBe(1)
+  })
+
   it('answers a clarification question without consuming pendingTime', async () => {
     const sessionId = uuidv4()
     const now = new Date()
