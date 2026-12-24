@@ -1,6 +1,7 @@
 import OpenAI from 'openai'
 import { env } from '../env'
 import { logger } from '../logger'
+import { availabilityInstruction, buildClickableScheduleOptions } from './clickable-options.service'
 import { AppError, ErrorCode } from '@core/errors'
 import { abortableDelay, isAbortError, throwIfAborted } from '@core/abort'
 import { ok, err, type Result } from '@core/result'
@@ -150,6 +151,7 @@ export async function streamChat(
   signal?: AbortSignal,
   forceToolName?: string,
   forcedToolArguments?: Record<string, unknown>,
+  clientCapabilities?: readonly string[],
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const today = new Date().toISOString().slice(0, 10)
   const basePrompt = `${config.persona.systemPrompt}\n\nData de hoje: ${today}`
@@ -221,6 +223,7 @@ export async function streamChat(
         undefined,
         signal,
         forcedToolArguments,
+        clientCapabilities,
       ),
     )
   } catch (error) {
@@ -435,6 +438,7 @@ async function* chunkGenerator(
   bookingState?: BookingState,
   signal?: AbortSignal,
   forcedToolArguments?: Record<string, unknown>,
+  clientCapabilities?: readonly string[],
 ): AsyncGenerator<ChatChunk> {
   const currentBookingState: BookingState = bookingState ?? { attempted: false, confirmed: false }
   // Só entra em modo "buffered" (sem streaming token-a-token da ronda final) quando o tenant tem
@@ -629,6 +633,19 @@ async function* chunkGenerator(
         return
       }
 
+      const clickableAvailability =
+        tc.name === 'buscar_disponibilidade' &&
+        channel === 'web' &&
+        config.agent?.clickableOptions === true &&
+        clientCapabilities?.includes('options') === true &&
+        result &&
+        typeof result === 'object'
+          ? buildClickableScheduleOptions(result as Record<string, unknown>, detectedLanguage)
+          : null
+      if (clickableAvailability) {
+        yield { delta: '', done: false, opcoes: clickableAvailability }
+      }
+
       // Regista o resultado REAL de reservar_consulta em currentBookingState (mutado por
       // referência, propagado para todas as rondas seguintes desta mesma resposta) — nunca deixa
       // o texto final em linguagem natural ser a única fonte de verdade sobre uma marcação.
@@ -713,10 +730,18 @@ async function* chunkGenerator(
         }
       }
 
+      const modelToolResult =
+        clickableAvailability && result && typeof result === 'object'
+          ? {
+              ...(result as Record<string, unknown>),
+              horarios: undefined,
+              instrucao_assistente: availabilityInstruction(detectedLanguage),
+            }
+          : result
       toolResults.push({
         role: 'tool',
         tool_call_id: tc.id,
-        content: JSON.stringify(result),
+        content: JSON.stringify(modelToolResult),
       })
     }
 
@@ -781,6 +806,8 @@ async function* chunkGenerator(
       channel,
       currentBookingState,
       signal,
+      forcedToolArguments,
+      clientCapabilities,
     )
     return
   }

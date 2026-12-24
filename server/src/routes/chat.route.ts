@@ -35,8 +35,14 @@ import {
 import type { ProposalScope } from '@repositories/appointment-proposal.repository'
 import { isUnambiguousProposalAffirmation } from '@services/appointment-proposal.service'
 import { calcularDataFn, confirmProposalAtTransportBoundary } from '../tools/agenda.tool'
-import { extractNaturalTimeSelection, extractStrictTimeSelection } from '@utils/appointment-time'
+import {
+  extractNaturalTimeSelection,
+  extractStrictTimeSelection,
+  normalizeAppointmentTime,
+} from '@utils/appointment-time'
 import { env } from '../env'
+import { agendaTool } from '../tools/agenda.tool'
+import { buildClickableScheduleOptions } from '@services/clickable-options.service'
 
 // SEC-016: mergeParams exposes req.params['tenant'] set by app.use('/chat/:tenant', ...)
 const router = Router({ mergeParams: true })
@@ -54,7 +60,29 @@ const ChatBodySchema = z.object({
     .max(50),
   sessionId: z.string().uuid().optional(),
   consentGiven: z.literal(true).optional(),
+  clientCapabilities: z
+    .array(z.enum(['options']))
+    .max(10)
+    .optional(),
 })
+
+const ScheduleOptionActionSchema = z.discriminatedUnion('tipo', [
+  z
+    .object({
+      sessionId: z.string().uuid(),
+      tipo: z.literal('selecionar_horario'),
+      data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      hora: z.string().regex(/^\d{2}:\d{2}$/),
+    })
+    .strict(),
+  z
+    .object({
+      sessionId: z.string().uuid(),
+      tipo: z.literal('ver_mais'),
+      data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    })
+    .strict(),
+])
 
 const ProposalConfirmBodySchema = z
   .object({
@@ -474,6 +502,252 @@ function proposalConfirmationText(result: unknown): string {
   }
   return 'Não foi possível confirmar a proposta. Podemos preparar uma nova opção.'
 }
+
+function writeOptionSseResponse(
+  res: Response,
+  sessionId: string,
+  message: string,
+  options?: ReturnType<typeof buildClickableScheduleOptions>,
+  proposal?: Record<string, unknown>,
+): void {
+  setSseHeaders(res, sessionId, [])
+  res.write(
+    `data: ${JSON.stringify({ delta: message, done: false, ...(options ? { opcoes: options } : {}), ...(proposal ? { proposta: proposal } : {}) })}\n\n`,
+  )
+  res.write(`data: ${JSON.stringify({ delta: '', done: true })}\n\n`)
+  res.end()
+}
+
+async function handleScheduleOptionAction(req: Request, res: Response): Promise<void> {
+  const parsed = ScheduleOptionActionSchema.safeParse(req.body)
+  const tenant = z.string().min(1).max(100).safeParse(req.params['tenant'])
+  if (!parsed.success || !tenant.success) {
+    res
+      .status(400)
+      .json({ error: { code: 'BAD_REQUEST', message: 'Invalid schedule option action' } })
+    return
+  }
+  const { sessionId, tipo, data } = parsed.data
+  const tenantSlug = tenant.data
+  const actorKey = resolveActorKey(req, res, tenantSlug, sessionId)
+  if (isAdminActor(res)) {
+    res
+      .status(403)
+      .json({
+        error: { code: 'FORBIDDEN', message: 'Admin sessions cannot select booking options' },
+      })
+    return
+  }
+  if (!(await validateSessionBinding(res, sessionId, tenantSlug, actorKey))) return
+  if (!(await getSessionConsent(sessionId, tenantSlug, actorKey))) {
+    res
+      .status(403)
+      .json({
+        error: { code: 'CONSENT_REQUIRED', message: 'Consent is required before booking actions' },
+      })
+    return
+  }
+  if ((await getSessionChannel(sessionId, tenantSlug)) !== 'web') {
+    res
+      .status(404)
+      .json({ error: { code: 'OPTION_NOT_FOUND', message: 'Schedule option not found' } })
+    return
+  }
+  const tenantResult = await getTenant(tenantSlug)
+  if (!tenantResult.ok) {
+    res
+      .status(tenantResult.error.statusHttp)
+      .json({ error: { code: tenantResult.error.code, message: tenantResult.error.message } })
+    return
+  }
+  if (tenantResult.value.agent?.clickableOptions !== true) {
+    res
+      .status(404)
+      .json({
+        error: { code: 'OPTIONS_DISABLED', message: 'Clickable schedule options are disabled' },
+      })
+    return
+  }
+  const journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
+  const otpSatisfied = !env.OTP_ENABLED || journey?.isPhoneVerified === true
+  if (!journey || !otpSatisfied) {
+    res
+      .status(403)
+      .json({
+        error: {
+          code: 'OTP_REQUIRED',
+          message: 'Identity verification is required before selecting a schedule option',
+        },
+      })
+    return
+  }
+  const availabilityDate = journey.resolvedDate ?? data
+  const availability = await agendaTool.handler({
+    function: 'buscar_disponibilidade',
+    arguments: {
+      data: availabilityDate,
+      professionalId: journey.resolvedProfessionalId,
+      forceFresh: true,
+    },
+    tenantSlug,
+    tenantConfig: tenantResult.value,
+    sessionId,
+    actorKey,
+    channel: 'web',
+    userTurnText: '',
+  })
+  const availabilityRecord =
+    availability && typeof availability === 'object'
+      ? (availability as Record<string, unknown>)
+      : {}
+  const history = await getHistory(sessionId, tenantSlug, actorKey)
+  const language = detectSessionLanguage(history)
+  if (journey.resolvedDate !== data) {
+    const options = buildClickableScheduleOptions(availabilityRecord, language)
+    writeOptionSseResponse(
+      res,
+      sessionId,
+      'Esta lista de horários já não é válida. Veja a disponibilidade actualizada.',
+      options ?? undefined,
+    )
+    return
+  }
+  if (tipo === 'ver_mais') {
+    const options = buildClickableScheduleOptions(availabilityRecord, language, 12)
+    writeOptionSseResponse(
+      res,
+      sessionId,
+      options ? 'Mais horários disponíveis:' : 'Não existem mais horários disponíveis.',
+      options ?? undefined,
+    )
+    return
+  }
+  const hora = parsed.data.hora
+  if (!hora) {
+    res
+      .status(400)
+      .json({ error: { code: 'BAD_REQUEST', message: 'hora is required for schedule selection' } })
+    return
+  }
+  const normalized = normalizeAppointmentTime(hora)
+  const availableTimes = Array.isArray(availabilityRecord.horarios)
+    ? availabilityRecord.horarios
+        .map((item) =>
+          item && typeof item === 'object' ? (item as Record<string, unknown>).horario : undefined,
+        )
+        .filter((value): value is string => typeof value === 'string')
+    : []
+  if (!normalized.ok || !availableTimes.includes(normalized.time)) {
+    const options = buildClickableScheduleOptions(availabilityRecord, language)
+    writeOptionSseResponse(
+      res,
+      sessionId,
+      'Esse horário já não está disponível. Escolha um dos horários actualizados.',
+      options ?? undefined,
+    )
+    return
+  }
+  const missing = !journey.resolvedServiceId
+    ? 'serviço'
+    : !journey.resolvedUnitId
+      ? 'unidade'
+      : null
+  const selectedMessage = `Horário escolhido: ${normalized.time}`
+  const proposalState = await invalidatePendingForNewUserTurn(
+    { tenantSlug, sessionId, actorKey, channel: 'web' },
+    selectedMessage,
+  )
+  if (proposalState === 'confirming') {
+    writeOptionSseResponse(
+      res,
+      sessionId,
+      'A confirmação anterior ainda está a ser processada. Não iniciei outra alteração.',
+    )
+    return
+  }
+  if (missing) {
+    await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+      pendingTime: normalized.time,
+      pendingTimeDate: data,
+      pendingTimeExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      pendingTimeAttempts: 0,
+    })
+    const question =
+      missing === 'serviço' ? 'Qual serviço pretende marcar?' : 'Em que unidade pretende marcar?'
+    await persistConversation(
+      sessionId,
+      tenantSlug,
+      actorKey,
+      [{ role: 'user', content: selectedMessage }],
+      question,
+    )
+    writeOptionSseResponse(res, sessionId, question)
+    return
+  }
+  const result = await agendaTool.handler({
+    function: 'reservar_consulta',
+    arguments: {
+      paciente: journey.patientName,
+      unitId: journey.resolvedUnitId,
+      specialtyId: journey.resolvedSpecialtyId,
+      professionalId: journey.resolvedProfessionalId,
+      serviceId: journey.resolvedServiceId,
+      data,
+      hora: normalized.time,
+    },
+    tenantSlug,
+    tenantConfig: tenantResult.value,
+    sessionId,
+    actorKey,
+    channel: 'web',
+    userTurnText: selectedMessage,
+  })
+  const resultRecord =
+    result && typeof result === 'object' ? (result as Record<string, unknown>) : {}
+  const message =
+    typeof resultRecord.mensagem === 'string'
+      ? resultRecord.mensagem
+      : 'Não foi possível preparar a proposta para esse horário.'
+  const proposal =
+    resultRecord.proposta && typeof resultRecord.proposta === 'object'
+      ? (resultRecord.proposta as Record<string, unknown>)
+      : null
+  const proposalId =
+    typeof resultRecord.propostaId === 'string' ? resultRecord.propostaId : undefined
+  const summary =
+    proposal?.resumo && typeof proposal.resumo === 'object'
+      ? (proposal.resumo as Record<string, unknown>)
+      : null
+  const options =
+    proposalId && summary
+      ? {
+          id: proposalId,
+          resumo: summary,
+          ...(typeof proposal?.expiresAt === 'string' ? { expiresAt: proposal.expiresAt } : {}),
+        }
+      : undefined
+  await persistConversation(
+    sessionId,
+    tenantSlug,
+    actorKey,
+    [{ role: 'user', content: selectedMessage }],
+    message,
+  )
+  logger.info(
+    {
+      event: 'chat.schedule_option.selected',
+      tenantSlug,
+      sessionId,
+      date: data,
+      time: normalized.time,
+      result: options ? 'proposal_created' : 'rejected',
+    },
+    'Schedule option processed',
+  )
+  writeOptionSseResponse(res, sessionId, message, undefined, options)
+}
+
+router.post('/options/select', asyncRoute(handleScheduleOptionAction))
 
 async function writeOperationalFallback(
   res: Response,
@@ -1277,6 +1551,7 @@ router.post(
             abortController.signal,
             forceToolName,
             forcedToolArguments,
+            requestData.clientCapabilities,
           )
         : await streamChat(
             chatContext.allMessages,
@@ -1290,6 +1565,7 @@ router.post(
             abortController.signal,
             forceToolName,
             forcedToolArguments,
+            requestData.clientCapabilities,
           )
     } catch (error) {
       if (abortController.signal.aborted || isAbortError(error)) {

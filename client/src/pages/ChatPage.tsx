@@ -11,9 +11,11 @@ import {
   getPaymentStatus,
   invalidateBookingProposal,
   streamMessage,
+  selectScheduleOption,
   submitFeedback,
   type BookingProposal,
   type BookingProposalConfirmation,
+  type ChatStreamChunk,
 } from '@api/chat'
 import { ensureChatToken, storeKey } from '@api/auth'
 import { AppFooter } from '@components/AppFooter'
@@ -134,6 +136,8 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
   const [feedbackMap, setFeedbackMap] = useState<Record<string, 'up' | 'down'>>({})
   const [ragSourcesMap, setRagSourcesMap] = useState<Record<string, string[]>>({})
   const [paymentRetry, setPaymentRetry] = useState<{ appointmentId: string; sessionId: string } | null>(null)
+  const [scheduleOptions, setScheduleOptions] = useState<NonNullable<ChatStreamChunk['opcoes']> | null>(null)
+  const [scheduleOptionsBusy, setScheduleOptionsBusy] = useState(false)
   const sessionIdRef = useRef<string | undefined>(
     sessionStorage.getItem(`de_chat_session_${tenant}`) ?? undefined,
   )
@@ -304,6 +308,7 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
     setChatError(null)
     setProposalError(null)
     setBookingOutcome(null)
+    setScheduleOptions(null)
 
     const userContent = input.trim()
     const userMsg: ChatMessage = { id: newId(), role: 'user', content: userContent, createdAt: new Date() }
@@ -335,6 +340,7 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
             setProposalError(null)
           }
         }
+        if (chunk.opcoes) setScheduleOptions(chunk.opcoes)
         if (!chunk.done) {
           setMessages((prev) => {
             const copy = [...prev]
@@ -367,6 +373,42 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
       setTimeout(() => inputRef.current?.focus(), 0)
     }
   }, [input, streaming, tenant, messages, t])
+
+  const handleScheduleOption = useCallback(async (tipo: 'selecionar_horario' | 'ver_mais', data: string, hora?: string) => {
+    const sessionId = sessionIdRef.current
+    if (!sessionId || scheduleOptionsBusy || streaming) return
+    setScheduleOptions(null)
+    setScheduleOptionsBusy(true)
+    const label = tipo === 'ver_mais' ? 'Ver mais horários' : `Horário escolhido: ${hora}`
+    setMessages((prev) => [
+      ...prev,
+      { id: newId(), role: 'user', content: label, createdAt: new Date() },
+      { id: newId(), role: 'assistant', content: '', createdAt: new Date() },
+    ])
+    try {
+      const result = await selectScheduleOption(tenant, sessionId, { tipo, data, ...(hora ? { hora } : {}) })
+      sessionIdRef.current = result.sessionId
+      for await (const chunk of result.stream) {
+        if (chunk.proposta) {
+          bookingProposalRef.current = chunk.proposta
+          setBookingProposal(chunk.proposta)
+        }
+        if (chunk.opcoes) setScheduleOptions(chunk.opcoes)
+        if (!chunk.done && chunk.delta) {
+          setMessages((prev) => {
+            const copy = [...prev]
+            const last = copy[copy.length - 1]
+            if (last?.role === 'assistant') copy[copy.length - 1] = { ...last, content: last.content + chunk.delta }
+            return copy
+          })
+        }
+      }
+    } catch (error: unknown) {
+      setChatError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setScheduleOptionsBusy(false)
+    }
+  }, [scheduleOptionsBusy, streaming, tenant])
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -651,6 +693,36 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
                         )}
                       </div>
                     ))}
+
+                    {scheduleOptions && (
+                      <div className="mx-auto w-full max-w-[88%] rounded-xl border border-gray-200 bg-white p-3" aria-label="Horários disponíveis">
+                        {scheduleOptions.grupos.map((group) => (
+                          <div key={group.periodo} className="mb-3 last:mb-0">
+                            <p className="mb-1.5 text-xs font-semibold text-gray-500">
+                              {group.periodo === 'manha' ? 'Manhã' : 'Tarde'}
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              {group.itens.map((item) => (
+                                <button
+                                  key={`${group.periodo}-${item.valor}`}
+                                  type="button"
+                                  disabled={scheduleOptionsBusy || streaming}
+                                  aria-label={item.valor === 'ver_mais' ? 'Ver mais horários' : `Escolher ${item.rotulo}`}
+                                  onClick={() => void handleScheduleOption(
+                                    item.valor === 'ver_mais' ? 'ver_mais' : 'selecionar_horario',
+                                    scheduleOptions.data,
+                                    item.valor === 'ver_mais' ? undefined : item.valor,
+                                  )}
+                                  className="rounded-md border border-gray-300 px-3 py-1.5 text-sm hover:border-gray-500 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {item.rotulo}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     {bookingProposal && (
                       <BookingProposalCard

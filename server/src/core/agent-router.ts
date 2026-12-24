@@ -42,6 +42,7 @@ export async function routeMessage(
   signal?: AbortSignal,
   forceToolName?: string,
   forcedToolArguments?: Record<string, unknown>,
+  clientCapabilities?: readonly string[],
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const agentConfig = config.agent
 
@@ -79,6 +80,7 @@ export async function routeMessage(
           signal,
           forceToolName,
           forcedToolArguments,
+          ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
         )
       : streamChat(
           compressed,
@@ -92,6 +94,7 @@ export async function routeMessage(
           signal,
           forceToolName,
           forcedToolArguments,
+          ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
         )
   }
 
@@ -171,6 +174,7 @@ export async function routeMessage(
             signal,
             forceToolName,
             forcedToolArguments,
+            ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
           )
         : handleScheduling(
             compressed,
@@ -183,7 +187,23 @@ export async function routeMessage(
             actorKey,
             channel,
             signal,
+            undefined,
+            undefined,
+            ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
           )
+    }
+    if (!forceToolName && clientCapabilities === undefined && !signal) {
+      return handleScheduling(
+        compressed,
+        context,
+        config,
+        tools,
+        classification.intent,
+        sessionId,
+        detectedLanguage,
+        actorKey,
+        channel,
+      )
     }
     return forceToolName
       ? handleScheduling(
@@ -199,6 +219,7 @@ export async function routeMessage(
           undefined,
           forceToolName,
           forcedToolArguments,
+          ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
         )
       : handleScheduling(
           compressed,
@@ -210,6 +231,10 @@ export async function routeMessage(
           detectedLanguage,
           actorKey,
           channel,
+          undefined,
+          undefined,
+          undefined,
+          ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
         )
   }
 

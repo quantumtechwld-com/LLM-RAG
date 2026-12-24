@@ -68,6 +68,7 @@ export const TenantConfigSchema = z
         escalationIntent: z.string().optional(),
         fallbackIntent: z.string().optional(),
         toolIntents: z.array(z.string()).optional(),
+        clickableOptions: z.boolean().optional(),
       })
       .optional(),
     whatsapp: z

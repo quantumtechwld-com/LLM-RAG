@@ -35,6 +35,12 @@ export type ChatStreamChunk = ChatChunk & {
   error?: string
 }
 
+export type ScheduleOptionAction = {
+  tipo: 'selecionar_horario' | 'ver_mais'
+  data: string
+  hora?: string
+}
+
 export type BookingProposalErrorKind = 'expired' | 'slot-unavailable' | 'generic'
 
 export class BookingProposalError extends Error {
@@ -153,12 +159,15 @@ function parseChatChunk(value: unknown): ChatStreamChunk {
   if (error !== undefined && typeof error !== 'string') {
     throw new Error('Invalid chat stream event')
   }
+  const optionsValue = value['opcoes']
+  const opcoes = isRecord(optionsValue) ? (optionsValue as ChatChunk['opcoes']) : undefined
 
   return {
     delta: typeof delta === 'string' ? delta : '',
     done: value['done'],
     ...(proposta ? { proposta } : {}),
     ...(typeof error === 'string' ? { error } : {}),
+    ...(opcoes ? { opcoes } : {}),
   }
 }
 
@@ -302,10 +311,12 @@ export async function streamMessage(
   message: Message,
   sessionId?: string,
   consentGiven = false,
+  clientCapabilities: readonly string[] = ['options'],
 ): Promise<StreamResult> {
   const body: Record<string, unknown> = { messages: [message] }
   if (sessionId !== undefined) body['sessionId'] = sessionId
   if (consentGiven) body['consentGiven'] = true
+  body['clientCapabilities'] = clientCapabilities
 
   const res = await apiFetch(tenant, `/api/chat/${tenant}`, 'chat', {
     method: 'POST',
@@ -347,4 +358,42 @@ export async function streamMessage(
   }
 
   return { sessionId: responseSessionId, ragSources, stream: gen() }
+}
+
+export async function selectScheduleOption(
+  tenant: string,
+  sessionId: string,
+  action: ScheduleOptionAction,
+): Promise<StreamResult> {
+  const res = await apiFetch(tenant, `/api/chat/${tenant}/options/select`, 'chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId, ...action }),
+  })
+  const responseSessionId = res.headers.get('x-session-id') ?? sessionId
+  if (!res.ok || !res.body) {
+    const err = (await res.json().catch(() => null)) as { error?: { message?: string } } | null
+    throw new Error(err?.error?.message ?? `Não foi possível seleccionar o horário (${res.status})`)
+  }
+  const reader = res.body.getReader()
+  async function* gen(): AsyncGenerator<ChatStreamChunk> {
+    const decoder = new TextDecoder()
+    let buffer = ''
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const events = buffer.split('\n\n')
+        buffer = events.pop() ?? ''
+        for (const event of events) {
+          const line = event.replace(/^data: /, '').trim()
+          if (line) yield parseChatChunk(JSON.parse(line) as unknown)
+        }
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  }
+  return { sessionId: responseSessionId, ragSources: [], stream: gen() }
 }

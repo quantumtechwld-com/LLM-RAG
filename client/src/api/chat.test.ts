@@ -7,6 +7,7 @@ import {
   confirmBookingProposal,
   getPaymentStatus,
   invalidateBookingProposal,
+  selectScheduleOption,
   streamMessage,
 } from './chat'
 import { apiFetch } from './http'
@@ -228,7 +229,7 @@ describe('booking proposal API', () => {
     const requestBody = mockedApiFetch.mock.calls[0]?.[3]?.body
     expect(typeof requestBody).toBe('string')
     if (typeof requestBody === 'string') {
-      expect(JSON.parse(requestBody)).toMatchObject({ consentGiven: true })
+      expect(JSON.parse(requestBody)).toMatchObject({ consentGiven: true, clientCapabilities: ['options'] })
     }
     expect(chunks[0]?.proposta).toEqual({
       id: proposalId,
@@ -243,5 +244,47 @@ describe('booking proposal API', () => {
       },
       expiresAt: '2027-01-10T10:00:00.000Z',
     })
+  })
+
+  it('posts a schedule option to its dedicated endpoint and parses selectable options', async () => {
+    mockedApiFetch.mockResolvedValue(
+      new Response(
+        [
+          `data: ${JSON.stringify({
+            delta: 'Escolha um horário.',
+            done: false,
+            opcoes: {
+              tipo: 'horario',
+              data: '2026-12-24',
+              grupos: [{ periodo: 'manha', itens: [{ rotulo: '10:00', valor: '10:00' }] }],
+            },
+          })}`,
+          'data: {"delta":"","done":true}',
+          '',
+        ].join('\n\n'),
+        { status: 200, headers: { 'content-type': 'text/event-stream', 'x-session-id': sessionId } },
+      ),
+    )
+
+    const result = await selectScheduleOption(tenant, sessionId, {
+      tipo: 'selecionar_horario',
+      data: '2026-12-24',
+      hora: '10:00',
+    })
+    const chunks = []
+    for await (const chunk of result.stream) chunks.push(chunk)
+
+    expect(mockedApiFetch).toHaveBeenCalledWith(
+      tenant,
+      `/api/chat/${tenant}/options/select`,
+      'chat',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({
+        sessionId,
+        tipo: 'selecionar_horario',
+        data: '2026-12-24',
+        hora: '10:00',
+      }) }),
+    )
+    expect(chunks[0]?.opcoes?.grupos[0]?.itens[0]?.valor).toBe('10:00')
   })
 })

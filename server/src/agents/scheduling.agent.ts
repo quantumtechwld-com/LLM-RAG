@@ -26,6 +26,7 @@ export function handleScheduling(
   signal?: AbortSignal,
   forceToolName?: string,
   forcedToolArguments?: Record<string, unknown>,
+  clientCapabilities?: readonly string[],
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const overlay = config.agent?.specialistOverlays?.[intent] ?? DEFAULT_OVERLAY
   const agentConfig: TenantConfig = {
@@ -44,5 +45,6 @@ export function handleScheduling(
     signal,
     forceToolName,
     forcedToolArguments,
+    clientCapabilities,
   )
 }

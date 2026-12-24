@@ -101,6 +101,8 @@ export interface TenantAgentConfig {
   // omissão — retrocompatível — activar por tenant apenas depois de validado (rollout restrito
   // a listar_opcoes_agenda/entrar_na_fila).
   catalogDisambiguationMemory?: boolean
+  /** Opt-in structured schedule buttons for web clients that declare the capability. */
+  clickableOptions?: boolean
 }
 
 export interface TenantWhatsAppConfig {
@@ -302,6 +304,15 @@ export interface PendingAppointmentTime {
 export interface ChatChunk {
   delta: string
   done: boolean
+  error?: string
+  opcoes?: {
+    tipo: 'horario'
+    data: string
+    grupos: Array<{
+      periodo: 'manha' | 'tarde'
+      itens: Array<{ rotulo: string; valor: string }>
+    }>
+  }
   proposta?: {
     id: string
     resumo: {
