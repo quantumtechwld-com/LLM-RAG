@@ -49,6 +49,9 @@ const SESSION_KEYS = [
   'session-persist-1',
   'session-a',
   'session-b',
+  'sms-approved-once',
+  'sms-expired',
+  'sms-max-attempts',
 ]
 const NORMALIZED_SESSION_KEYS = SESSION_KEYS.map((sessionKey) =>
   createHash('sha256').update(sessionKey).digest('hex'),
@@ -180,6 +183,54 @@ describe('sendOtp — phone number normalisation', () => {
     expect(result.sucesso).toBe(true)
     expect(result.canal).toBe('sms')
     expect(mockVerificationsCreate).toHaveBeenCalledWith({ to: expectedE164, channel: 'sms' })
+  })
+})
+
+describe('verifyOtp — Twilio Verify SMS outcomes', () => {
+  beforeEach(() => {
+    mockEnv.OTP_ENABLED = true
+    mockEnv.TWILIO_ACCOUNT_SID = 'test-account-sid'
+    mockEnv.TWILIO_VERIFY_SERVICE_SID = 'test-service-sid'
+  })
+
+  it('accepts an approved SMS code once and keeps a later rejected check unverified', async () => {
+    mockVerificationsCreate.mockResolvedValue({ status: 'pending' })
+    mockVerificationChecksCreate
+      .mockResolvedValueOnce({ status: 'approved' })
+      .mockResolvedValueOnce({ status: 'pending' })
+
+    await expect(sendOtp('+351919000010')).resolves.toMatchObject({ sucesso: true, canal: 'sms' })
+    await expect(verifyOtp('+351919000010', '123456', TENANT, 'sms-approved-once')).resolves.toMatchObject({
+      valido: true,
+    })
+    await expect(verifyOtp('+351919000010', '123456', TENANT, 'sms-approved-once')).resolves.toMatchObject({
+      valido: false,
+    })
+    await expect(isOtpVerified(TENANT, 'sms-approved-once', '+351919000010')).resolves.toBe(true)
+    expect(mockVerificationChecksCreate).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects an SMS code when Twilio reports it expired or cancelled', async () => {
+    mockVerificationChecksCreate.mockResolvedValue({ status: 'canceled' })
+
+    await expect(verifyOtp('+351919000011', '123456', TENANT, 'sms-expired')).resolves.toMatchObject({
+      valido: false,
+      motivo: 'Código inválido ou expirado. Solicite um novo código.',
+    })
+    await expect(isOtpVerified(TENANT, 'sms-expired', '+351919000011')).resolves.toBe(false)
+  })
+
+  it('fails closed when Twilio reports the SMS verification attempt limit', async () => {
+    mockVerificationChecksCreate.mockRejectedValue({ code: 60202 })
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await expect(verifyOtp('+351919000012', '000000', TENANT, 'sms-max-attempts')).resolves.toMatchObject({
+        valido: false,
+      })
+    }
+
+    await expect(isOtpVerified(TENANT, 'sms-max-attempts', '+351919000012')).resolves.toBe(false)
+    expect(mockVerificationChecksCreate).toHaveBeenCalledTimes(5)
   })
 })
 

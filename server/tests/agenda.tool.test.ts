@@ -2313,4 +2313,41 @@ describe('reservar_consulta — OTP gate (OTP_ENABLED=true)', () => {
     expect(bookResult.sucesso).toBe(true)
     expect(bookResult.consultaId).toBe('appt-otp-001')
   })
+
+  it('full Ricardo Oli flow: SMS OTP resumes the selected time and creates a proposal', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockSendOtp.mockResolvedValueOnce({ sucesso: true, mensagem: 'Código enviado', canal: 'sms' })
+    mockVerifyOtp.mockResolvedValueOnce({ valido: true })
+    mockIsOtpVerified.mockResolvedValueOnce(false).mockResolvedValue(true)
+
+    const sent = await agendaTool.handler(
+      call('enviar_otp', { telefone: PHONE }, SESSION),
+    ) as { sucesso: boolean }
+    expect(sent.sucesso).toBe(true)
+
+    const verified = await agendaTool.handler(
+      call('verificar_otp', { telefone: PHONE, codigo: '123456' }, SESSION),
+    ) as { valido: boolean }
+    expect(verified.valido).toBe(true)
+
+    const proposal = await agendaTool.handler(
+      call('reservar_consulta', {
+        paciente: 'Paciente Ricardo',
+        unitId: 'uc',
+        specialtyId: 'cardiology',
+        professionalId: 'ricardo-oli',
+        serviceId: 'first-consultation',
+        data: SLOT_DATE,
+        hora: SLOT_TIME,
+        telefone: PHONE,
+      }, SESSION),
+    ) as { sucesso: boolean; propostaId?: string }
+
+    expect(proposal.sucesso).toBe(true)
+    expect(proposal.propostaId).toEqual(expect.any(String))
+    expect(mockSendOtp).toHaveBeenCalledWith(PHONE, '351')
+    expect(mockVerifyOtp).toHaveBeenCalledWith(PHONE, '123456', TENANT, SESSION, '351')
+    expect(mockCreateAppointment).not.toHaveBeenCalled()
+    expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(1)
+  })
 })
