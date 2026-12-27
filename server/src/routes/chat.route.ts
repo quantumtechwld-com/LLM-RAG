@@ -352,9 +352,10 @@ export function resolvePendingBookingContext(
   catalog: NonNullable<Awaited<ReturnType<typeof getOperationalCatalog>>>,
   journey: NonNullable<Awaited<ReturnType<typeof getSessionJourney>>>,
 ): PendingBookingResolution | null {
-  if (!journey.pendingProfessionalId) return null
+  const professionalId = journey.pendingProfessionalId ?? journey.resolvedProfessionalId
+  if (!professionalId) return null
   const professional = catalog.professionals.find(
-    (candidate) => candidate.id === journey.pendingProfessionalId && candidate.active,
+    (candidate) => candidate.id === professionalId && candidate.active,
   )
   if (!professional) {
     return {
@@ -378,8 +379,9 @@ export function resolvePendingBookingContext(
   const units = professional.unitIds
     .map((id) => catalog.units.find((candidate) => candidate.id === id && candidate.active))
     .filter((unit): unit is NonNullable<typeof unit> => Boolean(unit))
-  const selectedUnit = journey.pendingUnitId
-    ? units.find((unit) => unit.id === journey.pendingUnitId)
+  const selectedUnitId = journey.pendingUnitId ?? journey.resolvedUnitId
+  const selectedUnit = selectedUnitId
+    ? units.find((unit) => unit.id === selectedUnitId)
     : units.length === 1
       ? units[0]
       : undefined
@@ -402,9 +404,10 @@ export function resolvePendingBookingContext(
       offer.unitId === selectedUnit.id,
   )
   const serviceIds = [...new Set(offers.map((offer) => offer.serviceId))]
+  const requestedServiceId = journey.pendingServiceId ?? journey.resolvedServiceId
   const selectedServiceId =
-    journey.pendingServiceId && serviceIds.includes(journey.pendingServiceId)
-      ? journey.pendingServiceId
+    requestedServiceId && serviceIds.includes(requestedServiceId)
+      ? requestedServiceId
       : serviceIds.length === 1
         ? serviceIds[0]
         : undefined
@@ -531,20 +534,16 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
   const tenantSlug = tenant.data
   const actorKey = resolveActorKey(req, res, tenantSlug, sessionId)
   if (isAdminActor(res)) {
-    res
-      .status(403)
-      .json({
-        error: { code: 'FORBIDDEN', message: 'Admin sessions cannot select booking options' },
-      })
+    res.status(403).json({
+      error: { code: 'FORBIDDEN', message: 'Admin sessions cannot select booking options' },
+    })
     return
   }
   if (!(await validateSessionBinding(res, sessionId, tenantSlug, actorKey))) return
   if (!(await getSessionConsent(sessionId, tenantSlug, actorKey))) {
-    res
-      .status(403)
-      .json({
-        error: { code: 'CONSENT_REQUIRED', message: 'Consent is required before booking actions' },
-      })
+    res.status(403).json({
+      error: { code: 'CONSENT_REQUIRED', message: 'Consent is required before booking actions' },
+    })
     return
   }
   if ((await getSessionChannel(sessionId, tenantSlug)) !== 'web') {
@@ -561,24 +560,37 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
     return
   }
   if (tenantResult.value.agent?.clickableOptions !== true) {
-    res
-      .status(404)
-      .json({
-        error: { code: 'OPTIONS_DISABLED', message: 'Clickable schedule options are disabled' },
-      })
+    res.status(404).json({
+      error: { code: 'OPTIONS_DISABLED', message: 'Clickable schedule options are disabled' },
+    })
     return
   }
-  const journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
+  let journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
   const otpSatisfied = !env.OTP_ENABLED || journey?.isPhoneVerified === true
   if (!journey || !otpSatisfied) {
-    res
-      .status(403)
-      .json({
-        error: {
-          code: 'OTP_REQUIRED',
-          message: 'Identity verification is required before selecting a schedule option',
-        },
-      })
+    res.status(403).json({
+      error: {
+        code: 'OTP_REQUIRED',
+        message: 'Identity verification is required before selecting a schedule option',
+      },
+    })
+    return
+  }
+  const catalog = await getOperationalCatalog(tenantSlug)
+  const pendingResolution =
+    catalog && journey ? resolvePendingBookingContext(catalog, journey) : null
+  if (pendingResolution?.kind === 'ready') {
+    journey = pendingResolution.journey
+    await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+      resolvedProfessionalId: journey.resolvedProfessionalId!,
+      resolvedSpecialtyId: journey.resolvedSpecialtyId!,
+      resolvedUnitId: journey.resolvedUnitId!,
+      resolvedServiceId: journey.resolvedServiceId!,
+    })
+  }
+  const effectiveProfessionalId = journey.resolvedProfessionalId ?? journey.pendingProfessionalId
+  if (pendingResolution?.kind === 'needs-input' && !effectiveProfessionalId) {
+    writeOptionSseResponse(res, sessionId, pendingResolution.message)
     return
   }
   const availabilityDate = journey.resolvedDate ?? data
@@ -586,8 +598,9 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
     function: 'buscar_disponibilidade',
     arguments: {
       data: availabilityDate,
-      professionalId: journey.resolvedProfessionalId,
+      professionalId: effectiveProfessionalId,
       forceFresh: true,
+      allowIncompleteContext: true,
     },
     tenantSlug,
     tenantConfig: tenantResult.value,
@@ -673,7 +686,11 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
       pendingTimeAttempts: 0,
     })
     const question =
-      missing === 'serviço' ? 'Qual serviço pretende marcar?' : 'Em que unidade pretende marcar?'
+      pendingResolution?.kind === 'needs-input'
+        ? pendingResolution.message
+        : missing === 'serviço'
+          ? 'Qual serviço pretende marcar?'
+          : 'Em que unidade pretende marcar?'
     await persistConversation(
       sessionId,
       tenantSlug,
@@ -1448,6 +1465,7 @@ router.post(
               data: journey.resolvedDate,
               professionalId: journey.resolvedProfessionalId,
               forceFresh: true,
+              allowIncompleteContext: true,
             },
             tenantSlug,
             tenantConfig: tenantResult.value,

@@ -135,14 +135,11 @@ async function persistJourneyState(
   }
 }
 
-// F-DISAMBIG (2026-07-25): guardarrail de estabilidade — reaproveitar unidade/especialidade/
-// profissional/serviço já resolvidos numa sessão evita repetir perguntas de desambiguação já
-// respondidas (bug real: utente confirmava "Psiquiatria" várias vezes e o fluxo nunca avançava).
-// Desactivado por omissão (agent.catalogDisambiguationMemory) — nunca corre para tenants que não
-// activarem explicitamente a flag, e falha sempre em modo "silencioso" (nunca lança, nunca
-// bloqueia a resposta principal) para não introduzir um novo ponto de falha no fluxo de agenda.
+// F-DISAMBIG (2026-07-25): os IDs canónicos resolvidos numa sessão são estado operacional,
+// não uma optimização opcional. Sem esta persistência, a disponibilidade podia ser calculada
+// com um contexto diferente do catálogo que o paciente acabou de escolher.
 function isCatalogDisambiguationMemoryEnabled(call: ToolCall): boolean {
-  return call.tenantConfig?.agent?.catalogDisambiguationMemory === true && Boolean(call.sessionId)
+  return Boolean(call.sessionId)
 }
 
 async function loadDisambiguationMemory(call: ToolCall): Promise<{
@@ -155,6 +152,8 @@ async function loadDisambiguationMemory(call: ToolCall): Promise<{
   try {
     const journey = await getSessionJourney(call.sessionId, call.tenantSlug)
     if (!journey) return null
+    // These are canonical IDs already resolved from the operational catalog. They are
+    // intentionally available to every scheduling session, regardless of optional agent flags.
     return {
       ...(journey.resolvedUnitId ? { resolvedUnitId: journey.resolvedUnitId } : {}),
       ...(journey.resolvedSpecialtyId ? { resolvedSpecialtyId: journey.resolvedSpecialtyId } : {}),
@@ -204,10 +203,10 @@ async function loadPendingCatalogIntent(call: ToolCall): Promise<{
   }
 }
 
-/** Persists newly-resolved canonical catalog IDs for future turns. Best-effort/fire-and-forget
- * semantics: never throws, never blocks the tool response — a failure here only means the next
- * turn won't benefit from the memory shortcut, it never breaks the current turn. */
-function persistResolvedCatalogSelection(
+/** Persists newly-resolved canonical catalog IDs for future turns. The write is awaited so a
+ * following turn cannot observe a half-resolved context or race with session cleanup. Failures
+ * remain best-effort and never turn a valid catalog response into a 500. */
+async function persistResolvedCatalogSelection(
   call: ToolCall,
   fields: {
     resolvedUnitId?: string | null
@@ -215,10 +214,12 @@ function persistResolvedCatalogSelection(
     resolvedProfessionalId?: string | null
     resolvedServiceId?: string | null
   },
-): void {
+): Promise<void> {
   if (!isCatalogDisambiguationMemoryEnabled(call)) return
   if (Object.keys(fields).length === 0) return
-  persistJourneyState(call, fields).catch((err: unknown) => {
+  try {
+    await persistJourneyState(call, fields)
+  } catch (err: unknown) {
     logger.warn(
       {
         event: 'session.journey.persist_error',
@@ -228,7 +229,7 @@ function persistResolvedCatalogSelection(
       },
       'Falha ao persistir IDs de catálogo resolvidos — não bloqueia a resposta actual',
     )
-  })
+  }
 }
 
 export { generateSlotsForDate }
@@ -670,6 +671,47 @@ async function handleBuscarDisponibilidade(
     return {
       error:
         'Parâmetro "professionalId" é obrigatório — chama listar_opcoes_agenda primeiro para obter o ID canónico do profissional.',
+    }
+  }
+
+  // Do not expose a schedule until the catalog context is complete when a
+  // professional has more than one operational unit or service.  The route
+  // uses allowIncompleteContext only while preserving a clicked time as
+  // pendingTime; normal LLM calls must resolve the missing catalog field first.
+  if (!args['allowIncompleteContext'] && call.sessionId) {
+    const catalog = await getOperationalCatalog(tenantSlug)
+    const journey = await getSessionJourney(call.sessionId, tenantSlug)
+    const professional = catalog?.professionals.find(
+      (candidate) => candidate.id === professionalId && candidate.active,
+    )
+    if (catalog && journey && professional) {
+      const activeUnits = professional.unitIds.filter((unitId) =>
+        catalog.units.some((unit) => unit.id === unitId && unit.active),
+      )
+      const selectedUnitId = journey.pendingUnitId ?? journey.resolvedUnitId
+      if (!selectedUnitId && activeUnits.length > 1) {
+        return {
+          error: 'MISSING_BOOKING_CONTEXT',
+          mensagem: `Em que unidade pretende marcar com ${professional.name}?`,
+          horarios: [],
+        }
+      }
+      const serviceId = journey.pendingServiceId ?? journey.resolvedServiceId
+      const eligibleOffers = catalog.offers.filter(
+        (offer) =>
+          offer.active &&
+          !offer.eligibilityRequired &&
+          offer.professionalId === professional.id &&
+          (!selectedUnitId || offer.unitId === selectedUnitId),
+      )
+      const serviceIds = new Set(eligibleOffers.map((offer) => offer.serviceId))
+      if (!serviceId && serviceIds.size > 1) {
+        return {
+          error: 'MISSING_BOOKING_CONTEXT',
+          mensagem: `Qual serviço pretende marcar com ${professional.name}?`,
+          horarios: [],
+        }
+      }
     }
   }
 
@@ -3026,7 +3068,7 @@ async function handleListarOpcoesAgenda(
     { tipo: 'servico', filter: servico, resolution: serviceResolution },
   ])
   if (nestedAmbiguous.length > 0) {
-    persistResolvedCatalogSelection(call, {
+    await persistResolvedCatalogSelection(call, {
       resolvedUnitId: unitResolved.id,
       resolvedSpecialtyId: specialtyResolved.id,
     })
@@ -3050,7 +3092,7 @@ async function handleListarOpcoesAgenda(
   // Persist the resolved selection in one write. Separate fire-and-forget upserts here can race
   // when this is the first tool call for a session, allowing the concurrent upserts to contend
   // on the session's unique key and lose the top-level memory fields.
-  persistResolvedCatalogSelection(call, {
+  await persistResolvedCatalogSelection(call, {
     resolvedUnitId: unitResolved.id,
     resolvedSpecialtyId: specialtyResolved.id,
     ...(professionalResolved ? { resolvedProfessionalId: professionalResolved.id } : {}),

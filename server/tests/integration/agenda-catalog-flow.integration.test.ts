@@ -514,8 +514,8 @@ describe('listar_opcoes_agenda — resolução exacta tem prioridade sobre corre
   })
 })
 
-// ─── F-DISAMBIG — memória de desambiguação por sessão (agent.catalogDisambiguationMemory) ─────
-describe('listar_opcoes_agenda — memória de desambiguação por sessão (catalogDisambiguationMemory)', () => {
+// ─── F-DISAMBIG — memória canónica de catálogo por sessão ───────────────────────────────────
+describe('listar_opcoes_agenda — memória canónica de catálogo por sessão', () => {
   it('preserva o profissional explícito através de histórico antigo, nome/telefone e OTP', async () => {
     await seedCmpRicardoCatalog()
     const sessionId = 'sess-otp-pending-professional'
@@ -857,7 +857,7 @@ describe('listar_opcoes_agenda — memória de desambiguação por sessão (cata
     expect(stored?.journey?.resolvedSpecialtyId).toBe('esp-psiquiatria')
   })
 
-  it('sem a flag activa (comportamento por omissão), a segunda chamada sem filtros volta a pedir unidade e especialidade', async () => {
+  it('persiste a selecção canónica mesmo sem a flag opcional de memória', async () => {
     await seedPsiquiatriaCatalog()
     const sessionId = 'sess-sem-memoria'
 
@@ -869,10 +869,10 @@ describe('listar_opcoes_agenda — memória de desambiguação por sessão (cata
       call('listar_opcoes_agenda', {}, sessionId),
     )) as ListarOpcoesResponse
 
-    // Comportamento antigo preservado: sem unidade/especialidade nesta chamada, só o catálogo
-    // de topo é devolvido — nunca profissionais/ofertas.
-    expect(segunda.ofertas).toBeUndefined()
-    expect(segunda.profissionais).toBeUndefined()
+    expect(segunda.ofertas?.length).toBeGreaterThan(0)
+    expect(segunda.ofertas?.every((offer) => offer.unitId === 'lisboa' && offer.specialtyId === 'esp-psiquiatria')).toBe(
+      true,
+    )
   })
 
   it('reaproveita também o profissional já escolhido, sem reabrir a ambiguidade de "mais de um profissional"', async () => {

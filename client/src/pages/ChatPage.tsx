@@ -379,7 +379,7 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
     if (!sessionId || scheduleOptionsBusy || streaming) return
     setScheduleOptions(null)
     setScheduleOptionsBusy(true)
-    const label = tipo === 'ver_mais' ? 'Ver mais horários' : `Horário escolhido: ${hora}`
+    const label = tipo === 'ver_mais' ? 'Ver mais horários' : `A validar horário: ${hora}`
     setMessages((prev) => [
       ...prev,
       { id: newId(), role: 'user', content: label, createdAt: new Date() },

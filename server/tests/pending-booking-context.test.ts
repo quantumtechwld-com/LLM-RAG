@@ -118,4 +118,23 @@ describe('pending professional booking context', () => {
     expect(JSON.stringify(result)).not.toContain('Ana')
     expect(JSON.stringify(result)).not.toContain('Carolina')
   })
+
+  it('resolves a previously canonicalized professional when pending intent is already consumed', () => {
+    const result = resolvePendingBookingContext(catalog(), {
+      ...baseJourney,
+      pendingProfessionalId: undefined,
+      resolvedProfessionalId: 'ricardo-oli',
+      resolvedUnitId: 'unidade-central-lisboa',
+    })
+
+    expect(result).toEqual({
+      kind: 'ready',
+      journey: expect.objectContaining({
+        resolvedProfessionalId: 'ricardo-oli',
+        resolvedSpecialtyId: 'esp-cardiologia',
+        resolvedUnitId: 'unidade-central-lisboa',
+        resolvedServiceId: 'first-consultation',
+      }),
+    })
+  })
 })

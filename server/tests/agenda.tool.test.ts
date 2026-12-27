@@ -33,6 +33,7 @@ const mockIsOtpVerified = vi.hoisted(() => vi.fn())
 const mockGetPatientProfile = vi.hoisted(() => vi.fn())
 const mockUpsertPatientProfile = vi.hoisted(() => vi.fn())
 const mockUpdateSessionJourney = vi.hoisted(() => vi.fn())
+const mockGetSessionJourney = vi.hoisted(() => vi.fn())
 const mockGetSessionConsent = vi.hoisted(() => vi.fn())
 const mockQuoteActiveOfferBySelection = vi.hoisted(() => vi.fn())
 const mockConsumeReturnGrantAndCreateAppointment = vi.hoisted(() => vi.fn())
@@ -85,6 +86,7 @@ vi.mock('../src/repositories/waitlist.repository', () => ({
 vi.mock('../src/repositories/session.repository', () => ({
   updateSessionJourney: mockUpdateSessionJourney,
   getSessionConsent: mockGetSessionConsent,
+  getSessionJourney: mockGetSessionJourney,
 }))
 
 vi.mock('../src/services/noshow.service', () => ({
@@ -257,6 +259,7 @@ beforeEach(async () => {
   mockFindActiveWaitlistEntriesForOffer.mockResolvedValue([]) // sem duplicados por defeito
   mockGetActiveWaitlistEntriesByPhone.mockResolvedValue([]) // sem entradas por defeito
   mockGetOperationalCatalog.mockResolvedValue(null) // sem catálogo por defeito — activado por teste quando necessário
+  mockGetSessionJourney.mockResolvedValue(null)
   mockLoggerInfo.mockReset()
   mockQuoteActiveOfferBySelection.mockResolvedValue({
     offer: {
@@ -338,6 +341,63 @@ describe('buscar_disponibilidade', () => {
     mockGetBookedSlotIds.mockResolvedValueOnce(['slot-2026-07-06-0900-outro-profissional'])
     const result = await agendaTool.handler(call('buscar_disponibilidade', { data: '2026-07-06' })) as { horarios: { horario: string }[] }
     expect(result.horarios.some((h) => h.horario === '09:00')).toBe(true)
+  })
+
+  it('requires the missing service before listing slots when the professional has multiple services', async () => {
+    mockGetSessionJourney.mockResolvedValue({
+      currentStage: 'otp_verified',
+      pendingProfessionalId: 'miguel-azevedo',
+      resolvedProfessionalId: 'miguel-azevedo',
+      resolvedUnitId: 'uc',
+      startedAt: new Date(),
+      lastUpdatedAt: new Date(),
+    })
+    mockGetOperationalCatalog.mockResolvedValue({
+      units: [{ id: 'uc', name: 'Unidade Centro', active: true }],
+      professionals: [{ id: 'miguel-azevedo', name: 'Dr Miguel Azevedo', active: true, specialtyId: 'dermatology', unitIds: ['uc'] }],
+      offers: [
+        { id: 'offer-first', unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo', serviceId: 'first', priceCents: 1, eligibilityRequired: false, returnEligibilityRole: 'none', active: true },
+        { id: 'offer-return', unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo', serviceId: 'return', priceCents: 1, eligibilityRequired: false, returnEligibilityRole: 'none', active: true },
+      ],
+    })
+
+    const result = await agendaTool.handler(
+      call('buscar_disponibilidade', { data: '2026-07-06' }, SESSION),
+    ) as { error: string; mensagem: string; horarios: unknown[] }
+
+    expect(result.error).toBe('MISSING_BOOKING_CONTEXT')
+    expect(result.mensagem).toContain('Qual serviço')
+    expect(result.horarios).toEqual([])
+    expect(mockGetBookedSlotIds).not.toHaveBeenCalled()
+  })
+
+  it('requires the missing unit before listing slots when the professional works in multiple units', async () => {
+    mockGetSessionJourney.mockResolvedValue({
+      currentStage: 'otp_verified',
+      pendingProfessionalId: 'miguel-azevedo',
+      resolvedProfessionalId: 'miguel-azevedo',
+      startedAt: new Date(),
+      lastUpdatedAt: new Date(),
+    })
+    mockGetOperationalCatalog.mockResolvedValue({
+      units: [
+        { id: 'uc', name: 'Unidade Centro', active: true },
+        { id: 'un', name: 'Unidade Norte', active: true },
+      ],
+      professionals: [{ id: 'miguel-azevedo', name: 'Dr Miguel Azevedo', active: true, specialtyId: 'dermatology', unitIds: ['uc', 'un'] }],
+      offers: [
+        { id: 'offer-first-uc', unitId: 'uc', specialtyId: 'dermatology', professionalId: 'miguel-azevedo', serviceId: 'first', priceCents: 1, eligibilityRequired: false, returnEligibilityRole: 'none', active: true },
+      ],
+    })
+
+    const result = await agendaTool.handler(
+      call('buscar_disponibilidade', { data: '2026-07-06' }, SESSION),
+    ) as { error: string; mensagem: string; horarios: unknown[] }
+
+    expect(result.error).toBe('MISSING_BOOKING_CONTEXT')
+    expect(result.mensagem).toContain('Em que unidade')
+    expect(result.horarios).toEqual([])
+    expect(mockGetBookedSlotIds).not.toHaveBeenCalled()
   })
 })
 
