@@ -152,6 +152,13 @@ export async function streamChat(
   forceToolName?: string,
   forcedToolArguments?: Record<string, unknown>,
   clientCapabilities?: readonly string[],
+  persistedPaymentState?:
+    | 'pending'
+    | 'awaiting_confirmation'
+    | 'paid'
+    | 'expired'
+    | 'cancelled'
+    | 'stripe_unavailable',
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const today = new Date().toISOString().slice(0, 10)
   const basePrompt = `${config.persona.systemPrompt}\n\nData de hoje: ${today}`
@@ -224,6 +231,7 @@ export async function streamChat(
         signal,
         forcedToolArguments,
         clientCapabilities,
+        persistedPaymentState,
       ),
     )
   } catch (error) {
@@ -263,6 +271,13 @@ interface BookingState {
   /** true quando a reserva está em pending_payment — o LLM deve partilhar o link; a guardrail
    * não substitui o texto (que contém o checkoutUrl), mas bloqueia falsas confirmações. */
   paymentPending?: boolean
+  persistedPaymentState?:
+    | 'pending'
+    | 'awaiting_confirmation'
+    | 'paid'
+    | 'expired'
+    | 'cancelled'
+    | 'stripe_unavailable'
   /** Mensagem determinística (já construída pela tool, com dados reais) da reserva confirmada — usada
    *  como fallback em português quando `details` não está disponível. */
   message?: string
@@ -410,6 +425,12 @@ function resolveBookingAwareFinalText(
     // correctly presents the payment link (which may contain the appointmentId triggering the regex).
     return llmText
   }
+  if (
+    bookingState.persistedPaymentState === 'stripe_unavailable' &&
+    (looksLikeUnbackedProposalRequest(llmText) || looksLikeUnverifiedBookingConfirmation(llmText))
+  ) {
+    return 'Não consegui confirmar o estado do pagamento neste momento. Não criei um novo checkout; tente novamente mais tarde.'
+  }
   if (bookingState.attempted && looksLikeUnverifiedBookingConfirmation(llmText)) {
     return bookingState.lastError
       ? `Não foi possível concluir a marcação: ${bookingState.lastError}`
@@ -439,8 +460,13 @@ async function* chunkGenerator(
   signal?: AbortSignal,
   forcedToolArguments?: Record<string, unknown>,
   clientCapabilities?: readonly string[],
+  persistedPaymentState?: BookingState['persistedPaymentState'],
 ): AsyncGenerator<ChatChunk> {
   const currentBookingState: BookingState = bookingState ?? { attempted: false, confirmed: false }
+  if (persistedPaymentState) currentBookingState.persistedPaymentState = persistedPaymentState
+  if (persistedPaymentState === 'pending' || persistedPaymentState === 'awaiting_confirmation') {
+    currentBookingState.paymentPending = persistedPaymentState === 'pending'
+  }
   // Só entra em modo "buffered" (sem streaming token-a-token da ronda final) quando o tenant tem
   // a tool de reserva disponível nesta conversa — mantém o TTFB rápido para todas as outras
   // interacções (FAQ/RAG), pagando o custo de latência extra só onde o risco de alucinação de
@@ -560,7 +586,18 @@ async function* chunkGenerator(
       const userTurnText = latestUserTurn?.content
       let result: unknown
       const handlerStartedAt = Date.now()
-      if (contract) {
+      if (
+        tc.name === RESERVAR_CONSULTA_TOOL_NAME &&
+        (currentBookingState.persistedPaymentState === 'pending' ||
+          currentBookingState.persistedPaymentState === 'awaiting_confirmation' ||
+          currentBookingState.persistedPaymentState === 'stripe_unavailable')
+      ) {
+        result = {
+          sucesso: false,
+          error: 'EXISTING_PAYMENT_REQUIRES_CONFIRMATION',
+          mensagem: 'Já existe uma pré-marcação ou pagamento em validação para esta sessão.',
+        }
+      } else if (contract) {
         try {
           result = await contract.handler({
             function: tc.name,
@@ -808,6 +845,7 @@ async function* chunkGenerator(
       signal,
       forcedToolArguments,
       clientCapabilities,
+      persistedPaymentState,
     )
     return
   }

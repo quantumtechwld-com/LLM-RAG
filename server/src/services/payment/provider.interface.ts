@@ -59,7 +59,17 @@ export class RefundNotSupportedError extends Error {
 export interface PaymentProviderAdapter {
   readonly name: string
   createCheckout(req: PaymentCheckoutRequest): Promise<PaymentCheckoutResult>
-  verifyWebhookSignature(rawBody: Buffer, headers: Record<string, string>, secret: string, stripeSecretKey?: string): boolean
+  /** Read-only provider reconciliation used before re-offering an existing checkout. */
+  retrieveCheckoutStatus?(req: {
+    providerRef: string
+    stripeSecretKey?: string
+  }): Promise<'paid' | 'pending' | 'expired'>
+  verifyWebhookSignature(
+    rawBody: Buffer,
+    headers: Record<string, string>,
+    secret: string,
+    stripeSecretKey?: string,
+  ): boolean
   parseWebhookEvent(
     rawBody: Buffer,
     headers: Record<string, string>,

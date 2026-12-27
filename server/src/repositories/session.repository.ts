@@ -128,6 +128,10 @@ export interface SessionJourneyState {
   pendingTimeDate?: string | null
   pendingTimeExpiresAt?: Date | null
   pendingTimeAttempts?: number | null
+  pendingPaymentReplacementAppointmentId?: string | null
+  pendingPaymentReplacementDate?: string | null
+  pendingPaymentReplacementTime?: string | null
+  pendingPaymentReplacementExpiresAt?: Date | null
 }
 
 export interface UpdateSessionJourneyInput {
@@ -154,6 +158,10 @@ export interface UpdateSessionJourneyInput {
   pendingTimeDate?: string | null
   pendingTimeExpiresAt?: Date | null
   pendingTimeAttempts?: number | null
+  pendingPaymentReplacementAppointmentId?: string | null
+  pendingPaymentReplacementDate?: string | null
+  pendingPaymentReplacementTime?: string | null
+  pendingPaymentReplacementExpiresAt?: Date | null
 }
 
 function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState | null {
@@ -194,6 +202,18 @@ function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState |
     ...(journey.pendingTimeExpiresAt ? { pendingTimeExpiresAt: journey.pendingTimeExpiresAt } : {}),
     ...(journey.pendingTimeAttempts !== undefined
       ? { pendingTimeAttempts: journey.pendingTimeAttempts }
+      : {}),
+    ...(journey.pendingPaymentReplacementAppointmentId
+      ? { pendingPaymentReplacementAppointmentId: journey.pendingPaymentReplacementAppointmentId }
+      : {}),
+    ...(journey.pendingPaymentReplacementDate
+      ? { pendingPaymentReplacementDate: journey.pendingPaymentReplacementDate }
+      : {}),
+    ...(journey.pendingPaymentReplacementTime
+      ? { pendingPaymentReplacementTime: journey.pendingPaymentReplacementTime }
+      : {}),
+    ...(journey.pendingPaymentReplacementExpiresAt
+      ? { pendingPaymentReplacementExpiresAt: journey.pendingPaymentReplacementExpiresAt }
       : {}),
   }
 }

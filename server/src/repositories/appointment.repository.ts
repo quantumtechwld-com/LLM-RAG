@@ -1028,6 +1028,44 @@ export async function getAppointmentById(
     .exec()
 }
 
+export type SessionLinkedAppointment = Pick<
+  IAppointment,
+  | '_id'
+  | 'tenantSlug'
+  | 'proposalSessionId'
+  | 'proposalActorKey'
+  | 'proposalChannel'
+  | 'paciente'
+  | 'date'
+  | 'time'
+  | 'shortCode'
+  | 'paymentRequiredAtBooking'
+  | 'status'
+> & {
+  createdAt?: Date
+}
+
+/** Finds every appointment linked to the authenticated conversation, including terminal records. */
+export async function findAppointmentsBySessionScope(scope: {
+  tenantSlug: string
+  sessionId: string
+  actorKey: string
+  channel: 'web' | 'whatsapp'
+}): Promise<SessionLinkedAppointment[]> {
+  return AppointmentModel.find({
+    tenantSlug: scope.tenantSlug,
+    proposalSessionId: scope.sessionId,
+    proposalActorKey: scope.actorKey,
+    proposalChannel: scope.channel,
+  })
+    .select(
+      '_id tenantSlug proposalSessionId proposalActorKey proposalChannel paciente date time shortCode paymentRequiredAtBooking status createdAt',
+    )
+    .sort({ createdAt: -1 })
+    .lean()
+    .exec() as Promise<SessionLinkedAppointment[]>
+}
+
 export async function findAppointmentByShortCode(
   tenantSlug: string,
   shortCode: string,

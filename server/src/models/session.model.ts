@@ -55,6 +55,10 @@ export interface ISessionJourney extends PendingAppointmentTime {
   pendingCatalogIntentUpdatedAt?: Date
   resolvedDate?: string
   resolvedTime?: string
+  pendingPaymentReplacementAppointmentId?: string
+  pendingPaymentReplacementDate?: string
+  pendingPaymentReplacementTime?: string
+  pendingPaymentReplacementExpiresAt?: Date
 }
 
 export interface ISession extends Document {
@@ -105,6 +109,10 @@ const SessionJourneySchema = new Schema<ISessionJourney>(
     pendingTimeDate: { type: String },
     pendingTimeExpiresAt: { type: Date },
     pendingTimeAttempts: { type: Number, min: 0, max: 3 },
+    pendingPaymentReplacementAppointmentId: { type: String },
+    pendingPaymentReplacementDate: { type: String },
+    pendingPaymentReplacementTime: { type: String },
+    pendingPaymentReplacementExpiresAt: { type: Date },
   },
   { _id: false },
 )

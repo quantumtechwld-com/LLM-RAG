@@ -43,6 +43,13 @@ export async function routeMessage(
   forceToolName?: string,
   forcedToolArguments?: Record<string, unknown>,
   clientCapabilities?: readonly string[],
+  persistedPaymentState?:
+    | 'pending'
+    | 'awaiting_confirmation'
+    | 'paid'
+    | 'expired'
+    | 'cancelled'
+    | 'stripe_unavailable',
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const agentConfig = config.agent
 
@@ -81,6 +88,7 @@ export async function routeMessage(
           forceToolName,
           forcedToolArguments,
           ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
+          ...(persistedPaymentState === undefined ? [] : [persistedPaymentState]),
         )
       : streamChat(
           compressed,
@@ -95,6 +103,7 @@ export async function routeMessage(
           forceToolName,
           forcedToolArguments,
           ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
+          ...(persistedPaymentState === undefined ? [] : [persistedPaymentState]),
         )
   }
 
@@ -175,6 +184,7 @@ export async function routeMessage(
             forceToolName,
             forcedToolArguments,
             ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
+            ...(persistedPaymentState === undefined ? [] : [persistedPaymentState]),
           )
         : handleScheduling(
             compressed,
@@ -190,6 +200,7 @@ export async function routeMessage(
             undefined,
             undefined,
             ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
+            ...(persistedPaymentState === undefined ? [] : [persistedPaymentState]),
           )
     }
     if (!forceToolName && clientCapabilities === undefined && !signal) {
@@ -220,6 +231,7 @@ export async function routeMessage(
           forceToolName,
           forcedToolArguments,
           ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
+          ...(persistedPaymentState === undefined ? [] : [persistedPaymentState]),
         )
       : handleScheduling(
           compressed,
@@ -235,6 +247,7 @@ export async function routeMessage(
           undefined,
           undefined,
           ...(clientCapabilities === undefined ? [] : [clientCapabilities]),
+          ...(persistedPaymentState === undefined ? [] : [persistedPaymentState]),
         )
   }
 

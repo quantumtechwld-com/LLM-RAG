@@ -35,7 +35,11 @@ export class StripeAdapter implements PaymentProviderAdapter {
     if (!Number.isInteger(req.amountCents) || req.amountCents <= 0) {
       throw new Error('Stripe checkout amount must be a positive integer')
     }
-    if (!Number.isInteger(req.expiryMinutes) || req.expiryMinutes < 30 || req.expiryMinutes > 1440) {
+    if (
+      !Number.isInteger(req.expiryMinutes) ||
+      req.expiryMinutes < 30 ||
+      req.expiryMinutes > 1440
+    ) {
       throw new Error('Stripe checkout expiry must be between 30 and 1440 minutes')
     }
     const requestedMethods = req.preferredMethods?.length ? req.preferredMethods : ['card']
@@ -52,14 +56,16 @@ export class StripeAdapter implements PaymentProviderAdapter {
     const parameters: Stripe.Checkout.SessionCreateParams = {
       mode: 'payment',
       payment_method_types: methods,
-      line_items: [{
-        price_data: {
-          currency: req.currency.toLowerCase(),
-          product_data: { name: `Marcação — ${req.tenantSlug}` },
-          unit_amount: req.amountCents,
+      line_items: [
+        {
+          price_data: {
+            currency: req.currency.toLowerCase(),
+            product_data: { name: `Marcação — ${req.tenantSlug}` },
+            unit_amount: req.amountCents,
+          },
+          quantity: 1,
         },
-        quantity: 1,
-      }],
+      ],
       success_url: req.successUrl,
       cancel_url: req.cancelUrl,
       expires_at: Math.floor(expiresAt.getTime() / 1000),
@@ -75,16 +81,18 @@ export class StripeAdapter implements PaymentProviderAdapter {
           appointmentId: req.appointmentId,
         },
       },
-      ...(methods.includes('pix') ? {
-        payment_method_options: {
-          pix: {
-            expires_after_seconds: req.expiryMinutes * 60 + 60,
-            ...(req.stripeAmountIncludesIof
-              ? { amount_includes_iof: req.stripeAmountIncludesIof }
-              : {}),
-          },
-        },
-      } : {}),
+      ...(methods.includes('pix')
+        ? {
+            payment_method_options: {
+              pix: {
+                expires_after_seconds: req.expiryMinutes * 60 + 60,
+                ...(req.stripeAmountIncludesIof
+                  ? { amount_includes_iof: req.stripeAmountIncludesIof }
+                  : {}),
+              },
+            },
+          }
+        : {}),
       ...(req.customerPhone ? { customer_creation: 'always' } : {}),
       managed_payments: { enabled: false },
     }
@@ -101,6 +109,18 @@ export class StripeAdapter implements PaymentProviderAdapter {
       ...(session.url ? { checkoutUrl: session.url } : {}),
       expiresAt,
     }
+  }
+
+  async retrieveCheckoutStatus(req: {
+    providerRef: string
+    stripeSecretKey?: string
+  }): Promise<'paid' | 'pending' | 'expired'> {
+    const session = await this.client(req.stripeSecretKey).checkout.sessions.retrieve(
+      req.providerRef,
+    )
+    if (session.status === 'expired') return 'expired'
+    if (session.payment_status === 'paid') return 'paid'
+    return 'pending'
   }
 
   verifyWebhookSignature(
@@ -151,27 +171,35 @@ export class StripeAdapter implements PaymentProviderAdapter {
       eventType: event.type,
       status: 'ignored',
       ...(data.metadata?.['tenantSlug'] ? { tenantSlug: data.metadata['tenantSlug'] } : {}),
-      ...(data.metadata?.['appointmentId'] ? { appointmentId: data.metadata['appointmentId'] } : {}),
+      ...(data.metadata?.['appointmentId']
+        ? { appointmentId: data.metadata['appointmentId'] }
+        : {}),
       ...(typeof data.amount_total === 'number'
         ? { amountCents: data.amount_total }
-        : typeof data.amount_received === 'number' ? { amountCents: data.amount_received } : {}),
+        : typeof data.amount_received === 'number'
+          ? { amountCents: data.amount_received }
+          : {}),
       ...(data.currency ? { currency: data.currency.toUpperCase() } : {}),
       rawPayload: event,
     }
 
-    if (event.type === 'checkout.session.completed' ||
-      event.type === 'checkout.session.async_payment_succeeded') {
+    if (
+      event.type === 'checkout.session.completed' ||
+      event.type === 'checkout.session.async_payment_succeeded'
+    ) {
       const session = event.data.object
       result.providerRef = session.id
       result.status = session.payment_status === 'paid' ? 'paid' : 'pending'
       if (session.amount_total !== null) result.amountCents = session.amount_total
       if (session.currency) result.currency = session.currency.toUpperCase()
       if (session.metadata?.['tenantSlug']) result.tenantSlug = session.metadata['tenantSlug']
-      if (session.metadata?.['appointmentId']) result.appointmentId = session.metadata['appointmentId']
+      if (session.metadata?.['appointmentId'])
+        result.appointmentId = session.metadata['appointmentId']
       if (session.payment_intent) {
-        result.paymentIntentId = typeof session.payment_intent === 'string'
-          ? session.payment_intent
-          : session.payment_intent.id
+        result.paymentIntentId =
+          typeof session.payment_intent === 'string'
+            ? session.payment_intent
+            : session.payment_intent.id
       }
       if (result.status === 'paid' && result.paymentIntentId) {
         const intent = await this.client(stripeSecretKey).paymentIntents.retrieve(
@@ -193,23 +221,28 @@ export class StripeAdapter implements PaymentProviderAdapter {
       if (session.amount_total !== null) result.amountCents = session.amount_total
       if (session.currency) result.currency = session.currency.toUpperCase()
       if (session.metadata?.['tenantSlug']) result.tenantSlug = session.metadata['tenantSlug']
-      if (session.metadata?.['appointmentId']) result.appointmentId = session.metadata['appointmentId']
-    } else if (event.type === 'checkout.session.async_payment_failed' ||
-      event.type === 'payment_intent.payment_failed') {
+      if (session.metadata?.['appointmentId'])
+        result.appointmentId = session.metadata['appointmentId']
+    } else if (
+      event.type === 'checkout.session.async_payment_failed' ||
+      event.type === 'payment_intent.payment_failed'
+    ) {
       result.status = 'pending'
       if (event.type === 'payment_intent.payment_failed') {
         const intent = event.data.object
         result.providerRef = intent.metadata?.['checkoutSessionId'] ?? intent.id
         result.paymentIntentId = intent.id
         if (intent.metadata?.['tenantSlug']) result.tenantSlug = intent.metadata['tenantSlug']
-        if (intent.metadata?.['appointmentId']) result.appointmentId = intent.metadata['appointmentId']
+        if (intent.metadata?.['appointmentId'])
+          result.appointmentId = intent.metadata['appointmentId']
         result.amountCents = intent.amount
         result.currency = intent.currency.toUpperCase()
       } else {
         const session = event.data.object
         result.providerRef = session.id
         if (session.metadata?.['tenantSlug']) result.tenantSlug = session.metadata['tenantSlug']
-        if (session.metadata?.['appointmentId']) result.appointmentId = session.metadata['appointmentId']
+        if (session.metadata?.['appointmentId'])
+          result.appointmentId = session.metadata['appointmentId']
         if (session.amount_total !== null) result.amountCents = session.amount_total
         if (session.currency) result.currency = session.currency.toUpperCase()
       }
@@ -223,19 +256,26 @@ export class StripeAdapter implements PaymentProviderAdapter {
     if (req.providerRef.startsWith('cs_')) {
       const session = await client.checkout.sessions.retrieve(req.providerRef)
       if (!session.payment_intent) throw new Error('No PaymentIntent found for session')
-      paymentIntentId = typeof session.payment_intent === 'string'
-        ? session.payment_intent
-        : session.payment_intent.id
+      paymentIntentId =
+        typeof session.payment_intent === 'string'
+          ? session.payment_intent
+          : session.payment_intent.id
     }
-    const refund = await client.refunds.create({
-      payment_intent: paymentIntentId,
-      amount: req.amountCents,
-      reason: 'requested_by_customer',
-      ...(req.reason ? { metadata: { internal_reason: req.reason.slice(0, 500) } } : {}),
-    }, { idempotencyKey: `payment-refund:${req.providerRef}:${req.amountCents}` })
-    const status: RefundResult['status'] = refund.status === 'succeeded'
-      ? 'refunded'
-      : refund.status === 'pending' ? 'pending' : 'failed'
+    const refund = await client.refunds.create(
+      {
+        payment_intent: paymentIntentId,
+        amount: req.amountCents,
+        reason: 'requested_by_customer',
+        ...(req.reason ? { metadata: { internal_reason: req.reason.slice(0, 500) } } : {}),
+      },
+      { idempotencyKey: `payment-refund:${req.providerRef}:${req.amountCents}` },
+    )
+    const status: RefundResult['status'] =
+      refund.status === 'succeeded'
+        ? 'refunded'
+        : refund.status === 'pending'
+          ? 'pending'
+          : 'failed'
     return { providerRefundRef: refund.id, status }
   }
 }

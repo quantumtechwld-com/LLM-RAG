@@ -43,6 +43,12 @@ import {
 import { env } from '../env'
 import { agendaTool } from '../tools/agenda.tool'
 import { buildClickableScheduleOptions } from '@services/clickable-options.service'
+import {
+  paymentStateContext,
+  resolveSessionPaymentState,
+  type SessionPaymentState,
+} from '@services/payment/session-payment-state.service'
+import { cancelPendingPaymentBooking } from '@services/payment/payment.service'
 
 // SEC-016: mergeParams exposes req.params['tenant'] set by app.use('/chat/:tenant', ...)
 const router = Router({ mergeParams: true })
@@ -1082,6 +1088,16 @@ router.post(
     // This only persists a complete, unambiguous selection; missing service/unit remains a
     // question for the patient and never causes a silent fallback to another professional.
     const journeyAfterIntent = await getSessionJourney(sessionId, tenantSlug, actorKey)
+    let persistedPaymentState: SessionPaymentState = { kind: 'none' }
+    if (journeyAfterIntent?.isPhoneVerified === true) {
+      persistedPaymentState = await resolveSessionPaymentState({
+        tenantSlug,
+        sessionId,
+        actorKey,
+        channel: 'web',
+        tenantConfig: tenantResult.value,
+      })
+    }
     const catalogAfterIntent = journeyAfterIntent ? await getOperationalCatalog(tenantSlug) : null
     const resolvedAfterIntent =
       journeyAfterIntent && catalogAfterIntent
@@ -1211,7 +1227,100 @@ router.post(
       await updateSessionJourney(sessionId, tenantSlug, actorKey, { resolvedTime: null })
       timeJourney = { ...timeJourney, resolvedTime: null }
     }
-    const selectedTime = timeSelection?.ok ? timeSelection.time : undefined
+    let selectedTime = timeSelection?.ok ? timeSelection.time : undefined
+    let selectedDate = timeJourney?.resolvedDate ?? undefined
+    if (timeSelection?.ok) {
+      const dateReference = extractDateReference(lastUserTurn)
+      selectedDate = dateReference
+        ? calcularDataFn(dateReference, tenantResult.value.timezone).data
+        : selectedDate
+    }
+    const replacementExpiresAt = timeJourney?.pendingPaymentReplacementExpiresAt
+    const replacementActive = Boolean(
+      timeJourney?.pendingPaymentReplacementAppointmentId &&
+      timeJourney.pendingPaymentReplacementDate &&
+      timeJourney.pendingPaymentReplacementTime &&
+      replacementExpiresAt &&
+      replacementExpiresAt.getTime() > Date.now(),
+    )
+    if (timeJourney?.pendingPaymentReplacementAppointmentId && !replacementActive) {
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+        pendingPaymentReplacementAppointmentId: null,
+        pendingPaymentReplacementDate: null,
+        pendingPaymentReplacementTime: null,
+        pendingPaymentReplacementExpiresAt: null,
+      })
+      timeJourney = {
+        ...timeJourney,
+        pendingPaymentReplacementAppointmentId: null,
+        pendingPaymentReplacementDate: null,
+        pendingPaymentReplacementTime: null,
+        pendingPaymentReplacementExpiresAt: null,
+      }
+    }
+    if (
+      replacementActive &&
+      lastUserTurn &&
+      isUnambiguousProposalAffirmation(lastUserTurn) &&
+      persistedPaymentState.kind === 'pending'
+    ) {
+      await cancelPendingPaymentBooking(
+        tenantSlug,
+        timeJourney!.pendingPaymentReplacementAppointmentId!,
+      )
+      selectedTime = timeJourney!.pendingPaymentReplacementTime!
+      selectedDate = timeJourney!.pendingPaymentReplacementDate!
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+        resolvedDate: selectedDate,
+        resolvedTime: selectedTime,
+        pendingPaymentReplacementAppointmentId: null,
+        pendingPaymentReplacementDate: null,
+        pendingPaymentReplacementTime: null,
+        pendingPaymentReplacementExpiresAt: null,
+      })
+      timeJourney = {
+        ...timeJourney!,
+        resolvedDate: selectedDate,
+        resolvedTime: selectedTime,
+        pendingPaymentReplacementAppointmentId: null,
+        pendingPaymentReplacementDate: null,
+        pendingPaymentReplacementTime: null,
+        pendingPaymentReplacementExpiresAt: null,
+      }
+      persistedPaymentState = { kind: 'none' }
+    }
+    if (selectedTime && persistedPaymentState.kind === 'pending' && !replacementActive) {
+      const oldAppointment = persistedPaymentState.appointment
+      const selectedAppointmentDate = selectedDate ?? timeJourney?.resolvedDate
+      if (oldAppointment.date !== selectedAppointmentDate || oldAppointment.time !== selectedTime) {
+        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+          pendingPaymentReplacementAppointmentId: oldAppointment._id.toString(),
+          pendingPaymentReplacementDate: selectedAppointmentDate ?? null,
+          pendingPaymentReplacementTime: selectedTime,
+          pendingPaymentReplacementExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        })
+        await writeOperationalFallback(
+          res,
+          sessionId,
+          tenantSlug,
+          actorKey,
+          chatContext.turnMessages,
+          chatContext.ragSources,
+          'Já existe uma pré-marcação pendente de pagamento. Deseja substituí-la por este novo horário?',
+        )
+        return
+      }
+      await writeOperationalFallback(
+        res,
+        sessionId,
+        tenantSlug,
+        actorKey,
+        chatContext.turnMessages,
+        chatContext.ragSources,
+        'Esta pré-marcação ainda aguarda pagamento. Posso ajudar com outra informação ou pode retomar o checkout existente.',
+      )
+      return
+    }
     if (selectedTime && timeJourney?.pendingTime) {
       await updateSessionJourney(sessionId, tenantSlug, actorKey, {
         pendingTime: null,
@@ -1289,7 +1398,7 @@ router.post(
           specialtyId: journey?.resolvedSpecialtyId,
           professionalId: journey?.resolvedProfessionalId,
           serviceId: journey?.resolvedServiceId,
-          data: journey?.resolvedDate,
+          data: selectedDate ?? journey?.resolvedDate,
           hora: selectedTime,
         }
       }
@@ -1551,6 +1660,12 @@ router.post(
     if (operationalContext.handled) {
       return
     }
+    const paymentAwareContext = [
+      operationalContext.context,
+      paymentStateContext(persistedPaymentState),
+    ]
+      .filter(Boolean)
+      .join('\n\n')
 
     const tools = tenantResult.value.tools ? getTools(tenantResult.value.tools) : undefined
     const detectedLang = detectSessionLanguage(chatContext.allMessages)
@@ -1559,7 +1674,7 @@ router.post(
       streamResult = tenantResult.value.agent?.enabled
         ? await routeMessage(
             chatContext.allMessages,
-            operationalContext.context,
+            paymentAwareContext,
             tenantResult.value,
             tools,
             sessionId,
@@ -1570,10 +1685,11 @@ router.post(
             forceToolName,
             forcedToolArguments,
             requestData.clientCapabilities,
+            persistedPaymentState.kind === 'none' ? undefined : persistedPaymentState.kind,
           )
         : await streamChat(
             chatContext.allMessages,
-            operationalContext.context,
+            paymentAwareContext,
             tenantResult.value,
             tools,
             sessionId,
@@ -1584,6 +1700,7 @@ router.post(
             forceToolName,
             forcedToolArguments,
             requestData.clientCapabilities,
+            persistedPaymentState.kind === 'none' ? undefined : persistedPaymentState.kind,
           )
     } catch (error) {
       if (abortController.signal.aborted || isAbortError(error)) {

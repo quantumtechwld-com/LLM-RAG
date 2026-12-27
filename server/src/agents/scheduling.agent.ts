@@ -27,6 +27,13 @@ export function handleScheduling(
   forceToolName?: string,
   forcedToolArguments?: Record<string, unknown>,
   clientCapabilities?: readonly string[],
+  persistedPaymentState?:
+    | 'pending'
+    | 'awaiting_confirmation'
+    | 'paid'
+    | 'expired'
+    | 'cancelled'
+    | 'stripe_unavailable',
 ): Promise<Result<AsyncGenerator<ChatChunk>, AppError>> {
   const overlay = config.agent?.specialistOverlays?.[intent] ?? DEFAULT_OVERLAY
   const agentConfig: TenantConfig = {
@@ -46,5 +53,6 @@ export function handleScheduling(
     forceToolName,
     forcedToolArguments,
     clientCapabilities,
+    persistedPaymentState,
   )
 }
