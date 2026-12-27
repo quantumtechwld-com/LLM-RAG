@@ -45,6 +45,8 @@ import { agendaTool } from '../tools/agenda.tool'
 import { buildClickableScheduleOptions } from '@services/clickable-options.service'
 import {
   paymentStateContext,
+  paymentStateNotice,
+  paymentStateNoticeKey,
   resolveSessionPaymentState,
   type SessionPaymentState,
 } from '@services/payment/session-payment-state.service'
@@ -1098,6 +1100,29 @@ router.post(
         tenantConfig: tenantResult.value,
       })
     }
+    const paymentQuestion =
+      /\b(pagamento|pagar|paguei|pago|checkout|link|stripe|cart[aã]o|cobran[cç]a)\b/i.test(
+        lastUserTurn ?? '',
+      )
+    const noticeKey = paymentStateNoticeKey(persistedPaymentState)
+    if (paymentQuestion && noticeKey && journeyAfterIntent?.paymentStateNoticeKey !== noticeKey) {
+      const notice = paymentStateNotice(persistedPaymentState)
+      if (notice) {
+        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+          paymentStateNoticeKey: noticeKey,
+        })
+        await writeOperationalFallback(
+          res,
+          sessionId,
+          tenantSlug,
+          actorKey,
+          chatContext.turnMessages,
+          chatContext.ragSources,
+          notice,
+        )
+        return
+      }
+    }
     const catalogAfterIntent = journeyAfterIntent ? await getOperationalCatalog(tenantSlug) : null
     const resolvedAfterIntent =
       journeyAfterIntent && catalogAfterIntent
@@ -1267,6 +1292,7 @@ router.post(
       await cancelPendingPaymentBooking(
         tenantSlug,
         timeJourney!.pendingPaymentReplacementAppointmentId!,
+        tenantResult.value.payment,
       )
       selectedTime = timeJourney!.pendingPaymentReplacementTime!
       selectedDate = timeJourney!.pendingPaymentReplacementDate!

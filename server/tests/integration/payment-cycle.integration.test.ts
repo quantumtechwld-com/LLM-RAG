@@ -35,6 +35,7 @@ import { PaymentWebhookPaymentNotFoundError } from '../../src/services/payment/p
 const mockCreateCheckout = vi.hoisted(() => vi.fn())
 const mockParseWebhookEvent = vi.hoisted(() => vi.fn())
 const mockRefund = vi.hoisted(() => vi.fn())
+const mockExpireCheckout = vi.hoisted(() => vi.fn())
 const mockSendSmsConfirmation = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockSendPaymentLinkSms = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockSendWhatsAppMessage = vi.hoisted(() => vi.fn().mockResolvedValue({ messageSids: ['SM-fixture'] }))
@@ -43,6 +44,7 @@ vi.mock('../../src/services/payment/registry', () => ({
   getPaymentProvider: vi.fn().mockReturnValue({
     name: 'stub',
     createCheckout: mockCreateCheckout,
+    expireCheckout: mockExpireCheckout,
     parseWebhookEvent: mockParseWebhookEvent,
     refund: mockRefund,
   }),
@@ -262,6 +264,7 @@ beforeEach(async () => {
     checkoutUrl: CHECKOUT_URL,
     expiresAt: new Date(Date.now() + 30 * 60 * 1000),
   } satisfies PaymentCheckoutResult)
+  mockExpireCheckout.mockReset().mockResolvedValue('expired')
   mockRefund.mockResolvedValue({ providerRefundRef: 're_stub_001', status: 'refunded' })
   mockSendPaymentLinkSms.mockReset().mockResolvedValue(undefined)
   mockSendWhatsAppMessage.mockReset().mockResolvedValue({ messageSids: ['SM-fixture'] })
@@ -296,7 +299,6 @@ describe('reservar_consulta com pagamento obrigatório', () => {
     expect(claims.appointmentId).toBe(webhookAppointmentId)
     expect(claims.exp! - claims.iat!).toBe(90 * 60)
   })
-
   it('cria apenas proposta antes da confirmação e depois devolve dados do checkout', async () => {
     const pending = await agendaTool.handler(call('reservar_consulta', OFFER_ARGS)) as Record<string, unknown>
     expect(pending['propostaId']).toEqual(expect.any(String))
@@ -827,21 +829,48 @@ describe('cancelPendingPaymentBooking — libertação imediata ao cancelar no S
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
     expect(appt?.status).toBe('pending_payment')
 
-    await cancelPendingPaymentBooking(TENANT, appt!._id.toString())
+    await cancelPendingPaymentBooking(TENANT, appt!._id.toString(), paymentConfig)
 
     const updated = await AppointmentModel.findById(appt!._id).lean()
     expect(updated?.status).toBe('cancelled')
 
     const payment = await PaymentModel.findOne({ tenantSlug: TENANT }).lean()
     expect(payment?.status).toBe('cancelled')
+    expect(mockExpireCheckout).toHaveBeenCalledWith({
+      providerRef: PROVIDER_REF,
+      stripeSecretKey: 'sk_test_payment_cycle_fixture',
+    })
+  })
+
+  it('não cancela localmente se o checkout já foi concluído no Stripe', async () => {
+    await reserveAndConfirm()
+    const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
+    mockExpireCheckout.mockResolvedValueOnce('paid')
+
+    await cancelPendingPaymentBooking(TENANT, appt!._id.toString(), paymentConfig)
+
+    expect((await AppointmentModel.findById(appt!._id).lean())?.status).toBe('pending_payment')
+    expect((await PaymentModel.findOne({ tenantSlug: TENANT }).lean())?.status).toBe('pending')
+  })
+
+  it('mantém a reserva quando o Stripe falha ao expirar o checkout', async () => {
+    await reserveAndConfirm()
+    const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
+    mockExpireCheckout.mockRejectedValueOnce(new Error('Stripe unavailable'))
+
+    await expect(cancelPendingPaymentBooking(TENANT, appt!._id.toString(), paymentConfig)).rejects.toThrow(
+      'Stripe unavailable',
+    )
+    expect((await AppointmentModel.findById(appt!._id).lean())?.status).toBe('pending_payment')
+    expect((await PaymentModel.findOne({ tenantSlug: TENANT }).lean())?.status).toBe('pending')
   })
 
   it('idempotente — segunda chamada não falha se já cancelado', async () => {
     await reserveAndConfirm()
     const appt = await AppointmentModel.findOne({ tenantSlug: TENANT }).lean()
 
-    await cancelPendingPaymentBooking(TENANT, appt!._id.toString())
-    await expect(cancelPendingPaymentBooking(TENANT, appt!._id.toString())).resolves.toBeUndefined()
+    await cancelPendingPaymentBooking(TENANT, appt!._id.toString(), paymentConfig)
+    await expect(cancelPendingPaymentBooking(TENANT, appt!._id.toString(), paymentConfig)).resolves.toBeUndefined()
   })
 
   it('não afecta appointment já pago (paid)', async () => {
@@ -852,7 +881,7 @@ describe('cancelPendingPaymentBooking — libertação imediata ao cancelar no S
     mockParseWebhookEvent.mockReturnValue(makeWebhookEvent())
     await handleWebhook(TENANT, paymentConfig, Buffer.from('body'), {})
 
-    await cancelPendingPaymentBooking(TENANT, appt!._id.toString())
+    await cancelPendingPaymentBooking(TENANT, appt!._id.toString(), paymentConfig)
 
     const updated = await AppointmentModel.findById(appt!._id).lean()
     expect(updated?.status).toBe('active') // deve permanecer active

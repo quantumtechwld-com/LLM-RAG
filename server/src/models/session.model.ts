@@ -59,6 +59,7 @@ export interface ISessionJourney extends PendingAppointmentTime {
   pendingPaymentReplacementDate?: string
   pendingPaymentReplacementTime?: string
   pendingPaymentReplacementExpiresAt?: Date
+  paymentStateNoticeKey?: string
 }
 
 export interface ISession extends Document {
@@ -113,6 +114,7 @@ const SessionJourneySchema = new Schema<ISessionJourney>(
     pendingPaymentReplacementDate: { type: String },
     pendingPaymentReplacementTime: { type: String },
     pendingPaymentReplacementExpiresAt: { type: Date },
+    paymentStateNoticeKey: { type: String },
   },
   { _id: false },
 )

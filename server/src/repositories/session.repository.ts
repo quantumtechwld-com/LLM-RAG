@@ -132,6 +132,7 @@ export interface SessionJourneyState {
   pendingPaymentReplacementDate?: string | null
   pendingPaymentReplacementTime?: string | null
   pendingPaymentReplacementExpiresAt?: Date | null
+  paymentStateNoticeKey?: string | null
 }
 
 export interface UpdateSessionJourneyInput {
@@ -162,6 +163,7 @@ export interface UpdateSessionJourneyInput {
   pendingPaymentReplacementDate?: string | null
   pendingPaymentReplacementTime?: string | null
   pendingPaymentReplacementExpiresAt?: Date | null
+  paymentStateNoticeKey?: string | null
 }
 
 function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState | null {
@@ -214,6 +216,9 @@ function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState |
       : {}),
     ...(journey.pendingPaymentReplacementExpiresAt
       ? { pendingPaymentReplacementExpiresAt: journey.pendingPaymentReplacementExpiresAt }
+      : {}),
+    ...(journey.paymentStateNoticeKey
+      ? { paymentStateNoticeKey: journey.paymentStateNoticeKey }
       : {}),
   }
 }

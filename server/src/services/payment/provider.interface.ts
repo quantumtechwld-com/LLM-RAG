@@ -59,6 +59,11 @@ export class RefundNotSupportedError extends Error {
 export interface PaymentProviderAdapter {
   readonly name: string
   createCheckout(req: PaymentCheckoutRequest): Promise<PaymentCheckoutResult>
+  /** Expires an open checkout without changing local appointment state. */
+  expireCheckout?(req: {
+    providerRef: string
+    stripeSecretKey?: string
+  }): Promise<'expired' | 'paid' | 'pending'>
   /** Read-only provider reconciliation used before re-offering an existing checkout. */
   retrieveCheckoutStatus?(req: {
     providerRef: string

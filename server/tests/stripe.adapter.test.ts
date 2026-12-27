@@ -181,6 +181,35 @@ describe('StripeAdapter.createCheckout', () => {
   })
 })
 
+describe('StripeAdapter.expireCheckout', () => {
+  it('expira uma sessão aberta', async () => {
+    mockSessionRetrieve.mockResolvedValue({ id: 'cs_open', status: 'open', payment_status: 'unpaid' })
+    mockSessionExpire.mockResolvedValue({ id: 'cs_open', status: 'expired' })
+
+    await expect(
+      makeAdapter().expireCheckout({ providerRef: 'cs_open', stripeSecretKey: 'sk_test_cmp_fixture' }),
+    ).resolves.toBe('expired')
+    expect(mockSessionExpire).toHaveBeenCalledWith('cs_open')
+  })
+
+  it('não expira nem cancela localmente uma sessão já concluída', async () => {
+    mockSessionRetrieve.mockResolvedValue({ id: 'cs_paid', status: 'complete', payment_status: 'paid' })
+
+    await expect(
+      makeAdapter().expireCheckout({ providerRef: 'cs_paid', stripeSecretKey: 'sk_test_cmp_fixture' }),
+    ).resolves.toBe('paid')
+    expect(mockSessionExpire).not.toHaveBeenCalled()
+  })
+
+  it('propaga falha do Stripe para impedir cancelamento local', async () => {
+    mockSessionRetrieve.mockRejectedValue(new Error('Stripe unavailable'))
+
+    await expect(
+      makeAdapter().expireCheckout({ providerRef: 'cs_unavailable', stripeSecretKey: 'sk_test_cmp_fixture' }),
+    ).rejects.toThrow('Stripe unavailable')
+  })
+})
+
 // ── verifyWebhookSignature ────────────────────────────────────────────────────
 
 describe('StripeAdapter.verifyWebhookSignature', () => {

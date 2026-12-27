@@ -123,6 +123,19 @@ export class StripeAdapter implements PaymentProviderAdapter {
     return 'pending'
   }
 
+  async expireCheckout(req: {
+    providerRef: string
+    stripeSecretKey?: string
+  }): Promise<'expired' | 'paid' | 'pending'> {
+    const client = this.client(req.stripeSecretKey)
+    const session = await client.checkout.sessions.retrieve(req.providerRef)
+    if (session.status === 'expired') return 'expired'
+    if (session.status === 'complete' || session.payment_status === 'paid') return 'paid'
+    if (session.status !== 'open') return 'pending'
+    const expired = await client.checkout.sessions.expire(req.providerRef)
+    return expired.status === 'expired' ? 'expired' : 'pending'
+  }
+
   verifyWebhookSignature(
     rawBody: Buffer,
     headers: Record<string, string>,

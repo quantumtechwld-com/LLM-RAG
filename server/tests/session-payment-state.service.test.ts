@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   paymentStateContext,
+  paymentStateNotice,
+  paymentStateNoticeKey,
   resolveSessionPaymentState,
 } from '@services/payment/session-payment-state.service'
 
@@ -143,5 +145,32 @@ describe('session payment state', () => {
     expect(state).toEqual({ kind: 'none' })
     expect(paymentStateContext(state)).toBe('')
     expect(findPaymentByAppointment).not.toHaveBeenCalled()
+  })
+
+  it('provides one server-owned notice key for each terminal payment state', async () => {
+    findPaymentByAppointment.mockResolvedValue({ status: 'paid', provider: 'stripe' })
+
+    const state = await resolveSessionPaymentState(input)
+    const key = paymentStateNoticeKey(state)
+
+    expect(key).toBe('paid:appointment-1')
+    expect(paymentStateNotice(state)).toBe('O pagamento desta consulta já foi confirmado.')
+    expect(paymentStateNotice(state)).not.toContain('checkout')
+  })
+
+  it('keeps stripe_unavailable ephemeral and server-controlled', async () => {
+    findPaymentByAppointment.mockResolvedValue({
+      status: 'pending',
+      provider: 'stripe',
+      providerRef: 'cs_test_1',
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    retrieveCheckoutStatus.mockRejectedValue(new Error('provider unavailable'))
+
+    const state = await resolveSessionPaymentState(input)
+
+    expect(state.kind).toBe('stripe_unavailable')
+    expect(paymentStateNotice(state)).toContain('Não criei outro checkout')
+    expect(paymentStateNoticeKey(state)).toBe('stripe_unavailable:appointment-1')
   })
 })

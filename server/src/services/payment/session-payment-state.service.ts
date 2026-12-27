@@ -16,6 +16,29 @@ export type SessionPaymentState =
   | { kind: 'cancelled'; appointment: SessionLinkedAppointment }
   | { kind: 'stripe_unavailable'; appointment: SessionLinkedAppointment }
 
+export function paymentStateNoticeKey(state: SessionPaymentState): string | undefined {
+  if (state.kind === 'none') return undefined
+  return `${state.kind}:${state.appointment._id.toString()}`
+}
+
+export function paymentStateNotice(state: SessionPaymentState): string | undefined {
+  if (state.kind === 'none') return undefined
+  if (state.kind === 'pending') {
+    return state.checkoutPath
+      ? `Existe uma pré-marcação pendente de pagamento. Pode retomar o checkout aqui: ${state.checkoutPath}`
+      : 'Existe uma pré-marcação pendente de pagamento, mas não há um checkout válido para oferecer neste momento.'
+  }
+  if (state.kind === 'awaiting_confirmation') {
+    return 'O pagamento foi detectado e está a aguardar confirmação do sistema. Não criei outro checkout.'
+  }
+  if (state.kind === 'paid') return 'O pagamento desta consulta já foi confirmado.'
+  if (state.kind === 'expired')
+    return 'O checkout desta pré-marcação expirou. É necessário iniciar uma nova marcação.'
+  if (state.kind === 'cancelled')
+    return 'A pré-marcação anterior foi cancelada. É necessário iniciar uma nova marcação.'
+  return 'Não consegui confirmar o estado do pagamento neste momento. Não criei outro checkout; tente novamente mais tarde.'
+}
+
 function appointmentPriority(appointment: SessionLinkedAppointment): number {
   if (appointment.status === 'pending_payment') return 0
   if (appointment.status === 'active') return 1

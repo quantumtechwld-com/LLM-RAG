@@ -896,9 +896,39 @@ export async function cancelPaymentForAppointment(
 export async function cancelPendingPaymentBooking(
   tenantSlug: string,
   appointmentId: string,
+  paymentConfigOverride?: TenantPaymentConfig,
 ): Promise<void> {
   const payment = await findPaymentByAppointment(tenantSlug, appointmentId)
   if (!payment || payment.status !== 'pending') return
+
+  // Never cancel the local hold while the provider checkout is still usable.
+  // A completed checkout is handled by the webhook/reconciliation path instead.
+  const provider = getPaymentProvider(payment.provider)
+  if (!provider?.expireCheckout) {
+    throw new Error(`Payment provider cannot expire checkout: ${payment.provider}`)
+  }
+  let paymentConfig = paymentConfigOverride
+  if (!paymentConfig) {
+    const tenantResult = await getTenant(tenantSlug)
+    if (!tenantResult.ok) throw new Error(`Tenant payment configuration unavailable: ${tenantSlug}`)
+    paymentConfig = tenantResult.value.payment
+  }
+  const credentials =
+    payment.provider === 'stripe' ? resolveStripeCredentials(tenantSlug, paymentConfig) : undefined
+  const providerState = await provider.expireCheckout({
+    providerRef: payment.providerRef,
+    ...(credentials?.secretKey ? { stripeSecretKey: credentials.secretKey } : {}),
+  })
+  if (providerState === 'paid') {
+    logger.warn(
+      { event: 'payment.cancel_blocked_paid_checkout', tenantSlug, appointmentId },
+      'Checkout was already paid; local appointment was not cancelled',
+    )
+    return
+  }
+  if (providerState !== 'expired') {
+    throw new Error('Checkout could not be expired safely')
+  }
   const cancelledPayment = await transitionPendingPayment(
     tenantSlug,
     payment.providerRef,
