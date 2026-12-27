@@ -178,6 +178,33 @@ function getLastUserMessage(messages: Message[]): Message | undefined {
   return [...messages].reverse().find((message) => message.role === 'user')
 }
 
+function extractPendingOtpCode(
+  text: string | undefined,
+  journey: Awaited<ReturnType<typeof getSessionJourney>>,
+): string | null {
+  if (
+    !text ||
+    !journey ||
+    journey.currentStage !== 'otp_pending' ||
+    journey.isPhoneVerified === true ||
+    !journey.normalizedPhone
+  ) {
+    return null
+  }
+  const candidate = text.trim()
+  return /^\d{6}$/.test(candidate) ? candidate : null
+}
+
+function otpTransportMessage(result: unknown, verified: boolean): string {
+  if (verified) return 'Identidade verificada com sucesso. Vou retomar a sua marcação.'
+  const motivoValue =
+    result && typeof result === 'object' ? (result as Record<string, unknown>).motivo : undefined
+  const motivo = typeof motivoValue === 'string' ? motivoValue : null
+  return motivo
+    ? `Não foi possível validar o código. ${motivo}`
+    : 'Não foi possível validar o código. Confirme o código recebido ou peça um novo código.'
+}
+
 function getLastAssistantMessage(messages: Message[]): Message | undefined {
   return [...messages].reverse().find((message) => message.role === 'assistant')
 }
@@ -1090,6 +1117,98 @@ router.post(
     // This only persists a complete, unambiguous selection; missing service/unit remains a
     // question for the patient and never causes a silent fallback to another professional.
     const journeyAfterIntent = await getSessionJourney(sessionId, tenantSlug, actorKey)
+
+    // OTP is a transport concern, never an LLM decision. Consume the code here and keep a
+    // redacted history entry so the code is not sent to the model, logs, or conversation history.
+    // A valid code immediately resumes the original scheduling intent and creates the normal
+    // booking proposal when the context is already complete.
+    const pendingOtpCode = env.OTP_ENABLED
+      ? extractPendingOtpCode(lastUserTurn, journeyAfterIntent)
+      : null
+    if (pendingOtpCode) {
+      const otpResult = await agendaTool.handler({
+        function: 'verificar_otp',
+        arguments: {
+          telefone: journeyAfterIntent!.normalizedPhone,
+          codigo: pendingOtpCode,
+        },
+        tenantSlug,
+        tenantConfig: tenantResult.value,
+        sessionId,
+        actorKey,
+        channel: 'web',
+        userTurnText: '',
+      })
+      const verified =
+        otpResult !== null &&
+        typeof otpResult === 'object' &&
+        (otpResult as Record<string, unknown>).valido === true
+      let response = otpTransportMessage(otpResult, verified)
+
+      if (verified) {
+        let resumedJourney = await getSessionJourney(sessionId, tenantSlug, actorKey)
+        const catalog = resumedJourney ? await getOperationalCatalog(tenantSlug) : null
+        const resolved =
+          resumedJourney && catalog ? resolvePendingBookingContext(catalog, resumedJourney) : null
+        if (resolved?.kind === 'ready') {
+          resumedJourney = resolved.journey
+          await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+            resolvedProfessionalId: resumedJourney.resolvedProfessionalId!,
+            resolvedSpecialtyId: resumedJourney.resolvedSpecialtyId!,
+            resolvedUnitId: resumedJourney.resolvedUnitId!,
+            resolvedServiceId: resumedJourney.resolvedServiceId!,
+          })
+        }
+        const complete = Boolean(
+          resumedJourney?.patientName &&
+          resumedJourney.resolvedUnitId &&
+          resumedJourney.resolvedSpecialtyId &&
+          resumedJourney.resolvedProfessionalId &&
+          resumedJourney.resolvedServiceId &&
+          resumedJourney.resolvedDate &&
+          resumedJourney.resolvedTime,
+        )
+        if (complete && tenantResult.value.tools?.includes('agenda')) {
+          const proposalResult = await agendaTool.handler({
+            function: 'reservar_consulta',
+            arguments: {
+              paciente: resumedJourney!.patientName,
+              unitId: resumedJourney!.resolvedUnitId,
+              specialtyId: resumedJourney!.resolvedSpecialtyId,
+              professionalId: resumedJourney!.resolvedProfessionalId,
+              serviceId: resumedJourney!.resolvedServiceId,
+              data: resumedJourney!.resolvedDate,
+              hora: resumedJourney!.resolvedTime,
+            },
+            tenantSlug,
+            tenantConfig: tenantResult.value,
+            sessionId,
+            actorKey,
+            channel: 'web',
+            userTurnText: '',
+          })
+          if (proposalResult && typeof proposalResult === 'object') {
+            const proposalMessage = (proposalResult as Record<string, unknown>).mensagem
+            if (typeof proposalMessage === 'string' && proposalMessage.trim())
+              response = proposalMessage
+          }
+        } else if (resolved?.kind === 'needs-input') {
+          response = `Identidade verificada com sucesso. ${resolved.message}`
+        }
+      }
+
+      await writeOperationalFallback(
+        res,
+        sessionId,
+        tenantSlug,
+        actorKey,
+        [{ role: 'user', content: '[código de verificação]' }],
+        chatContext.ragSources,
+        response,
+      )
+      return
+    }
+
     let persistedPaymentState: SessionPaymentState = { kind: 'none' }
     if (journeyAfterIntent?.isPhoneVerified === true) {
       persistedPaymentState = await resolveSessionPaymentState({
@@ -1791,4 +1910,4 @@ router.post(
   }),
 )
 
-export { router as chatRouter }
+export { router as chatRouter, extractPendingOtpCode, otpTransportMessage }

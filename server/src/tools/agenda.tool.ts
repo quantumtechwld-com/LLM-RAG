@@ -2116,6 +2116,30 @@ async function handleEnviarOtp(args: Record<string, unknown>, call: ToolCall): P
   if (!telefone) return { error: 'Parâmetro obrigatório: telefone' }
   const countryCode = call.tenantConfig?.phoneCountryCode ?? '351'
 
+  // Do not let an LLM retry silently invalidate a code already sent. A resend is
+  // allowed only when the patient explicitly asks for a new code.
+  if (env.OTP_ENABLED && call.sessionId) {
+    const journey = await getSessionJourney(call.sessionId, call.tenantSlug, call.actorKey)
+    const explicitResend =
+      /\b(reenviar|novo\s+c[oó]digo|outro\s+c[oó]digo|mandar\s+novamente)\b/i.test(
+        call.userTurnText ?? '',
+      )
+    const otpStillValid = Boolean(
+      journey?.currentStage === 'otp_pending' &&
+      journey.otpSentAt &&
+      journey.otpSentAt.getTime() + 10 * 60 * 1000 > Date.now(),
+    )
+    if (otpStillValid && !explicitResend) {
+      return {
+        sucesso: false,
+        code: 'OTP_ALREADY_SENT',
+        mensagem:
+          'Já enviámos um código de verificação. Introduza esse código para continuar ou peça explicitamente um novo código.',
+        canal: 'bypass',
+      }
+    }
+  }
+
   // ANTI-LOOP: if this phone is already verified in this session, do NOT send a new OTP.
   // This prevents the LLM from re-sending OTP in the same tool_calls array as verificar_otp.
   if (

@@ -1668,6 +1668,34 @@ describe('enviar_otp', () => {
       }),
     )
   })
+
+  it('does not resend a still-valid OTP unless the patient explicitly asks', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockGetSessionJourney.mockResolvedValue({
+      currentStage: 'otp_pending',
+      normalizedPhone: '351912000000',
+      otpSentAt: new Date(Date.now() - 60_000),
+      startedAt: new Date(),
+      lastUpdatedAt: new Date(),
+    })
+    mockSendOtp.mockResolvedValue({ sucesso: true, mensagem: 'enviado', canal: 'sms' })
+
+    const result = await agendaTool.handler(
+      call('enviar_otp', { telefone: '+351912000000' }, SESSION),
+    ) as { code?: string; mensagem?: string }
+
+    expect(result.code).toBe('OTP_ALREADY_SENT')
+    expect(result.mensagem).toContain('Já enviámos')
+    expect(mockSendOtp).not.toHaveBeenCalled()
+
+    mockIsOtpVerified.mockResolvedValue(false)
+    const resend = await agendaTool.handler({
+      ...call('enviar_otp', { telefone: '+351912000000' }, SESSION),
+      userTurnText: 'pode reenviar o código',
+    }) as { sucesso: boolean }
+    expect(resend.sucesso).toBe(true)
+    expect(mockSendOtp).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('verificar_otp', () => {

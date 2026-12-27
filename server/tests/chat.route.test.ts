@@ -13,6 +13,7 @@ import { AppError, ErrorCode } from '../src/core/errors'
 import { ok, err } from '../src/core/result'
 import { clinicaDemoCatalog } from '../src/catalogs/clinica-demo.catalog'
 import { upsertOperationalCatalog } from '../src/repositories/operational-catalog.repository'
+import { extractPendingOtpCode, otpTransportMessage } from '../src/routes/chat.route'
 
 const mockEmbeddingsCreate = vi.hoisted(() => vi.fn())
 const mockChatCreate = vi.hoisted(() => vi.fn())
@@ -255,6 +256,30 @@ describe('POST /chat/:tenant — validation', () => {
 
     expect(res.status).toBe(400)
     expect(res.body.error.code).toBe('BAD_REQUEST')
+  })
+})
+
+describe('OTP transport boundary', () => {
+  it('recognises a six-digit code only while an OTP is pending', () => {
+    const now = new Date()
+    const pending = {
+      currentStage: 'otp_pending' as const,
+      normalizedPhone: '351900000000',
+      isPhoneVerified: false,
+      startedAt: now,
+      lastUpdatedAt: now,
+    }
+    expect(extractPendingOtpCode('123456', pending)).toBe('123456')
+    expect(extractPendingOtpCode('123456', { ...pending, currentStage: 'otp_verified' })).toBeNull()
+    expect(extractPendingOtpCode('123456', null)).toBeNull()
+    expect(extractPendingOtpCode(' 123456 ', pending)).toBe('123456')
+  })
+
+  it('does not expose a code and keeps OTP messages in Portuguese', () => {
+    const message = otpTransportMessage({ valido: false, motivo: 'Código inválido ou expirado.' }, false)
+    expect(message).toContain('Não foi possível validar')
+    expect(message).not.toContain('123456')
+    expect(otpTransportMessage({ valido: true }, true)).toContain('retomar a sua marcação')
   })
 })
 
