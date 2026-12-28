@@ -106,6 +106,7 @@ export interface SessionJourneyState {
   currentStage: SessionJourneyStage
   normalizedPhone?: string
   patientName?: string
+  pendingPatientName?: string
   isPhoneVerified?: boolean
   specialty?: string
   startedAt: Date
@@ -139,6 +140,7 @@ export interface UpdateSessionJourneyInput {
   currentStage?: SessionJourneyStage
   normalizedPhone?: string
   patientName?: string
+  pendingPatientName?: string | null
   isPhoneVerified?: boolean
   specialty?: string
   otpSentAt?: Date
@@ -173,6 +175,7 @@ function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState |
     currentStage: journey.currentStage,
     ...(journey.normalizedPhone ? { normalizedPhone: journey.normalizedPhone } : {}),
     ...(journey.patientName ? { patientName: journey.patientName } : {}),
+    ...(journey.pendingPatientName ? { pendingPatientName: journey.pendingPatientName } : {}),
     ...(journey.isPhoneVerified !== undefined ? { isPhoneVerified: journey.isPhoneVerified } : {}),
     ...(journey.specialty ? { specialty: journey.specialty } : {}),
     startedAt: journey.startedAt,
@@ -317,6 +320,9 @@ export async function updateSessionJourney(
   if (input.patientName !== undefined) {
     updatePayload['journey.patientName'] = input.patientName.trim()
   }
+  if (input.pendingPatientName !== undefined && input.pendingPatientName !== null) {
+    updatePayload['journey.pendingPatientName'] = input.pendingPatientName.trim()
+  }
   if (input.isPhoneVerified !== undefined) {
     updatePayload['journey.isPhoneVerified'] = input.isPhoneVerified
   }
@@ -335,6 +341,7 @@ export async function updateSessionJourney(
   const unsetPayload: Record<string, 1> = {}
   for (const field of [
     'resolvedUnitId',
+    'pendingPatientName',
     'resolvedSpecialtyId',
     'resolvedProfessionalId',
     'resolvedServiceId',

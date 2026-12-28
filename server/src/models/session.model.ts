@@ -30,6 +30,7 @@ export interface ISessionJourney extends PendingAppointmentTime {
   currentStage: SessionJourneyStage
   normalizedPhone?: string
   patientName?: string
+  pendingPatientName?: string
   isPhoneVerified?: boolean
   specialty?: string
   startedAt: Date
@@ -88,6 +89,7 @@ const SessionJourneySchema = new Schema<ISessionJourney>(
     },
     normalizedPhone: { type: String },
     patientName: { type: String },
+    pendingPatientName: { type: String },
     isPhoneVerified: { type: Boolean },
     specialty: { type: String },
     startedAt: { type: Date, required: true },

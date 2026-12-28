@@ -51,6 +51,8 @@ import {
   type SessionPaymentState,
 } from '@services/payment/session-payment-state.service'
 import { cancelPendingPaymentBooking } from '@services/payment/payment.service'
+import { getPatientProfile } from '@repositories/patient-profile.repository'
+import { extractStandalonePatientName, patientNamesMatch } from '@services/patient-identity.service'
 
 // SEC-016: mergeParams exposes req.params['tenant'] set by app.use('/chat/:tenant', ...)
 const router = Router({ mergeParams: true })
@@ -196,7 +198,11 @@ function extractPendingOtpCode(
 }
 
 function otpTransportMessage(result: unknown, verified: boolean): string {
-  if (verified) return 'Identidade verificada com sucesso. Vou retomar a sua marcação.'
+  if (verified) {
+    const record = result && typeof result === 'object' ? (result as Record<string, unknown>) : null
+    if (record?.nomeConflito === true && typeof record.mensagem === 'string') return record.mensagem
+    return 'Identidade verificada com sucesso. Vou retomar a sua marcação.'
+  }
   const motivoValue =
     result && typeof result === 'object' ? (result as Record<string, unknown>).motivo : undefined
   const motivo = typeof motivoValue === 'string' ? motivoValue : null
@@ -1478,6 +1484,7 @@ router.post(
     const naturalTimeSelection = strictTimeSelection ?? extractNaturalTimeSelection(lastUserTurn)
     const timeSelection = naturalTimeSelection
     let timeJourney = await getSessionJourney(sessionId, tenantSlug, actorKey)
+    let patientNameCapturedThisTurn = false
     if (timeSelection?.ok && timeJourney) {
       const dateReference = extractDateReference(lastUserTurn)
       const resolvedDate = dateReference
@@ -1503,6 +1510,51 @@ router.post(
       selectedDate = dateReference
         ? calcularDataFn(dateReference, tenantResult.value.timezone).data
         : selectedDate
+    }
+
+    // Legacy sessions may already be OTP-verified but have no patient name because older
+    // versions did not persist it before sending the code. Capture a standalone name only
+    // after OTP and never overwrite a conflicting patient profile silently.
+    if (timeJourney?.isPhoneVerified === true && !timeJourney.patientName) {
+      const candidate = extractStandalonePatientName(lastUserTurn)
+      if (candidate && timeJourney.normalizedPhone) {
+        const existingProfile = await getPatientProfile(timeJourney.normalizedPhone, tenantSlug)
+        if (existingProfile?.nome && !patientNamesMatch(existingProfile.nome, candidate)) {
+          await writeOperationalFallback(
+            res,
+            sessionId,
+            tenantSlug,
+            actorKey,
+            chatContext.turnMessages,
+            chatContext.ragSources,
+            'O número já está associado a outro nome. Confirme o nome completo que pretende usar para esta marcação.',
+          )
+          return
+        }
+        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+          patientName: candidate,
+          pendingPatientName: null,
+        })
+        timeJourney = { ...timeJourney, patientName: candidate }
+        patientNameCapturedThisTurn = true
+      }
+    }
+
+    if (
+      timeJourney?.isPhoneVerified === true &&
+      !timeJourney.patientName &&
+      (selectedTime || (timeSelection?.ok === true && selectedDate))
+    ) {
+      await writeOperationalFallback(
+        res,
+        sessionId,
+        tenantSlug,
+        actorKey,
+        chatContext.turnMessages,
+        chatContext.ragSources,
+        'Para continuar com a marcação, indique o seu nome completo.',
+      )
+      return
     }
     const replacementExpiresAt = timeJourney?.pendingPaymentReplacementExpiresAt
     const replacementActive = Boolean(
@@ -1794,6 +1846,32 @@ router.post(
             pendingTimeAttempts: null,
           })
         }
+      }
+    }
+
+    if (
+      !forceToolName &&
+      patientNameCapturedThisTurn &&
+      !pendingProposal &&
+      tenantResult.value.tools?.includes('agenda') &&
+      timeJourney?.isPhoneVerified === true &&
+      timeJourney.patientName &&
+      timeJourney.resolvedUnitId &&
+      timeJourney.resolvedSpecialtyId &&
+      timeJourney.resolvedProfessionalId &&
+      timeJourney.resolvedServiceId &&
+      timeJourney.resolvedDate &&
+      timeJourney.resolvedTime
+    ) {
+      forceToolName = 'reservar_consulta'
+      forcedToolArguments = {
+        paciente: timeJourney.patientName,
+        unitId: timeJourney.resolvedUnitId,
+        specialtyId: timeJourney.resolvedSpecialtyId,
+        professionalId: timeJourney.resolvedProfessionalId,
+        serviceId: timeJourney.resolvedServiceId,
+        data: timeJourney.resolvedDate,
+        hora: timeJourney.resolvedTime,
       }
     }
 

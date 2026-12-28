@@ -1669,6 +1669,22 @@ describe('enviar_otp', () => {
     )
   })
 
+  it('persists the supplied patient name as pending before OTP validation', async () => {
+    mockSendOtp.mockResolvedValueOnce({ sucesso: true, mensagem: 'ok', canal: 'sms' })
+
+    await agendaTool.handler({
+      ...call('enviar_otp', { telefone: '+351 912 000 000' }, SESSION),
+      userTurnText: 'Ricardo Leandro +351 912 000 000',
+    })
+
+    expect(mockUpdateSessionJourney).toHaveBeenCalledWith(
+      SESSION,
+      TENANT,
+      undefined,
+      expect.objectContaining({ pendingPatientName: 'Ricardo Leandro' }),
+    )
+  })
+
   it('does not resend a still-valid OTP unless the patient explicitly asks', async () => {
     mockEnv.OTP_ENABLED = true
     mockGetSessionJourney.mockResolvedValue({
@@ -1740,6 +1756,52 @@ describe('verificar_otp', () => {
         isPhoneVerified: true,
         otpVerifiedAt: expect.any(Date),
       }),
+    )
+  })
+
+  it('promotes the pending patient name only after successful OTP validation', async () => {
+    mockVerifyOtp.mockResolvedValueOnce({ valido: true })
+    mockGetSessionJourney.mockResolvedValueOnce({
+      currentStage: 'otp_pending',
+      pendingPatientName: 'Ricardo Leandro',
+      startedAt: new Date(),
+      lastUpdatedAt: new Date(),
+    })
+    mockGetPatientProfile.mockResolvedValueOnce(null)
+
+    await agendaTool.handler(
+      call('verificar_otp', { telefone: '+351919919919', codigo: '123456' }, SESSION),
+    )
+
+    expect(mockUpdateSessionJourney).toHaveBeenCalledWith(
+      SESSION,
+      TENANT,
+      undefined,
+      expect.objectContaining({ patientName: 'Ricardo Leandro', pendingPatientName: null }),
+    )
+  })
+
+  it('does not promote a name that conflicts with the existing phone profile', async () => {
+    mockVerifyOtp.mockResolvedValueOnce({ valido: true })
+    mockGetSessionJourney.mockResolvedValueOnce({
+      currentStage: 'otp_pending',
+      pendingPatientName: 'Ricardo Leandro',
+      startedAt: new Date(),
+      lastUpdatedAt: new Date(),
+    })
+    mockGetPatientProfile.mockResolvedValueOnce({ nome: 'Ricardo Oliveira', totalConsultas: 1 })
+
+    const result = await agendaTool.handler(
+      call('verificar_otp', { telefone: '+351919919919', codigo: '123456' }, SESSION),
+    ) as { valido: boolean; nomeConflito?: boolean; mensagem?: string }
+
+    expect(result).toMatchObject({ valido: true, nomeConflito: true })
+    expect(result.mensagem).toContain('associado a outro nome')
+    expect(mockUpdateSessionJourney).not.toHaveBeenCalledWith(
+      SESSION,
+      TENANT,
+      undefined,
+      expect.objectContaining({ patientName: 'Ricardo Leandro' }),
     )
   })
 })

@@ -46,7 +46,6 @@ export async function upsertPatientProfile(data: UpsertProfileData): Promise<voi
   const today = new Date().toISOString().slice(0, 10)
 
   const setFields: Record<string, unknown> = {
-    nome: data.nome,
     ultimaConsulta: today,
   }
   if (data.unidade) {
@@ -56,6 +55,10 @@ export async function upsertPatientProfile(data: UpsertProfileData): Promise<voi
 
   const update: Record<string, unknown> = {
     $set: setFields,
+    // Never replace a name already bound to this phone+tenant. Identity conflicts are
+    // handled before booking; this is the final database-level protection against a
+    // late side effect silently overwriting the existing profile.
+    $setOnInsert: { nome: data.nome },
     $inc: { totalConsultas: 1 },
   }
 

@@ -70,7 +70,11 @@ describe('upsertPatientProfile', () => {
     })
     expect(mockFindOneAndUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ telefone: '351919000001', tenantSlug: 'cmp' }),
-      expect.objectContaining({ $set: expect.objectContaining({ nome: 'Luiz Alves' }), $inc: { totalConsultas: 1 } }),
+       expect.objectContaining({
+         $set: expect.not.objectContaining({ nome: 'Luiz Alves' }),
+         $setOnInsert: { nome: 'Luiz Alves' },
+         $inc: { totalConsultas: 1 },
+       }),
       { upsert: true, new: true },
     )
   })

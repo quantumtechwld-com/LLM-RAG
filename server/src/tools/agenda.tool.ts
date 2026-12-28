@@ -45,6 +45,10 @@ import {
 } from '@services/otp.service'
 import { getPatientProfile, upsertPatientProfile } from '@repositories/patient-profile.repository'
 import {
+  extractPatientNameFromOtpTurn,
+  patientNamesMatch,
+} from '@services/patient-identity.service'
+import {
   extractExplicitCatalogIntent,
   quoteActiveOfferBySelection,
   type OfferQuote,
@@ -102,6 +106,7 @@ async function persistJourneyState(
     currentStage?: 'started' | 'otp_pending' | 'otp_verified' | 'appointment_reserved'
     normalizedPhone?: string
     patientName?: string
+    pendingPatientName?: string | null
     isPhoneVerified?: boolean
     specialty?: string
     otpSentAt?: Date
@@ -2115,6 +2120,7 @@ async function handleEnviarOtp(args: Record<string, unknown>, call: ToolCall): P
   const telefone = typeof args['telefone'] === 'string' ? args['telefone'] : null
   if (!telefone) return { error: 'Parâmetro obrigatório: telefone' }
   const countryCode = call.tenantConfig?.phoneCountryCode ?? '351'
+  const pendingPatientName = extractPatientNameFromOtpTurn(call.userTurnText)
 
   // Do not let an LLM retry silently invalidate a code already sent. A resend is
   // allowed only when the patient explicitly asks for a new code.
@@ -2164,6 +2170,7 @@ async function handleEnviarOtp(args: Record<string, unknown>, call: ToolCall): P
     normalizedPhone: normalizePhone(telefone),
     isPhoneVerified: false,
     otpSentAt: new Date(),
+    ...(pendingPatientName ? { pendingPatientName } : {}),
   })
 
   return sendOtp(telefone, countryCode)
@@ -2181,14 +2188,36 @@ async function handleVerificarOtp(args: Record<string, unknown>, call: ToolCall)
     call.tenantConfig?.phoneCountryCode ?? '351',
   )
 
+  const journey = call.sessionId
+    ? await getSessionJourney(call.sessionId, call.tenantSlug, call.actorKey)
+    : null
+  const pendingPatientName = journey?.pendingPatientName
+  let nameConflict = false
+  if (result.valido && pendingPatientName) {
+    const existingProfile = await getPatientProfile(normalizePhone(telefone), call.tenantSlug)
+    nameConflict = Boolean(
+      existingProfile?.nome && !patientNamesMatch(existingProfile.nome, pendingPatientName),
+    )
+  }
+
   await persistJourneyState(call, {
     currentStage: result.valido ? 'otp_verified' : 'otp_pending',
     normalizedPhone: normalizePhone(telefone),
     isPhoneVerified: result.valido,
     ...(result.valido ? { otpVerifiedAt: new Date() } : {}),
+    ...(result.valido && pendingPatientName && !nameConflict
+      ? { patientName: pendingPatientName, pendingPatientName: null }
+      : {}),
   })
 
-  return result
+  return nameConflict
+    ? {
+        ...result,
+        nomeConflito: true,
+        mensagem:
+          'O número já está associado a outro nome. Confirme o nome completo que pretende usar para esta marcação.',
+      }
+    : result
 }
 
 async function handleConsultarMinhasConsultas(
