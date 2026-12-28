@@ -266,7 +266,7 @@ describe('POST /chat/:tenant — validation', () => {
 })
 
 describe('POST /chat/:tenant/options/select — reservation diagnostics', () => {
-  async function seedClickableSession() {
+  async function seedClickableSession(patientName?: string) {
     const sessionId = uuidv4()
     const now = new Date()
     await upsertOperationalCatalog(TENANT, {
@@ -307,7 +307,7 @@ describe('POST /chat/:tenant/options/select — reservation diagnostics', () => 
       consentGiven: true,
       journey: {
         currentStage: 'otp_verified',
-        patientName: 'Paciente Teste',
+        ...(patientName ? { patientName } : {}),
         isPhoneVerified: true,
         startedAt: now,
         lastUpdatedAt: now,
@@ -371,6 +371,72 @@ describe('POST /chat/:tenant/options/select — reservation diagnostics', () => 
     } finally {
       handlerSpy.mockRestore()
       infoSpy.mockRestore()
+    }
+  })
+
+  it('supports the click path after OTP persistence, without pre-filling patientName', async () => {
+    const sessionId = await seedClickableSession()
+    const beforeOtp = await SessionModel.findOne({ sessionId })
+    expect(beforeOtp?.journey?.patientName).toBeUndefined()
+
+    // Simulate the server-side OTP promotion performed by verificar_otp; the route must
+    // then consume the persisted name, never ask the LLM to invent it for the click.
+    await SessionModel.updateOne(
+      { sessionId, tenantSlug: TENANT },
+      { $set: { 'journey.patientName': 'Paciente Teste', 'journey.isPhoneVerified': true } },
+    )
+
+    const handlerSpy = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') return { data: '2027-01-04', horarios: [{ horario: '15:00' }] }
+      return { mensagem: 'Proposta criada.', propostaId: 'proposal-after-otp' }
+    })
+
+    try {
+      const response = await request(app)
+        .post(`/chat/${TENANT}/options/select`)
+        .send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:00' })
+
+      expect(response.status).toBe(200)
+      expect(handlerSpy.mock.calls.map(([call]) => call.function)).toEqual([
+        'buscar_disponibilidade',
+        'reservar_consulta',
+      ])
+      expect(handlerSpy.mock.calls[1]?.[0].arguments).toMatchObject({ paciente: 'Paciente Teste' })
+    } finally {
+      handlerSpy.mockRestore()
+    }
+  })
+
+  it('supports the text path when OTP was verified but patientName was not pre-filled', async () => {
+    const sessionId = await seedClickableSession()
+    await SessionModel.updateOne(
+      { sessionId, tenantSlug: TENANT },
+      {
+        $set: {
+          'journey.resolvedDate': '2027-01-04',
+          'journey.resolvedTime': '15:00',
+          'journey.normalizedPhone': '351912000000',
+        },
+      },
+    )
+    mockChatCreate
+      .mockResolvedValueOnce(makeToolCallStream('reservar_consulta', '{}'))
+      .mockResolvedValueOnce(makeStream('Proposta criada.'))
+    const handlerSpy = vi.spyOn(agendaTool, 'handler').mockResolvedValue({
+      mensagem: 'Proposta criada.',
+      propostaId: 'proposal-text-after-otp',
+    })
+
+    try {
+      const response = await request(app)
+        .post(`/chat/${TENANT}`)
+        .send({ messages: [{ role: 'user', content: 'Paciente Teste' }], sessionId })
+
+      expect(response.status).toBe(200)
+      expect((await SessionModel.findOne({ sessionId }))?.journey?.patientName).toBe('Paciente Teste')
+      expect(handlerSpy).toHaveBeenCalledWith(expect.objectContaining({ function: 'reservar_consulta' }))
+    } finally {
+      handlerSpy.mockRestore()
     }
   })
 
