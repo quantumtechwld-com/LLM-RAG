@@ -1499,7 +1499,11 @@ router.post(
         resolvedTime: timeSelection.time,
         ...(resolvedDate ? { resolvedDate } : {}),
       }
-    } else if (!timeSelection?.ok && timeJourney?.resolvedTime) {
+    } else if (
+      !timeSelection?.ok &&
+      timeJourney?.resolvedTime &&
+      !extractStandalonePatientName(lastUserTurn)
+    ) {
       await updateSessionJourney(sessionId, tenantSlug, actorKey, { resolvedTime: null })
       timeJourney = { ...timeJourney, resolvedTime: null }
     }

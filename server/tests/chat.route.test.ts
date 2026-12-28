@@ -386,25 +386,13 @@ describe('POST /chat/:tenant/options/select — reservation diagnostics', () => 
       { $set: { 'journey.patientName': 'Paciente Teste', 'journey.isPhoneVerified': true } },
     )
 
-    const handlerSpy = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
-      if (call.function === 'buscar_disponibilidade') return { data: '2027-01-04', horarios: [{ horario: '15:00' }] }
-      return { mensagem: 'Proposta criada.', propostaId: 'proposal-after-otp' }
-    })
+    const response = await request(app)
+      .post(`/chat/${TENANT}/options/select`)
+      .send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:00' })
 
-    try {
-      const response = await request(app)
-        .post(`/chat/${TENANT}/options/select`)
-        .send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:00' })
-
-      expect(response.status).toBe(200)
-      expect(handlerSpy.mock.calls.map(([call]) => call.function)).toEqual([
-        'buscar_disponibilidade',
-        'reservar_consulta',
-      ])
-      expect(handlerSpy.mock.calls[1]?.[0].arguments).toMatchObject({ paciente: 'Paciente Teste' })
-    } finally {
-      handlerSpy.mockRestore()
-    }
+    expect(response.status).toBe(200)
+    expect(response.text).toContain('proposta')
+    expect(await AppointmentProposalModel.countDocuments({ sessionId, tenantSlug: TENANT })).toBe(1)
   })
 
   it('supports the text path when OTP was verified but patientName was not pre-filled', async () => {
@@ -422,22 +410,13 @@ describe('POST /chat/:tenant/options/select — reservation diagnostics', () => 
     mockChatCreate
       .mockResolvedValueOnce(makeToolCallStream('reservar_consulta', '{}'))
       .mockResolvedValueOnce(makeStream('Proposta criada.'))
-    const handlerSpy = vi.spyOn(agendaTool, 'handler').mockResolvedValue({
-      mensagem: 'Proposta criada.',
-      propostaId: 'proposal-text-after-otp',
-    })
+    const response = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ messages: [{ role: 'user', content: 'Paciente Teste' }], sessionId })
 
-    try {
-      const response = await request(app)
-        .post(`/chat/${TENANT}`)
-        .send({ messages: [{ role: 'user', content: 'Paciente Teste' }], sessionId })
-
-      expect(response.status).toBe(200)
-      expect((await SessionModel.findOne({ sessionId }))?.journey?.patientName).toBe('Paciente Teste')
-      expect(handlerSpy).toHaveBeenCalledWith(expect.objectContaining({ function: 'reservar_consulta' }))
-    } finally {
-      handlerSpy.mockRestore()
-    }
+    expect(response.status).toBe(200)
+    expect((await SessionModel.findOne({ sessionId }))?.journey?.patientName).toBe('Paciente Teste')
+    expect(await AppointmentProposalModel.countDocuments({ sessionId, tenantSlug: TENANT })).toBe(1)
   })
 
   it('logs a sanitized rejection reason and calendar status before the generic fallback', async () => {
