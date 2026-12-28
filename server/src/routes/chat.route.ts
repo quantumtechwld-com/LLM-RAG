@@ -205,6 +205,20 @@ function otpTransportMessage(result: unknown, verified: boolean): string {
     : 'Não foi possível validar o código. Confirme o código recebido ou peça um novo código.'
 }
 
+export function otpResumeMissingScheduleMessage(
+  journey: { resolvedDate?: string | null; resolvedTime?: string | null } | null,
+): string {
+  const missingDate = !journey?.resolvedDate
+  const missingTime = !journey?.resolvedTime
+  if (missingDate && missingTime)
+    return 'Identidade verificada com sucesso. Para continuar, indique a data e o horário que prefere para a consulta.'
+  if (missingDate)
+    return 'Identidade verificada com sucesso. Para continuar, indique a data que prefere para a consulta.'
+  if (missingTime)
+    return 'Identidade verificada com sucesso. Para continuar, indique o horário que prefere para a consulta.'
+  return 'Identidade verificada com sucesso. Vou retomar a sua marcação.'
+}
+
 function getLastAssistantMessage(messages: Message[]): Message | undefined {
   return [...messages].reverse().find((message) => message.role === 'assistant')
 }
@@ -1303,6 +1317,8 @@ router.post(
           }
         } else if (resolved?.kind === 'needs-input') {
           response = `Identidade verificada com sucesso. ${resolved.message}`
+        } else if (tenantResult.value.tools?.includes('agenda')) {
+          response = otpResumeMissingScheduleMessage(resumedJourney)
         }
       }
 

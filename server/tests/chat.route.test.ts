@@ -13,7 +13,11 @@ import { AppError, ErrorCode } from '../src/core/errors'
 import { ok, err } from '../src/core/result'
 import { clinicaDemoCatalog } from '../src/catalogs/clinica-demo.catalog'
 import { upsertOperationalCatalog } from '../src/repositories/operational-catalog.repository'
-import { extractPendingOtpCode, otpTransportMessage } from '../src/routes/chat.route'
+import {
+  extractPendingOtpCode,
+  otpResumeMissingScheduleMessage,
+  otpTransportMessage,
+} from '../src/routes/chat.route'
 import { agendaTool } from '../src/tools/agenda.tool'
 import { logger } from '../src/logger'
 
@@ -458,6 +462,19 @@ describe('OTP transport boundary', () => {
     expect(message).toContain('Não foi possível validar')
     expect(message).not.toContain('123456')
     expect(otpTransportMessage({ valido: true }, true)).toContain('retomar a sua marcação')
+  })
+})
+
+describe('OTP scheduling resume', () => {
+  it('asks deterministically for each missing scheduling field after OTP', () => {
+    expect(otpResumeMissingScheduleMessage(null)).toContain('indique a data e o horário')
+    expect(otpResumeMissingScheduleMessage({ resolvedDate: '2027-01-04' })).toContain(
+      'indique o horário',
+    )
+    expect(otpResumeMissingScheduleMessage({ resolvedTime: '15:00' })).toContain('indique a data')
+    expect(otpResumeMissingScheduleMessage({ resolvedDate: '2027-01-04', resolvedTime: '15:00' })).toContain(
+      'Vou retomar a sua marcação',
+    )
   })
 })
 
