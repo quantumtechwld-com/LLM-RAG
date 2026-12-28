@@ -1804,6 +1804,39 @@ describe('verificar_otp', () => {
       expect.objectContaining({ patientName: 'Ricardo Leandro' }),
     )
   })
+
+  it('lets the patient answer the name conflict and reaches a proposal without changing the profile', async () => {
+    mockVerifyOtp.mockResolvedValueOnce({ valido: true })
+    mockGetSessionJourney.mockResolvedValueOnce({
+      currentStage: 'otp_pending',
+      pendingPatientName: 'Ricardo Leandro',
+      startedAt: new Date(),
+      lastUpdatedAt: new Date(),
+    })
+    mockGetPatientProfile.mockResolvedValue({ nome: 'Ricardo Oliveira', totalConsultas: 1 })
+    const conflict = await agendaTool.handler(
+      call('verificar_otp', { telefone: '+351919919919', codigo: '123456' }, SESSION),
+    ) as { nomeConflito?: boolean; mensagem?: string }
+
+    expect(conflict.nomeConflito).toBe(true)
+    expect(conflict.mensagem).toContain('associado a outro nome')
+
+    mockIsSlotBooked.mockResolvedValueOnce(false)
+    mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+    const proposal = await agendaTool.handler(
+      call('reservar_consulta', {
+        paciente: 'Ricardo Oliveira',
+        data: '2027-01-11',
+        hora: '09:00',
+        telefone: '+351919919919',
+      }, SESSION),
+    ) as { sucesso?: boolean; propostaId?: string }
+
+    expect(proposal.sucesso).toBe(true)
+    expect(proposal.propostaId).toEqual(expect.any(String))
+    expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(1)
+    expect(mockUpsertPatientProfile).not.toHaveBeenCalled()
+  })
 })
 
 describe('consultar_minhas_consultas', () => {
