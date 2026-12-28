@@ -255,6 +255,82 @@ function respondSessionForbidden(res: Response): void {
     .json({ error: { code: 'FORBIDDEN', message: 'sessionId não pertence ao actor autenticado' } })
 }
 
+type ScheduleOptionJourneyIds = {
+  resolvedUnitId?: string | null | undefined
+  resolvedSpecialtyId?: string | null | undefined
+  resolvedProfessionalId?: string | null | undefined
+  resolvedServiceId?: string | null | undefined
+  pendingUnitId?: string | null | undefined
+  pendingSpecialtyId?: string | null | undefined
+  pendingProfessionalId?: string | null | undefined
+  pendingServiceId?: string | null | undefined
+}
+
+type ScheduleOptionJourneyState = ScheduleOptionJourneyIds & {
+  patientName?: string | null | undefined
+  resolvedDate?: string | null | undefined
+  resolvedTime?: string | null | undefined
+}
+
+function scheduleOptionTraceId(req: Request): string {
+  return (req as Request & { id?: string }).id ?? 'unknown'
+}
+
+function scheduleOptionJourneyIds(journey: ScheduleOptionJourneyIds): ScheduleOptionJourneyIds {
+  return {
+    resolvedUnitId: journey.resolvedUnitId,
+    resolvedSpecialtyId: journey.resolvedSpecialtyId,
+    resolvedProfessionalId: journey.resolvedProfessionalId,
+    resolvedServiceId: journey.resolvedServiceId,
+    pendingUnitId: journey.pendingUnitId,
+    pendingSpecialtyId: journey.pendingSpecialtyId,
+    pendingProfessionalId: journey.pendingProfessionalId,
+    pendingServiceId: journey.pendingServiceId,
+  }
+}
+
+function scheduleOptionMissingFields(journey: ScheduleOptionJourneyState): string[] {
+  const missing: string[] = []
+  if (!journey.patientName) missing.push('patientName')
+  if (!journey.resolvedUnitId) missing.push('resolvedUnitId')
+  if (!journey.resolvedSpecialtyId) missing.push('resolvedSpecialtyId')
+  if (!journey.resolvedProfessionalId) missing.push('resolvedProfessionalId')
+  if (!journey.resolvedServiceId) missing.push('resolvedServiceId')
+  if (!journey.resolvedDate) missing.push('resolvedDate')
+  if (!journey.resolvedTime) missing.push('resolvedTime')
+  return missing
+}
+
+function safeScheduleOptionReason(result: Record<string, unknown>): string {
+  const candidate = result.resultCode ?? result.code ?? result.error ?? result.motivo
+  if (typeof candidate !== 'string') return 'tool_rejected_without_reason'
+  return candidate.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 120) || 'tool_rejected_without_reason'
+}
+
+function scheduleOptionDiagnostic(
+  req: Request,
+  tenantSlug: string,
+  sessionId: string,
+  journeyIds: ScheduleOptionJourneyIds,
+  journeyState: ScheduleOptionJourneyState,
+  result: Record<string, unknown>,
+): Record<string, unknown> {
+  const proposalCreated = typeof result.propostaId === 'string' && result.propostaId.length > 0
+  return {
+    event: 'chat.schedule_option.reserve_result',
+    traceId: scheduleOptionTraceId(req),
+    release: process.env.RELEASE_SHA ?? 'unknown',
+    stage: 'schedule_option.reserve',
+    tenantSlug,
+    sessionId,
+    journeyIdsBeforeCall: scheduleOptionJourneyIds(journeyIds),
+    resultCode: proposalCreated ? 'OK' : safeScheduleOptionReason(result),
+    reason: proposalCreated ? 'proposal_created' : safeScheduleOptionReason(result),
+    missingFields: scheduleOptionMissingFields(journeyState),
+    ...(typeof result.calendarStatus === 'string' ? { calendarStatus: result.calendarStatus } : {}),
+  }
+}
+
 function prepareChatRequest(req: Request, res: Response): PreparedChatRequest | null {
   const tenantSlug = req.params['tenant']
   if (!tenantSlug) {
@@ -736,24 +812,46 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
     writeOptionSseResponse(res, sessionId, question)
     return
   }
-  const result = await agendaTool.handler({
-    function: 'reservar_consulta',
-    arguments: {
-      paciente: journey.patientName,
-      unitId: journey.resolvedUnitId,
-      specialtyId: journey.resolvedSpecialtyId,
-      professionalId: journey.resolvedProfessionalId,
-      serviceId: journey.resolvedServiceId,
-      data,
-      hora: normalized.time,
-    },
-    tenantSlug,
-    tenantConfig: tenantResult.value,
-    sessionId,
-    actorKey,
-    channel: 'web',
-    userTurnText: selectedMessage,
-  })
+  const journeyIdsBeforeCall = scheduleOptionJourneyIds(journey)
+  let result: unknown
+  try {
+    result = await agendaTool.handler({
+      function: 'reservar_consulta',
+      arguments: {
+        paciente: journey.patientName,
+        unitId: journey.resolvedUnitId,
+        specialtyId: journey.resolvedSpecialtyId,
+        professionalId: journey.resolvedProfessionalId,
+        serviceId: journey.resolvedServiceId,
+        data,
+        hora: normalized.time,
+      },
+      tenantSlug,
+      tenantConfig: tenantResult.value,
+      sessionId,
+      actorKey,
+      channel: 'web',
+      userTurnText: selectedMessage,
+    })
+  } catch (error) {
+    logger.error(
+      {
+        event: 'chat.schedule_option.reserve_exception',
+        traceId: scheduleOptionTraceId(req),
+        release: process.env.RELEASE_SHA ?? 'unknown',
+        stage: 'schedule_option.reserve',
+        tenantSlug,
+        sessionId,
+        journeyIdsBeforeCall,
+        resultCode: 'RESERVATION_TOOL_EXCEPTION',
+        reason: 'reservation_tool_exception',
+        missingFields: scheduleOptionMissingFields(journey),
+        exceptionType: error instanceof Error ? error.name : 'unknown',
+      },
+      'Schedule option reservation tool threw an exception',
+    )
+    throw error
+  }
   const resultRecord =
     result && typeof result === 'object' ? (result as Record<string, unknown>) : {}
   const message =
@@ -778,6 +876,17 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
           ...(typeof proposal?.expiresAt === 'string' ? { expiresAt: proposal.expiresAt } : {}),
         }
       : undefined
+  logger.info(
+    scheduleOptionDiagnostic(
+      req,
+      tenantSlug,
+      sessionId,
+      journeyIdsBeforeCall,
+      journey,
+      resultRecord,
+    ),
+    'Schedule option reservation result',
+  )
   await persistConversation(
     sessionId,
     tenantSlug,

@@ -14,6 +14,8 @@ import { ok, err } from '../src/core/result'
 import { clinicaDemoCatalog } from '../src/catalogs/clinica-demo.catalog'
 import { upsertOperationalCatalog } from '../src/repositories/operational-catalog.repository'
 import { extractPendingOtpCode, otpTransportMessage } from '../src/routes/chat.route'
+import { agendaTool } from '../src/tools/agenda.tool'
+import { logger } from '../src/logger'
 
 const mockEmbeddingsCreate = vi.hoisted(() => vi.fn())
 const mockChatCreate = vi.hoisted(() => vi.fn())
@@ -256,6 +258,182 @@ describe('POST /chat/:tenant — validation', () => {
 
     expect(res.status).toBe(400)
     expect(res.body.error.code).toBe('BAD_REQUEST')
+  })
+})
+
+describe('POST /chat/:tenant/options/select — reservation diagnostics', () => {
+  async function seedClickableSession() {
+    const sessionId = uuidv4()
+    const now = new Date()
+    await upsertOperationalCatalog(TENANT, {
+      tenantSlug: TENANT,
+      units: [{ id: 'uc', name: 'Unidade Central', active: true }],
+      specialties: [{ id: 'cardiology', name: 'Cardiologia', active: true }],
+      professionals: [
+        {
+          id: 'ricardo-oli',
+          name: 'Dr. Ricardo Oli',
+          specialtyId: 'cardiology',
+          unitIds: ['uc'],
+          active: true,
+        },
+      ],
+      services: [{ id: 'first-consultation', name: 'Primeira Consulta', active: true }],
+      offers: [
+        {
+          id: 'ricardo-first',
+          unitId: 'uc',
+          specialtyId: 'cardiology',
+          professionalId: 'ricardo-oli',
+          serviceId: 'first-consultation',
+          priceCents: 9000,
+          eligibilityRequired: false,
+          returnEligibilityRole: 'none',
+          active: true,
+        },
+      ],
+      insuranceCoverages: [],
+    })
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      channel: 'web',
+      messages: [],
+      consentGiven: true,
+      journey: {
+        currentStage: 'otp_verified',
+        patientName: 'Paciente Teste',
+        isPhoneVerified: true,
+        startedAt: now,
+        lastUpdatedAt: now,
+        resolvedUnitId: 'uc',
+        resolvedSpecialtyId: 'cardiology',
+        resolvedProfessionalId: 'ricardo-oli',
+        resolvedServiceId: 'first-consultation',
+        resolvedDate: '2027-01-04',
+      },
+    })
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) {
+        return ok(
+          makeTenantConfig({
+            tools: ['agenda'],
+            timezone: 'Europe/Lisbon',
+            agent: { enabled: false, clickableOptions: true },
+          }),
+        )
+      }
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+    return sessionId
+  }
+
+  it('logs a successful proposal with technical journey IDs and no PII', async () => {
+    const sessionId = await seedClickableSession()
+    const handlerSpy = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') {
+        return { data: '2027-01-04', horarios: [{ horario: '15:00' }] }
+      }
+      return {
+        mensagem: 'Proposta criada.',
+        propostaId: 'proposal-test-1',
+        proposta: { resumo: { profissional: 'Dr. Ricardo Oli' } },
+      }
+    })
+    const infoSpy = vi.spyOn(logger, 'info')
+
+    try {
+      const response = await request(app)
+        .post(`/chat/${TENANT}/options/select`)
+        .send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:00' })
+
+      expect(response.status).toBe(200)
+      const diagnostic = infoSpy.mock.calls
+        .map(([payload]) => payload)
+        .find((payload) => (payload as { event?: string }).event === 'chat.schedule_option.reserve_result') as
+        | Record<string, unknown>
+        | undefined
+      expect(diagnostic).toMatchObject({ resultCode: 'OK', reason: 'proposal_created' })
+      expect(diagnostic?.journeyIdsBeforeCall).toMatchObject({
+        resolvedProfessionalId: 'ricardo-oli',
+        resolvedServiceId: 'first-consultation',
+      })
+      expect(JSON.stringify(diagnostic)).not.toContain('Paciente Teste')
+      expect(handlerSpy.mock.calls.map(([call]) => call.function)).toEqual([
+        'buscar_disponibilidade',
+        'reservar_consulta',
+      ])
+    } finally {
+      handlerSpy.mockRestore()
+      infoSpy.mockRestore()
+    }
+  })
+
+  it('logs a sanitized rejection reason and calendar status before the generic fallback', async () => {
+    const sessionId = await seedClickableSession()
+    const handlerSpy = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') {
+        return { data: '2027-01-04', horarios: [{ horario: '15:00' }] }
+      }
+      return { code: 'CALENDAR_CONFLICT', motivo: 'calendar conflict', calendarStatus: 'busy' }
+    })
+    const infoSpy = vi.spyOn(logger, 'info')
+
+    try {
+      const response = await request(app)
+        .post(`/chat/${TENANT}/options/select`)
+        .send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:00' })
+
+      expect(response.status).toBe(200)
+      expect(response.text).toContain('Não foi possível preparar a proposta')
+      const diagnostic = infoSpy.mock.calls
+        .map(([payload]) => payload)
+        .find((payload) => (payload as { event?: string }).event === 'chat.schedule_option.reserve_result') as
+        | Record<string, unknown>
+        | undefined
+      expect(diagnostic).toMatchObject({
+        resultCode: 'CALENDAR_CONFLICT',
+        reason: 'CALENDAR_CONFLICT',
+        calendarStatus: 'busy',
+      })
+    } finally {
+      handlerSpy.mockRestore()
+      infoSpy.mockRestore()
+    }
+  })
+
+  it('logs reservation exceptions without exposing the exception message', async () => {
+    const sessionId = await seedClickableSession()
+    const handlerSpy = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') {
+        return { data: '2027-01-04', horarios: [{ horario: '15:00' }] }
+      }
+      throw new Error('internal reservation failure')
+    })
+    const errorSpy = vi.spyOn(logger, 'error')
+
+    try {
+      const response = await request(app)
+        .post(`/chat/${TENANT}/options/select`)
+        .send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:00' })
+
+      expect(response.status).toBe(500)
+      const diagnostic = errorSpy.mock.calls
+        .map(([payload]) => payload)
+        .find((payload) => (payload as { event?: string }).event === 'chat.schedule_option.reserve_exception') as
+        | Record<string, unknown>
+        | undefined
+      expect(diagnostic).toMatchObject({
+        resultCode: 'RESERVATION_TOOL_EXCEPTION',
+        reason: 'reservation_tool_exception',
+        exceptionType: 'Error',
+      })
+      expect(JSON.stringify(diagnostic)).not.toContain('internal reservation failure')
+    } finally {
+      handlerSpy.mockRestore()
+      errorSpy.mockRestore()
+    }
   })
 })
 
