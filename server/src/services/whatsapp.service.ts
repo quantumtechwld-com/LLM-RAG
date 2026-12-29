@@ -41,6 +41,10 @@ import type { ProposalScope } from '@repositories/appointment-proposal.repositor
 import { confirmProposalAtTransportBoundary } from '../tools/agenda.tool'
 import { sendTenantWhatsAppMessage } from './whatsapp-outbound.service'
 import { AuditLogModel } from '@models/audit-log.model'
+import { detectEmergency, emergencyResponse } from './emergency.service'
+import { getOperationalCatalog } from '@repositories/operational-catalog.repository'
+import { missingServiceForProfessional } from './scheduling-context.service'
+import { extractExplicitCatalogIntent } from './operational-catalog.service'
 import {
   markWhatsAppInboundPrepared,
   markWhatsAppInboundRetry,
@@ -150,6 +154,22 @@ export async function deliverPreparedWhatsAppReply(input: {
     return
   }
   try {
+    const handoff = await getWhatsAppHandoff(input.sessionId, input.tenantSlug)
+    if (handoff?.status === 'human_active') {
+      await finishWhatsAppHumanMessage({
+        sessionId: input.sessionId,
+        tenantSlug: input.tenantSlug,
+        clientMessageId: input.clientMessageId,
+        status: 'failed',
+        errorCode: 'WHATSAPP_BOT_SUPPRESSED_HUMAN_ACTIVE',
+      })
+      await markWhatsAppInboundTerminal(
+        input.jobId,
+        'completed',
+        'WHATSAPP_BOT_SUPPRESSED_HUMAN_ACTIVE',
+      )
+      return
+    }
     const leaseOwned = await markWhatsAppInboundSendStarted(input.jobId)
     if (!leaseOwned) return
     const sent = await sendWhatsAppReplyTransport(input.tenantSlug, input.to, input.body)
@@ -211,14 +231,72 @@ export async function processWhatsAppMessage(
 
     const normalizedPhone = toE164(from.replace(/^whatsapp:/i, ''))
     const { sessionId, actorKey } = await findOrCreateWhatsAppSession(tenantSlug, normalizedPhone)
+    const schedulingCatalog = await getOperationalCatalog(tenantSlug)
+    const journeyAtTurnStart = await getSessionJourney(sessionId, tenantSlug, actorKey)
     const nameFromTurn = extractPatientNameFromOtpTurn(body)
     if (nameFromTurn) {
-      const journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
-      if (!journey?.patientName) {
+      if (!journeyAtTurnStart?.patientName) {
         await updateSessionJourney(sessionId, tenantSlug, actorKey, {
           patientName: nameFromTurn,
         })
       }
+    }
+    const explicitIntent = schedulingCatalog
+      ? extractExplicitCatalogIntent(schedulingCatalog, body)
+      : {}
+    if (explicitIntent.professionalId) {
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+        pendingProfessionalId: explicitIntent.professionalId,
+        pendingSpecialtyId: explicitIntent.specialtyId ?? null,
+        pendingUnitId: explicitIntent.unitId ?? null,
+        pendingServiceId: explicitIntent.serviceId ?? null,
+        resolvedProfessionalId: null,
+        resolvedSpecialtyId: null,
+        resolvedUnitId: null,
+        resolvedServiceId: null,
+        resolvedDate: null,
+        resolvedTime: null,
+        pendingTime: null,
+        pendingTimeDate: null,
+        pendingTimeExpiresAt: null,
+        pendingTimeAttempts: null,
+        pendingPaymentReplacementAppointmentId: null,
+        pendingPaymentReplacementDate: null,
+        pendingPaymentReplacementTime: null,
+        pendingPaymentReplacementExpiresAt: null,
+      })
+      await invalidatePendingForNewUserTurn(
+        { tenantSlug, sessionId, actorKey, channel: 'whatsapp' },
+        body,
+      )
+    }
+    const hasNewDateReference =
+      /\b(hoje|amanh(?:ã|a)|depois de amanh(?:ã|a)|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado|domingo|20\d{2}-\d{2}-\d{2})\b/i.test(
+        body,
+      )
+    const today = new Date().toISOString().slice(0, 10)
+    if (
+      journeyAtTurnStart?.resolvedDate &&
+      journeyAtTurnStart.resolvedDate < today &&
+      !hasNewDateReference
+    ) {
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+        resolvedUnitId: null,
+        resolvedSpecialtyId: null,
+        resolvedProfessionalId: null,
+        resolvedServiceId: null,
+        pendingProfessionalId: null,
+        pendingSpecialtyId: null,
+        pendingUnitId: null,
+        pendingServiceId: null,
+        pendingCatalogIntentUpdatedAt: null,
+        resolvedDate: null,
+        resolvedTime: null,
+        pendingTime: null,
+        pendingTimeDate: null,
+        pendingTimeExpiresAt: null,
+        pendingTimeAttempts: null,
+      })
     }
     activeTrackedReply = options?.jobId
       ? async (responseBody: string): Promise<void> => {
@@ -316,6 +394,30 @@ export async function processWhatsAppMessage(
         }
       }
     }
+
+    const emergencyNumber = detectEmergency(config, body)
+    if (emergencyNumber) {
+      const response = emergencyResponse(config, emergencyNumber)
+      await appendMessage(sessionId, tenantSlug, actorKey, {
+        role: 'user',
+        content: body,
+        senderType: 'patient',
+        messageSid,
+      })
+      await AuditLogModel.create({
+        tenant: tenantSlug,
+        action: 'whatsapp_emergency_detected',
+        source: sessionId,
+        actor: 'system',
+        details: {
+          reasonCode: 'deterministic_emergency',
+          countryCode: config.phoneCountryCode ?? 'default',
+        },
+      })
+      await sendWhatsAppReply(tenantSlug, from, response)
+      return
+    }
+
     if (!(await getSessionConsent(sessionId, tenantSlug, actorKey))) {
       if (!isWhatsAppConsentAcceptance(body)) {
         await sendWhatsAppReply(tenantSlug, from, getWhatsAppConsentText(tenantSlug))
@@ -545,6 +647,23 @@ export async function processWhatsAppMessage(
     // Guardrail do catálogo operacional (canal-específico: fallback enviado via Twilio)
     const allMessages: Message[] = [...history, lastUserMessage]
     const hasAgendaTool = config.tools?.includes('agenda') ?? false
+    const missingServiceMessage = schedulingCatalog
+      ? missingServiceForProfessional(
+          schedulingCatalog,
+          await getSessionJourney(sessionId, tenantSlug, actorKey),
+        )
+      : null
+    if (missingServiceMessage && /hor[aá]rio|disponib|marcar/i.test(userContent)) {
+      await appendMessage(sessionId, tenantSlug, actorKey, {
+        ...lastUserMessage,
+        senderType: 'patient',
+        messageSid,
+        ...(audioTranscribed ? { audioTranscribed: true } : {}),
+      })
+      await appendBotMessageIfDirect(missingServiceMessage)
+      await sendWhatsAppReply(tenantSlug, from, missingServiceMessage)
+      return
+    }
     const operationalGuardrail = await evaluateOperationalResponse(tenantSlug, userContent, {
       allowAvailabilityToolDeferral: hasAgendaTool,
     })

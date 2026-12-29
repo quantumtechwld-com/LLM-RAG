@@ -1,7 +1,8 @@
 # ADR-015 — Atendimento humano operacional
 
-**Estado:** Etapas 0, 1 e 1b implementadas e publicadas; Etapa 2 formalizada,
-pendente de implementação.
+**Estado:** Etapas 0, 1/1b e 2/2b publicadas; Lote 1 (`06c6e17`), Lote A
+(`5eeaedc`) e Lote B estão concluídos localmente. O Lote B ainda aguarda
+homologação e publicação; o ADR não autoriza, por si só, push ou deploy.
 
 Este documento registra o contrato operacional do WhatsApp. Web Chat e Widget
 permanecem fora das transições de atendimento humano deste ADR.
@@ -37,7 +38,7 @@ explícito de pessoa no WhatsApp faz uma transição atómica para
 email via Resend. A baixa confiança apenas alerta e mantém o bot ativo. O
 Web Chat não usa estas transições.
 
-O painel consulta conversas a cada 12 segundos, pausa quando a aba está oculta,
+O painel consulta conversas a cada 8 segundos, pausa quando a aba está oculta,
 usa rascunho por conversa e exige `idempotencyKey` para mensagens humanas.
 Mensagens livres são bloqueadas depois da janela WhatsApp de 24 horas e falhas
 de Twilio ficam visíveis como `deliveryStatus: failed`. A expiração do SLA
@@ -62,6 +63,30 @@ O Web Chat e o Widget permanecem fora das transições de handoff desta etapa,
 mas devem ser explicitamente testados para confirmar que não sofrem regressão.
 O escalonamento legado do Web Chat continua dependente de
 `agent.escalationPhone` até a definição de um contrato comum em ADR posterior.
+
+### Lotes de fechamento técnico do piloto
+
+- **Lote 1 (`06c6e17`):** mantém `waiting_human` responsivo e fecha os caminhos
+  básicos de entrega do handoff.
+- **Lote A (`5eeaedc`):** limpa rascunhos obsoletos ao iniciar nova marcação,
+  impede disponibilidade sem serviço resolvido quando há múltiplos serviços,
+  elimina a mensagem de proposta sem tentativa real e persiste o nome informado
+  no WhatsApp sem pedir telefone/OTP nesse canal.
+- **Lote B:** adiciona emergência determinística antes do LLM, proteção contra
+  envio do bot após takeover humano, fronteira de entrega também para os
+  caminhos WhatsApp antecipados e validação de contexto de serviço no WhatsApp.
+
+O escopo congelado do piloto não inclui presença/heartbeat/capacidade, coleção
+separada de tickets, templates pagos fora da janela de 24 horas, handoff no Web
+Chat/Widget ou teste formal de carga. Esses itens ficam no **Backlog Pós-Piloto**.
+
+### Backlog Pós-Piloto
+
+1. Presença, heartbeat e capacidade/distribuição de atendentes.
+2. Coleção separada de tickets de atendimento humano.
+3. Templates pagos para mensagens fora da janela de 24 horas.
+4. Máquina de handoff comum ao Web Chat, Widget e WhatsApp.
+5. Teste formal de carga e dimensionamento.
 
 ## Etapa 2 — Confiabilidade do webhook inbound e entrega do bot no WhatsApp
 

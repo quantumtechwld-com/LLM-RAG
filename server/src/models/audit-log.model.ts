@@ -34,6 +34,7 @@ export const AUDIT_ACTIONS = [
   'whatsapp_human_message_failed',
   'whatsapp_handoff_drained',
   'whatsapp_handoff_closure_failed',
+  'whatsapp_emergency_detected',
 ] as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]

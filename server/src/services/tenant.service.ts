@@ -95,6 +95,9 @@ export const TenantConfigSchema = z
                 }),
               )
               .optional(),
+            emergencyNumber: z.string().min(1).max(32).optional(),
+            emergencyMessage: z.string().max(1000).optional(),
+            emergencyPhrases: z.array(z.string().min(2).max(200)).max(100).optional(),
           })
           .optional(),
       })

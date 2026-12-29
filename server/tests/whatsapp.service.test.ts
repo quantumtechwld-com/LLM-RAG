@@ -24,6 +24,7 @@ const mockFinishWhatsAppHumanMessage = vi.hoisted(() => vi.fn().mockResolvedValu
 const mockReserveWhatsAppHumanMessage = vi.hoisted(() => vi.fn().mockResolvedValue({ reserved: true }))
 const mockPrepareExistingWhatsAppBotMessage = vi.hoisted(() => vi.fn().mockResolvedValue(false))
 const mockGetWhatsAppBotMessageByClientMessageId = vi.hoisted(() => vi.fn().mockResolvedValue(null))
+const mockGetOperationalCatalog = vi.hoisted(() => vi.fn().mockResolvedValue(null))
 const mockMarkInboundPrepared = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockMarkInboundRetry = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockMarkInboundTerminal = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
@@ -50,6 +51,9 @@ vi.mock('../src/repositories/session.repository', () => ({
   reserveWhatsAppHumanMessage: mockReserveWhatsAppHumanMessage,
   prepareExistingWhatsAppBotMessage: mockPrepareExistingWhatsAppBotMessage,
   getWhatsAppBotMessageByClientMessageId: mockGetWhatsAppBotMessageByClientMessageId,
+}))
+vi.mock('../src/repositories/operational-catalog.repository', () => ({
+  getOperationalCatalog: mockGetOperationalCatalog,
 }))
 const mockEnv = vi.hoisted(() => ({
   WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED: true,
@@ -116,6 +120,7 @@ describe('processWhatsAppMessage', () => {
     mockMarkInboundTerminal.mockResolvedValue(undefined)
     mockMarkInboundSendStarted.mockResolvedValue(true)
     mockGetWhatsAppBotMessageByClientMessageId.mockResolvedValue(null)
+    mockGetOperationalCatalog.mockResolvedValue(null)
     mockRagQuery.mockResolvedValue({ ok: true, value: { context: 'Contexto RAG', chunks: [] } })
   })
 
@@ -209,6 +214,49 @@ describe('processWhatsAppMessage', () => {
     expect(mockFinishWhatsAppHumanMessage).not.toHaveBeenCalled()
   })
 
+  it('suprime o envio preparado se o atendimento humano for assumido antes da Fase 2', async () => {
+    mockGetWhatsAppHandoff.mockResolvedValueOnce({ status: 'human_active' })
+
+    await deliverPreparedWhatsAppReply({
+      jobId: 'job-human-active',
+      tenantSlug: 'demo',
+      to: 'whatsapp:+351912000001',
+      sessionId: 'whatsapp:demo:351912000001',
+      actorKey: 'whatsapp:+351912000001',
+      clientMessageId: 'outbound:job-human-active',
+      body: 'Resposta conflitante',
+      attempts: 0,
+    })
+
+    expect(mockMessagesCreate).not.toHaveBeenCalled()
+    expect(mockMarkInboundSendStarted).not.toHaveBeenCalled()
+    expect(mockFinishWhatsAppHumanMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'failed', errorCode: 'WHATSAPP_BOT_SUPPRESSED_HUMAN_ACTIVE' }),
+    )
+    expect(mockMarkInboundTerminal).toHaveBeenCalledWith(
+      'job-human-active',
+      'completed',
+      'WHATSAPP_BOT_SUPPRESSED_HUMAN_ACTIVE',
+    )
+  })
+
+  it('responde a emergência antes do consentimento, LLM ou handoff', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    mockGetSessionConsent.mockResolvedValue(false)
+
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Não consigo respirar agora', 'MM-EMERGENCY-1')
+
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(mockRouteMessage).not.toHaveBeenCalled()
+    expect(mockGetWhatsAppHandoff).not.toHaveBeenCalled()
+    expect(mockMessagesCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringContaining('112') }),
+    )
+    expect(mockAuditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'whatsapp_emergency_detected' }),
+    )
+  })
+
   it('classifica timeout com status 503 como delivery_unknown sem retry', async () => {
     mockMessagesCreate.mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { status: 503, code: 'ECONNRESET' }))
 
@@ -279,6 +327,32 @@ describe('processWhatsAppMessage', () => {
     expect(mockMessagesCreate).toHaveBeenCalledWith(expect.objectContaining({ body: 'Posso ajudar com a sua dúvida.' }))
   })
 
+  it('pede o serviço antes de buscar disponibilidade quando há múltiplos serviços no WhatsApp', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig({ tools: ['agenda'] }) })
+    mockGetSessionJourney.mockResolvedValue({ pendingProfessionalId: 'ricardo' })
+    mockGetOperationalCatalog.mockResolvedValue({
+      professionals: [{ id: 'ricardo', name: 'Dr. Ricardo', active: true, unitIds: ['central'], specialtyId: 'cardio' }],
+      units: [{ id: 'central', name: 'Central', active: true }],
+      services: [
+        { id: 'first', name: 'Primeira consulta', active: true },
+        { id: 'return', name: 'Retorno', active: true },
+      ],
+      offers: [
+        { id: 'offer-first', active: true, eligibilityRequired: false, professionalId: 'ricardo', unitId: 'central', specialtyId: 'cardio', serviceId: 'first' },
+        { id: 'offer-return', active: true, eligibilityRequired: false, professionalId: 'ricardo', unitId: 'central', specialtyId: 'cardio', serviceId: 'return' },
+      ],
+      specialties: [{ id: 'cardio', name: 'Cardiologia', active: true }],
+    })
+
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Quais horários existem?', 'MM-SERVICE-1')
+
+    expect(mockRouteMessage).not.toHaveBeenCalled()
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(mockMessagesCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringContaining('Qual serviço pretende marcar') }),
+    )
+  })
+
   it('persiste o nome informado no WhatsApp sem pedir telefone nem disparar OTP', async () => {
     mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
     mockStreamChat.mockResolvedValue({ ok: true, value: makeGenerator(['Posso ajudar.']) })
@@ -297,6 +371,38 @@ describe('processWhatsAppMessage', () => {
       { patientName: 'Ricardo Leandro' },
     )
     expect(mockMessagesCreate).not.toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringMatching(/telefone|código|codigo/i) }))
+  })
+
+  it('limpa contexto de agenda obsoleto no fluxo WhatsApp ao escolher novo profissional', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig({ tools: ['agenda'] }) })
+    mockGetSessionJourney.mockResolvedValue({
+      resolvedProfessionalId: 'old',
+      resolvedDate: '2020-01-01',
+      resolvedTime: '09:00',
+      pendingServiceId: 'old-service',
+    })
+    mockGetOperationalCatalog.mockResolvedValue({
+      professionals: [{ id: 'ricardo', name: 'Dr. Ricardo', active: true, unitIds: ['central'], specialtyId: 'cardio' }],
+      units: [{ id: 'central', name: 'Central', active: true }],
+      specialties: [{ id: 'cardio', name: 'Cardiologia', active: true }],
+      services: [{ id: 'first', name: 'Primeira consulta', active: true }],
+      offers: [],
+    })
+
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Quero marcar com Dr. Ricardo', 'MM-NEW-PRO')
+
+    expect(mockUpdateSessionJourney).toHaveBeenCalledWith(
+      'whatsapp:demo:351912000001',
+      'demo',
+      'whatsapp:+351912000001',
+      expect.objectContaining({
+        pendingProfessionalId: 'ricardo',
+        resolvedProfessionalId: null,
+        resolvedDate: null,
+        resolvedTime: null,
+        pendingServiceId: null,
+      }),
+    )
   })
 
   it('usa a fronteira de entrega do job sem persistir a resposta do bot como já enviada', async () => {

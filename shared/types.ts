@@ -120,6 +120,9 @@ export interface TenantHumanHandoffConfig {
   closedMessage?: string
   emailEnv?: string
   businessHours?: Record<string, TenantHumanHandoffHours>
+  emergencyNumber?: string
+  emergencyMessage?: string
+  emergencyPhrases?: string[]
 }
 
 export interface TenantWhatsAppConfig {
