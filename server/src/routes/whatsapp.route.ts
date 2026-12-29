@@ -6,6 +6,7 @@ import { claimWhatsAppMessage } from '@repositories/whatsapp-message-idempotency
 import { logger } from '../logger'
 import { asyncRoute } from '@core/async-route'
 import type { WhatsAppInboundMedia } from '@services/whatsapp-audio.service'
+import { validateWhatsAppWebhookTarget } from '@services/tenant.service'
 
 const router = Router({ mergeParams: true })
 const MAX_MEDIA_ATTACHMENTS = 10
@@ -13,6 +14,7 @@ const MAX_MEDIA_ATTACHMENTS = 10
 const TwilioWebhookSchema = z
   .object({
     From: z.string().startsWith('whatsapp:').max(64),
+    To: z.string().optional(),
     Body: z.string().max(4000).optional().default(''),
     MessageSid: z.string().min(1).max(128),
     NumMedia: z.preprocess(
@@ -50,10 +52,7 @@ const TwilioWebhookSchema = z
 
 const TenantSlugSchema = z.string().min(1).max(100)
 
-function getMediaItems(
-  form: Record<string, unknown>,
-  numMedia: number,
-): WhatsAppInboundMedia {
+function getMediaItems(form: Record<string, unknown>, numMedia: number): WhatsAppInboundMedia {
   const items = Array.from({ length: numMedia }, (_, index) => ({
     url: form[`MediaUrl${index}`] as string,
     contentType: form[`MediaContentType${index}`] as string,
@@ -87,6 +86,20 @@ router.post(
 
     const { From, Body, MessageSid, NumMedia } = parsed.data
     const tenantSlug = parsedTenant.data
+    const target = await validateWhatsAppWebhookTarget(tenantSlug, parsed.data.To)
+    if (!target.ok) {
+      logger.warn(
+        {
+          event: 'whatsapp.webhook.rejected',
+          tenantSlug,
+          reasonCode: target.reasonCode,
+          messageSid: MessageSid,
+        },
+        'WhatsApp webhook rejected by tenant configuration gate',
+      )
+      res.status(403).end()
+      return
+    }
     const media = getMediaItems(parsed.data, NumMedia)
 
     let claimed: boolean
@@ -107,7 +120,10 @@ router.post(
 
     res.set('Content-Type', 'text/xml').status(200).send('<Response/>')
     if (!claimed) {
-      logger.info({ event: 'whatsapp.webhook.duplicate', tenantSlug }, 'Duplicate receipt acknowledged')
+      logger.info(
+        { event: 'whatsapp.webhook.duplicate', tenantSlug },
+        'Duplicate receipt acknowledged',
+      )
       return
     }
 

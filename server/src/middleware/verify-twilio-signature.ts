@@ -6,6 +6,17 @@ import { logger } from '../logger'
 // SEC-WA-001: validates X-Twilio-Signature to prevent spoofed webhook calls (OWASP A01)
 export function verifyTwilioSignature(req: Request, res: Response, next: NextFunction): void {
   if (!env.WHATSAPP_ENABLED) {
+    const body = req.body as Record<string, unknown> | undefined
+    const messageSid = typeof body?.MessageSid === 'string' ? body.MessageSid : undefined
+    logger.warn(
+      {
+        event: 'whatsapp.webhook.rejected',
+        tenantSlug: req.params['tenant'],
+        reasonCode: 'whatsapp_globally_disabled',
+        messageSid,
+      },
+      'WhatsApp webhook rejected because WhatsApp is globally disabled',
+    )
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } })
     return
   }

@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import path from 'path'
-import { getTenant, TenantConfigSchema } from '../src/services/tenant.service'
+import {
+  getTenant,
+  TenantConfigSchema,
+  findWhatsAppSenderCollisions,
+  normalizeWhatsAppSender,
+  isTenantWhatsAppActive,
+} from '../src/services/tenant.service'
 import { ErrorCode } from '../src/core/errors'
 
 const REAL_CONFIGS = path.join(__dirname, '../../configs')
@@ -161,5 +167,62 @@ describe('getTenant', () => {
     })
 
     expect(parsed.success).toBe(false)
+  })
+
+  it('normaliza remetentes WhatsApp para whatsapp:+E164 e rejeita formatos inválidos', () => {
+    expect(normalizeWhatsAppSender('+351210000000')).toBe('whatsapp:+351210000000')
+    expect(normalizeWhatsAppSender(' whatsapp:+351210000000 ')).toBe('whatsapp:+351210000000')
+    expect(normalizeWhatsAppSender('+351 210 000 000')).toBeNull()
+    expect(normalizeWhatsAppSender('whatsapp:351210000000')).toBeNull()
+  })
+
+  it('mantém tenant sem WhatsApp inativo e aceita opt-in explícito', async () => {
+    const result = await getTenant('demo', REAL_CONFIGS)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    expect(isTenantWhatsAppActive(result.value)).toBe(false)
+    expect(
+      isTenantWhatsAppActive({
+        ...result.value,
+        whatsapp: { enabled: true, fromEnv: 'TWILIO_DEMO_WHATSAPP_FROM' },
+      }),
+    ).toBe(true)
+    expect(
+      isTenantWhatsAppActive({
+        ...result.value,
+        whatsapp: { enabled: false, fromEnv: 'TWILIO_DEMO_WHATSAPP_FROM' },
+      }),
+    ).toBe(false)
+  })
+
+  it('detecta colisão de remetente apenas entre tenants WhatsApp ativos', async () => {
+    const result = await getTenant('demo', REAL_CONFIGS)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const first = {
+      ...result.value,
+      slug: 'first',
+      whatsapp: { enabled: true, fromEnv: 'TWILIO_FIRST_WHATSAPP_FROM' },
+    }
+    const second = {
+      ...result.value,
+      slug: 'second',
+      whatsapp: { enabled: true, fromEnv: 'TWILIO_SECOND_WHATSAPP_FROM' },
+    }
+    const inactive = {
+      ...result.value,
+      slug: 'inactive',
+      whatsapp: { enabled: false, fromEnv: 'TWILIO_FIRST_WHATSAPP_FROM' },
+    }
+    const environment = {
+      TWILIO_FIRST_WHATSAPP_FROM: '+351210000000',
+      TWILIO_SECOND_WHATSAPP_FROM: '+351210000000',
+    } as NodeJS.ProcessEnv
+
+    expect(findWhatsAppSenderCollisions([first, second, inactive], environment)).toEqual([
+      ['first', 'second'],
+    ])
   })
 })

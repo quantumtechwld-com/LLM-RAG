@@ -73,6 +73,7 @@ export const TenantConfigSchema = z
       .optional(),
     whatsapp: z
       .object({
+        enabled: z.boolean().optional(),
         fromEnv: z
           .string()
           .regex(/^TWILIO_[A-Z0-9_]+_WHATSAPP_FROM$/)
@@ -259,4 +260,94 @@ export async function loadAllTenantConfigs(
     if (result.ok) configs.push(result.value)
   }
   return configs
+}
+
+const WhatsAppSenderSchema = z.string().regex(/^\+[1-9]\d{7,14}$/)
+
+export type WhatsAppConfigRejectionCode =
+  | 'whatsapp_globally_disabled'
+  | 'tenant_whatsapp_disabled'
+  | 'tenant_whatsapp_config_invalid'
+  | 'whatsapp_to_missing_or_malformed'
+  | 'whatsapp_to_mismatch'
+  | 'whatsapp_sender_collision'
+
+export type WhatsAppWebhookTargetValidation =
+  | { ok: true; tenant: TenantConfig; sender: string }
+  | { ok: false; reasonCode: WhatsAppConfigRejectionCode }
+
+/**
+ * Converts Twilio's sender representation to the one canonical representation
+ * used for comparisons. The env var may remain in the historical E.164 form;
+ * the returned value is always `whatsapp:+E164`.
+ */
+export function normalizeWhatsAppSender(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  const phone = trimmed.replace(/^whatsapp:/i, '')
+  const parsed = WhatsAppSenderSchema.safeParse(phone)
+  return parsed.success ? `whatsapp:${parsed.data}` : null
+}
+
+/**
+ * Explicit false disables a tenant. A legacy config with only fromEnv remains
+ * active so this security hardening does not silently break existing tenants.
+ */
+export function isTenantWhatsAppActive(config: TenantConfig): boolean {
+  return (
+    config.whatsapp?.enabled === true ||
+    (config.whatsapp?.enabled === undefined && Boolean(config.whatsapp?.fromEnv))
+  )
+}
+
+export function findWhatsAppSenderCollisions(
+  configs: TenantConfig[],
+  environment: NodeJS.ProcessEnv = process.env,
+): string[][] {
+  const bySender = new Map<string, string[]>()
+  for (const config of configs) {
+    if (!isTenantWhatsAppActive(config)) continue
+    const fromEnv = config.whatsapp?.fromEnv
+    const sender = fromEnv ? normalizeWhatsAppSender(environment[fromEnv]) : null
+    if (!sender) continue
+    const tenants = bySender.get(sender) ?? []
+    tenants.push(config.slug)
+    bySender.set(sender, tenants)
+  }
+  return [...bySender.values()].filter((tenants) => tenants.length > 1)
+}
+
+/**
+ * Fail-closed gate used before receipt claiming or session creation. It is
+ * deliberately independent from the LLM and does not log any inbound PII.
+ */
+export async function validateWhatsAppWebhookTarget(
+  tenantSlug: string,
+  to: unknown,
+  configsDir: string = env.CONFIGS_DIR,
+  environment: NodeJS.ProcessEnv = process.env,
+): Promise<WhatsAppWebhookTargetValidation> {
+  if (!env.WHATSAPP_ENABLED) return { ok: false, reasonCode: 'whatsapp_globally_disabled' }
+
+  const tenantResult = await getTenant(tenantSlug, configsDir)
+  if (!tenantResult.ok) return { ok: false, reasonCode: 'tenant_whatsapp_config_invalid' }
+  const tenant = tenantResult.value
+  if (!isTenantWhatsAppActive(tenant)) {
+    return { ok: false, reasonCode: 'tenant_whatsapp_disabled' }
+  }
+
+  const configs = await loadAllTenantConfigs(configsDir)
+  const collisions = findWhatsAppSenderCollisions(configs, environment)
+  if (collisions.some((slugs) => slugs.includes(tenantSlug))) {
+    return { ok: false, reasonCode: 'whatsapp_sender_collision' }
+  }
+
+  const fromEnv = tenant.whatsapp?.fromEnv
+  const sender = fromEnv ? normalizeWhatsAppSender(environment[fromEnv]) : null
+  if (!sender) return { ok: false, reasonCode: 'tenant_whatsapp_config_invalid' }
+
+  const normalizedTo = normalizeWhatsAppSender(to)
+  if (!normalizedTo) return { ok: false, reasonCode: 'whatsapp_to_missing_or_malformed' }
+  if (normalizedTo !== sender) return { ok: false, reasonCode: 'whatsapp_to_mismatch' }
+  return { ok: true, tenant, sender }
 }

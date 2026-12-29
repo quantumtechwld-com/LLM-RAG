@@ -106,6 +106,8 @@ export interface TenantAgentConfig {
 }
 
 export interface TenantWhatsAppConfig {
+  /** Explicit tenant opt-in. Omission remains compatible with legacy fromEnv-only configs. */
+  enabled?: boolean
   /** Exact tenant-scoped env var containing the official WhatsApp sender. */
   fromEnv?: string
 }

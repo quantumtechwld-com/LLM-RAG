@@ -6,6 +6,9 @@ import request from 'supertest'
 const mockProcessMessage = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockClaimWhatsAppMessage = vi.hoisted(() => vi.fn())
 const mockValidateRequest = vi.hoisted(() => vi.fn().mockReturnValue(true))
+const mockValidateWhatsAppWebhookTarget = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ ok: true, tenant: {}, sender: 'whatsapp:+351210000000' }),
+)
 const mockWhatsappEnabled = vi.hoisted(() => ({ value: true }))
 
 vi.mock('../src/services/whatsapp.service', () => ({
@@ -29,6 +32,7 @@ vi.mock('openai', () => ({
 vi.mock('../src/services/tenant.service', () => ({
   getTenant: vi.fn(),
   evictTenantCache: vi.fn(),
+  validateWhatsAppWebhookTarget: mockValidateWhatsAppWebhookTarget,
 }))
 vi.mock('../src/env', () => ({
   env: new Proxy({} as Record<string, unknown>, {
@@ -55,6 +59,7 @@ function buildForm(overrides: Record<string, string> = {}): Record<string, strin
     Body: 'Quero marcar consulta',
     MessageSid: 'MM-001',
     NumMedia: '0',
+    To: 'whatsapp:+351210000000',
     ...overrides,
   }
 }
@@ -70,6 +75,11 @@ describe('POST /webhook/whatsapp/:tenant', () => {
     mockValidateRequest.mockReturnValue(true)
     mockProcessMessage.mockResolvedValue(undefined)
     mockClaimWhatsAppMessage.mockResolvedValue(true)
+    mockValidateWhatsAppWebhookTarget.mockResolvedValue({
+      ok: true,
+      tenant: {},
+      sender: 'whatsapp:+351210000000',
+    })
   })
 
   it('responde 200 TwiML imediatamente', async () => {
@@ -303,6 +313,54 @@ describe('POST /webhook/whatsapp/:tenant', () => {
       .send(buildForm())
 
     expect(res.status).toBe(404)
+    expect(mockProcessMessage).not.toHaveBeenCalled()
+  })
+
+  it('rejeita To ausente antes de claim, sessão ou processamento', async () => {
+    mockValidateWhatsAppWebhookTarget.mockResolvedValueOnce({
+      ok: false,
+      reasonCode: 'whatsapp_to_missing_or_malformed',
+    })
+    const res = await request(app)
+      .post(`/webhook/whatsapp/${TENANT}`)
+      .set('Content-Type', 'application/x-www-form-urlencoded')
+      .set('X-Twilio-Signature', FAKE_SIG)
+      .send(buildForm({ To: '' }))
+
+    expect(res.status).toBe(403)
+    expect(mockClaimWhatsAppMessage).not.toHaveBeenCalled()
+    expect(mockProcessMessage).not.toHaveBeenCalled()
+  })
+
+  it('rejeita To de outro tenant sem chamar o pipeline', async () => {
+    mockValidateWhatsAppWebhookTarget.mockResolvedValueOnce({
+      ok: false,
+      reasonCode: 'whatsapp_to_mismatch',
+    })
+    const res = await request(app)
+      .post(`/webhook/whatsapp/${TENANT}`)
+      .set('Content-Type', 'application/x-www-form-urlencoded')
+      .set('X-Twilio-Signature', FAKE_SIG)
+      .send(buildForm({ To: 'whatsapp:+351210000099' }))
+
+    expect(res.status).toBe(403)
+    expect(mockClaimWhatsAppMessage).not.toHaveBeenCalled()
+    expect(mockProcessMessage).not.toHaveBeenCalled()
+  })
+
+  it('rejeita tenant sem WhatsApp ativo sem alterar a sessão', async () => {
+    mockValidateWhatsAppWebhookTarget.mockResolvedValueOnce({
+      ok: false,
+      reasonCode: 'tenant_whatsapp_disabled',
+    })
+    const res = await request(app)
+      .post(`/webhook/whatsapp/${TENANT}`)
+      .set('Content-Type', 'application/x-www-form-urlencoded')
+      .set('X-Twilio-Signature', FAKE_SIG)
+      .send(buildForm())
+
+    expect(res.status).toBe(403)
+    expect(mockClaimWhatsAppMessage).not.toHaveBeenCalled()
     expect(mockProcessMessage).not.toHaveBeenCalled()
   })
 })
