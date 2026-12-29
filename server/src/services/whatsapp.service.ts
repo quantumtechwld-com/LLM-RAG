@@ -17,6 +17,7 @@ import {
   reserveWhatsAppHumanMessage,
   finishWhatsAppHumanMessage,
   prepareExistingWhatsAppBotMessage,
+  getWhatsAppBotMessageByClientMessageId,
 } from '@repositories/session.repository'
 import { toE164 } from '@services/otp.service'
 import { transcribeWhatsAppAudio } from '@services/whatsapp-audio.service'
@@ -106,7 +107,10 @@ function transientTwilioError(error: unknown): boolean {
 
 function ambiguousTransportError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
-  return /timeout|timed out|network|socket|econnreset|eai_again/i.test(message)
+  const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
+  return /timeout|timed out|network|socket|econnreset|eai_again|esockettimedout|socket hang up|aborterror/i.test(
+    `${message} ${code}`,
+  )
 }
 
 function errorCode(error: unknown, fallback: string): string {
@@ -143,7 +147,8 @@ export async function deliverPreparedWhatsAppReply(input: {
     return
   }
   try {
-    await markWhatsAppInboundSendStarted(input.jobId)
+    const leaseOwned = await markWhatsAppInboundSendStarted(input.jobId)
+    if (!leaseOwned) return
     const sent = await sendWhatsAppReplyTransport(input.tenantSlug, input.to, input.body)
     await finishWhatsAppHumanMessage({
       sessionId: input.sessionId,
@@ -158,12 +163,16 @@ export async function deliverPreparedWhatsAppReply(input: {
       error,
       transientTwilioError(error) ? 'WHATSAPP_TRANSIENT_ERROR' : 'WHATSAPP_SEND_FAILED',
     )
-    if (transientTwilioError(error) && input.attempts + 1 < WHATSAPP_JOB_MAX_ATTEMPTS) {
+    const ambiguous = ambiguousTransportError(error)
+    if (
+      !ambiguous &&
+      transientTwilioError(error) &&
+      input.attempts + 1 < WHATSAPP_JOB_MAX_ATTEMPTS
+    ) {
       await markWhatsAppInboundRetry(input.jobId, code)
       return
     }
-    const status =
-      transientTwilioError(error) || ambiguousTransportError(error) ? 'delivery_unknown' : 'failed'
+    const status = ambiguous ? 'delivery_unknown' : 'failed'
     await finishWhatsAppHumanMessage({
       sessionId: input.sessionId,
       tenantSlug: input.tenantSlug,
@@ -240,6 +249,53 @@ export async function processWhatsAppMessage(
           })
         }
       : undefined
+    if (options?.jobId) {
+      const clientMessageId = `whatsapp-job:${options.jobId}`
+      const existing = await getWhatsAppBotMessageByClientMessageId({
+        sessionId,
+        tenantSlug,
+        clientMessageId,
+      })
+      if (existing) {
+        if (existing.deliveryStatus === 'sent') {
+          await markWhatsAppInboundTerminal(options.jobId, 'completed')
+          return
+        }
+        if (existing.deliveryStatus === 'failed') {
+          await markWhatsAppInboundTerminal(options.jobId, 'dead_letter', 'WHATSAPP_SEND_FAILED')
+          return
+        }
+        if (existing.deliveryStatus === 'delivery_unknown') {
+          await markWhatsAppInboundTerminal(
+            options.jobId,
+            'delivery_unknown',
+            'WHATSAPP_SEND_ATTEMPT_UNKNOWN',
+          )
+          return
+        }
+        if (existing.deliveryStatus === 'pending') {
+          await markWhatsAppInboundPrepared({
+            jobId: options.jobId,
+            ...(options.leaseId ? { leaseId: options.leaseId } : {}),
+            responseBody: existing.content,
+            sessionId,
+            actorKey,
+            outboundIdempotencyKey: clientMessageId,
+          })
+          await deliverPreparedWhatsAppReply({
+            jobId: options.jobId,
+            tenantSlug,
+            to: from,
+            sessionId,
+            actorKey,
+            clientMessageId,
+            body: existing.content,
+            attempts: 0,
+          })
+          return
+        }
+      }
+    }
     if (!(await getSessionConsent(sessionId, tenantSlug, actorKey))) {
       if (!isWhatsAppConsentAcceptance(body)) {
         await sendWhatsAppReply(tenantSlug, from, getWhatsAppConsentText(tenantSlug))

@@ -513,6 +513,29 @@ export async function prepareExistingWhatsAppBotMessage(input: {
   return result.modifiedCount === 1
 }
 
+export async function getWhatsAppBotMessageByClientMessageId(input: {
+  sessionId: string
+  tenantSlug: string
+  clientMessageId: string
+}): Promise<{
+  content: string
+  deliveryStatus?: 'pending' | 'sent' | 'failed' | 'delivery_unknown'
+} | null> {
+  const session = await SessionModel.findOne({
+    sessionId: input.sessionId,
+    tenantSlug: input.tenantSlug,
+    'messages.clientMessageId': input.clientMessageId,
+  })
+    .lean()
+    .exec()
+  const message = session?.messages.find((item) => item.clientMessageId === input.clientMessageId)
+  if (!message || message.senderType !== 'bot' || message.role !== 'assistant') return null
+  return {
+    content: message.content,
+    ...(message.deliveryStatus ? { deliveryStatus: message.deliveryStatus } : {}),
+  }
+}
+
 export const WHATSAPP_PENDING_MESSAGE_TIMEOUT_MS = 120_000
 
 export async function reconcileWhatsAppPendingMessages(

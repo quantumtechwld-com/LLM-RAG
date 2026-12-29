@@ -101,11 +101,12 @@ export async function markWhatsAppInboundRetry(jobId: string, errorCode: string)
   ).exec()
 }
 
-export async function markWhatsAppInboundSendStarted(jobId: string): Promise<void> {
-  await WhatsAppInboundJobModel.updateOne(
+export async function markWhatsAppInboundSendStarted(jobId: string): Promise<boolean> {
+  const result = await WhatsAppInboundJobModel.updateOne(
     { _id: jobId, status: 'processing' },
     { $set: { sendAttemptedAt: new Date() } },
   ).exec()
+  return result.matchedCount === 1
 }
 
 export async function markWhatsAppInboundTerminal(

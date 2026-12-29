@@ -21,10 +21,11 @@ const mockAuditCreate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockFinishWhatsAppHumanMessage = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockReserveWhatsAppHumanMessage = vi.hoisted(() => vi.fn().mockResolvedValue({ reserved: true }))
 const mockPrepareExistingWhatsAppBotMessage = vi.hoisted(() => vi.fn().mockResolvedValue(false))
+const mockGetWhatsAppBotMessageByClientMessageId = vi.hoisted(() => vi.fn().mockResolvedValue(null))
 const mockMarkInboundPrepared = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockMarkInboundRetry = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockMarkInboundTerminal = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
-const mockMarkInboundSendStarted = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockMarkInboundSendStarted = vi.hoisted(() => vi.fn().mockResolvedValue(true))
 
 vi.mock('twilio', () => ({
   default: vi.fn().mockReturnValue({ messages: { create: mockMessagesCreate } }),
@@ -44,6 +45,7 @@ vi.mock('../src/repositories/session.repository', () => ({
   finishWhatsAppHumanMessage: mockFinishWhatsAppHumanMessage,
   reserveWhatsAppHumanMessage: mockReserveWhatsAppHumanMessage,
   prepareExistingWhatsAppBotMessage: mockPrepareExistingWhatsAppBotMessage,
+  getWhatsAppBotMessageByClientMessageId: mockGetWhatsAppBotMessageByClientMessageId,
 }))
 const mockEnv = vi.hoisted(() => ({
   WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED: true,
@@ -107,6 +109,8 @@ describe('processWhatsAppMessage', () => {
     mockFinishWhatsAppHumanMessage.mockResolvedValue(undefined)
     mockMarkInboundRetry.mockResolvedValue(undefined)
     mockMarkInboundTerminal.mockResolvedValue(undefined)
+    mockMarkInboundSendStarted.mockResolvedValue(true)
+    mockGetWhatsAppBotMessageByClientMessageId.mockResolvedValue(null)
     mockRagQuery.mockResolvedValue({ ok: true, value: { context: 'Contexto RAG', chunks: [] } })
   })
 
@@ -161,6 +165,80 @@ describe('processWhatsAppMessage', () => {
     expect(mockMarkInboundRetry).not.toHaveBeenCalled()
     expect(mockFinishWhatsAppHumanMessage).toHaveBeenCalledWith(expect.objectContaining({ status: 'delivery_unknown' }))
     expect(mockMarkInboundTerminal).toHaveBeenCalledWith('job-timeout', 'delivery_unknown', expect.any(String))
+  })
+
+  it('reaproveita resposta bot pending após crash sem chamar LLM novamente', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    mockGetWhatsAppBotMessageByClientMessageId.mockResolvedValue({ content: 'Resposta recuperada', deliveryStatus: 'pending' })
+
+    await processWhatsAppMessage(
+      'demo',
+      'whatsapp:+351912000001',
+      'Olá novamente',
+      'MM-RECOVER-1',
+      undefined,
+      { jobId: 'job-recover', leaseId: 'lease-1' },
+    )
+
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(mockMessagesCreate).toHaveBeenCalledTimes(1)
+    expect(mockMessagesCreate).toHaveBeenCalledWith(expect.objectContaining({ body: 'Resposta recuperada' }))
+    expect(mockMarkInboundPrepared).toHaveBeenCalledWith(expect.objectContaining({ jobId: 'job-recover', responseBody: 'Resposta recuperada' }))
+  })
+
+  it('não chama Twilio quando perde o lease antes do envio', async () => {
+    mockMarkInboundSendStarted.mockResolvedValueOnce(false)
+
+    await deliverPreparedWhatsAppReply({
+      jobId: 'job-lease-lost',
+      tenantSlug: 'demo',
+      to: 'whatsapp:+351912000001',
+      sessionId: 'whatsapp:demo:351912000001',
+      actorKey: 'whatsapp:+351912000001',
+      clientMessageId: 'outbound:job-lease-lost',
+      body: 'Não enviar',
+      attempts: 0,
+    })
+
+    expect(mockMessagesCreate).not.toHaveBeenCalled()
+    expect(mockFinishWhatsAppHumanMessage).not.toHaveBeenCalled()
+  })
+
+  it('classifica timeout com status 503 como delivery_unknown sem retry', async () => {
+    mockMessagesCreate.mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { status: 503, code: 'ECONNRESET' }))
+
+    await deliverPreparedWhatsAppReply({
+      jobId: 'job-ambiguous-503',
+      tenantSlug: 'demo',
+      to: 'whatsapp:+351912000001',
+      sessionId: 'whatsapp:demo:351912000001',
+      actorKey: 'whatsapp:+351912000001',
+      clientMessageId: 'outbound:job-ambiguous-503',
+      body: 'Resposta',
+      attempts: 0,
+    })
+
+    expect(mockMarkInboundRetry).not.toHaveBeenCalled()
+    expect(mockFinishWhatsAppHumanMessage).toHaveBeenCalledWith(expect.objectContaining({ status: 'delivery_unknown' }))
+  })
+
+  it('faz duas tentativas de transporte sem reexecutar o LLM e conclui sent', async () => {
+    mockMessagesCreate.mockRejectedValueOnce(Object.assign(new Error('Twilio 503'), { status: 503 }))
+
+    await deliverPreparedWhatsAppReply({
+      jobId: 'job-retry-complete', tenantSlug: 'demo', to: 'whatsapp:+351912000001',
+      sessionId: 'whatsapp:demo:351912000001', actorKey: 'whatsapp:+351912000001',
+      clientMessageId: 'outbound:job-retry-complete', body: 'Resposta', attempts: 0,
+    })
+    await deliverPreparedWhatsAppReply({
+      jobId: 'job-retry-complete', tenantSlug: 'demo', to: 'whatsapp:+351912000001',
+      sessionId: 'whatsapp:demo:351912000001', actorKey: 'whatsapp:+351912000001',
+      clientMessageId: 'outbound:job-retry-complete', body: 'Resposta', attempts: 1,
+    })
+
+    expect(mockStreamChat).not.toHaveBeenCalled()
+    expect(mockMessagesCreate).toHaveBeenCalledTimes(2)
+    expect(mockFinishWhatsAppHumanMessage).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'sent', messageSid: 'MM-test' }))
   })
 
   it('não envia resposta do bot se a receção assumir durante a geração', async () => {

@@ -83,4 +83,26 @@ describe('WhatsApp inbound durable jobs', () => {
     expect(saved?.status).toBe('completed')
     expect(saved?.body).toBeUndefined()
   })
+
+  it.each(['completed', 'failed', 'delivery_unknown', 'dead_letter'] as const)(
+    'scrubs raw payload for terminal state %s',
+    async (status) => {
+      await createWhatsAppInboundJob({
+        tenantSlug: TENANT,
+        messageSid: `MM-DURABLE-${status}`,
+        from: 'whatsapp:+351900000009',
+        body: 'Dados temporários',
+        media: { numMedia: 1, items: [{ url: 'https://media.invalid/secret', contentType: 'audio/ogg' }] },
+      })
+      const job = await claimWhatsAppInboundJob()
+      await markWhatsAppInboundTerminal(String(job?._id), status, 'TEST_TERMINAL')
+      const saved = await WhatsAppInboundJobModel.findById(job?._id).select('+from +body +media +responseBody +actorKey').lean()
+      expect(saved?.status).toBe(status)
+      expect(saved?.from).toBeUndefined()
+      expect(saved?.body).toBeUndefined()
+      expect(saved?.media).toBeUndefined()
+      expect(saved?.responseBody).toBeUndefined()
+      expect(saved?.actorKey).toBeUndefined()
+    },
+  )
 })
