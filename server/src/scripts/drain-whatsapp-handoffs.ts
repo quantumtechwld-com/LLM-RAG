@@ -39,8 +39,25 @@ async function run(): Promise<void> {
         }
       }
     }
+    const remaining = apply
+      ? await SessionModel.countDocuments({
+          channel: 'whatsapp',
+          handoffStatus: { $in: ['waiting_human', 'human_active'] },
+        })
+      : undefined
+    if (apply && remaining && remaining > 0) {
+      process.exitCode = 1
+    }
     process.stdout.write(
-      `${JSON.stringify({ dryRun: !apply, candidates: sessions.length, applied })}\n`,
+      `${JSON.stringify({
+        dryRun: !apply,
+        candidates: sessions.length,
+        applied,
+        ...(remaining !== undefined ? { remaining } : {}),
+        ...(remaining && remaining > 0
+          ? { instruction: 'Desative a entrada WhatsApp e execute o drain novamente.' }
+          : {}),
+      })}\n`,
     )
   } finally {
     await disconnect()

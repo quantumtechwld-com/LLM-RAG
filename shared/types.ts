@@ -305,7 +305,7 @@ export interface Message {
   paymentConfirmationKey?: string
   createdAt?: string | Date
   clientMessageId?: string
-  deliveryStatus?: 'pending' | 'sent' | 'failed'
+  deliveryStatus?: 'pending' | 'sent' | 'failed' | 'delivery_unknown'
   deliveryErrorCode?: string
 }
 

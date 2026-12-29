@@ -444,7 +444,9 @@ export async function reserveWhatsAppHumanMessage(input: {
   clientMessageId: string
   body: string
   actor: string
+  senderType?: 'human' | 'bot'
 }): Promise<{ reserved: boolean; existing?: { deliveryStatus?: string; messageSid?: string } }> {
+  await reconcileWhatsAppPendingMessages(input.sessionId, input.tenantSlug)
   const existing = await SessionModel.findOne({
     sessionId: input.sessionId,
     tenantSlug: input.tenantSlug,
@@ -468,7 +470,7 @@ export async function reserveWhatsAppHumanMessage(input: {
         messages: {
           role: 'assistant',
           content: input.body,
-          senderType: 'human',
+          senderType: input.senderType ?? 'human',
           actor: input.actor,
           clientMessageId: input.clientMessageId,
           deliveryStatus: 'pending',
@@ -480,11 +482,61 @@ export async function reserveWhatsAppHumanMessage(input: {
   return { reserved: result.modifiedCount === 1 }
 }
 
+export const WHATSAPP_PENDING_MESSAGE_TIMEOUT_MS = 120_000
+
+export async function reconcileWhatsAppPendingMessages(
+  sessionId: string,
+  tenantSlug: string,
+  now = new Date(),
+): Promise<number> {
+  const cutoff = new Date(now.getTime() - WHATSAPP_PENDING_MESSAGE_TIMEOUT_MS)
+  const result = await SessionModel.updateOne(
+    {
+      sessionId,
+      tenantSlug,
+      messages: { $elemMatch: { deliveryStatus: 'pending', createdAt: { $lt: cutoff } } },
+    },
+    {
+      $set: {
+        'messages.$[message].deliveryStatus': 'delivery_unknown',
+        'messages.$[message].deliveryErrorCode': 'WHATSAPP_DELIVERY_UNKNOWN',
+      },
+    },
+    {
+      arrayFilters: [{ 'message.deliveryStatus': 'pending', 'message.createdAt': { $lt: cutoff } }],
+    },
+  ).exec()
+  return result.modifiedCount
+}
+
+export async function reconcileWhatsAppPendingMessagesForTenant(
+  tenantSlug: string,
+): Promise<number> {
+  const cutoff = new Date(Date.now() - WHATSAPP_PENDING_MESSAGE_TIMEOUT_MS)
+  const result = await SessionModel.updateMany(
+    {
+      tenantSlug,
+      channel: 'whatsapp',
+      messages: { $elemMatch: { deliveryStatus: 'pending', createdAt: { $lt: cutoff } } },
+    },
+    {
+      $set: {
+        'messages.$[message].deliveryStatus': 'delivery_unknown',
+        'messages.$[message].deliveryErrorCode': 'WHATSAPP_DELIVERY_UNKNOWN',
+      },
+    },
+    {
+      arrayFilters: [{ 'message.deliveryStatus': 'pending', 'message.createdAt': { $lt: cutoff } }],
+    },
+  ).exec()
+  return result.modifiedCount
+}
+
 export async function finishWhatsAppHumanMessage(input: {
   sessionId: string
   tenantSlug: string
   clientMessageId: string
-  status: 'sent' | 'failed'
+  status: 'sent' | 'failed' | 'delivery_unknown'
   messageSid?: string
   errorCode?: string
 }): Promise<void> {
@@ -595,6 +647,7 @@ export async function listWhatsAppConversations(
   page = 1,
   limit = 20,
 ): Promise<{ conversations: WhatsAppConversationListItem[]; total: number }> {
+  await reconcileWhatsAppPendingMessagesForTenant(tenantSlug)
   const filter: Record<string, unknown> = { tenantSlug, channel: 'whatsapp' }
   if (status === 'waiting_human') {
     filter.$or = [
@@ -618,6 +671,7 @@ export async function getWhatsAppConversation(
   sessionId: string,
   tenantSlug: string,
 ): Promise<WhatsAppSessionRecord | null> {
+  await reconcileWhatsAppPendingMessages(sessionId, tenantSlug)
   return SessionModel.findOne({ sessionId, tenantSlug, channel: 'whatsapp' })
     .lean<WhatsAppSessionRecord>()
     .exec()
@@ -655,7 +709,7 @@ export async function setWhatsAppHandoff(
     {
       $set: update,
       ...(nextStatus !== 'human_active'
-        ? { $unset: { handoffAssignedTo: 1, handoffPausedUntil: 1 } }
+        ? { $unset: { handoffAssignedTo: 1, handoffPausedUntil: 1, handoffNotificationSentAt: 1 } }
         : {}),
     },
     { new: true },
@@ -667,15 +721,16 @@ export async function setWhatsAppHandoff(
 export async function requestWhatsAppHumanHandoff(
   sessionId: string,
   tenantSlug: string,
-  reason: string,
+  reasonCode: 'patient_request' | 'low_confidence' | 'manual' | 'outside_hours' | 'sla_expired',
+  transitionReason: string,
   summary?: { intent?: string; collectedData?: Record<string, string>; transferReason?: string },
   slaDeadline?: Date,
 ): Promise<{ transitioned: boolean; session: WhatsAppSessionRecord | null }> {
   const now = new Date()
   const update: Record<string, unknown> = {
     handoffStatus: 'waiting_human',
-    handoffReason: 'patient_request',
-    handoffLastTransitionReason: reason,
+    handoffReason: reasonCode,
+    handoffLastTransitionReason: transitionReason,
     handoffRequestedAt: now,
     ...(slaDeadline ? { handoffPausedUntil: slaDeadline } : {}),
   }
@@ -687,7 +742,7 @@ export async function requestWhatsAppHumanHandoff(
       channel: 'whatsapp',
       $or: [{ handoffStatus: 'bot' }, { handoffStatus: { $exists: false } }],
     },
-    { $set: update },
+    { $set: update, $unset: { handoffNotificationSentAt: 1 } },
     { new: true },
   )
     .lean<WhatsAppSessionRecord>()
@@ -741,7 +796,7 @@ export async function getWhatsAppHandoff(
         handoffReason: 'sla_expired',
         handoffLastTransitionReason: 'SLA de atendimento expirado',
       },
-      $unset: { handoffAssignedTo: 1, handoffPausedUntil: 1 },
+      $unset: { handoffAssignedTo: 1, handoffPausedUntil: 1, handoffNotificationSentAt: 1 },
     },
     { new: false },
   )

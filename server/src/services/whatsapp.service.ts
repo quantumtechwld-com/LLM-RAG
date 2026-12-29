@@ -14,6 +14,8 @@ import {
   getSessionConsent,
   recordSessionConsent,
   getWhatsAppHandoff,
+  reserveWhatsAppHumanMessage,
+  finishWhatsAppHumanMessage,
 } from '@repositories/session.repository'
 import { toE164 } from '@services/otp.service'
 import { transcribeWhatsAppAudio } from '@services/whatsapp-audio.service'
@@ -180,12 +182,54 @@ export async function processWhatsAppMessage(
         senderType: 'patient',
         messageSid,
       })
-      await appendMessage(sessionId, tenantSlug, actorKey, {
-        role: 'assistant',
-        content: expiryMessage,
+      const clientMessageId = `handoff-expiry:${messageSid}`
+      const reservation = await reserveWhatsAppHumanMessage({
+        sessionId,
+        tenantSlug,
+        actorKey,
+        clientMessageId,
+        body: expiryMessage,
+        actor: 'system',
         senderType: 'bot',
       })
-      await sendWhatsAppReply(tenantSlug, from, expiryMessage)
+      if (reservation.reserved) {
+        try {
+          let sent: { messageSids: string[] } | undefined
+          for (let attempt = 0; attempt < 2 && !sent; attempt += 1) {
+            try {
+              sent = await sendTenantWhatsAppMessage(
+                tenantSlug,
+                from.replace(/^whatsapp:/i, ''),
+                expiryMessage,
+              )
+            } catch (error) {
+              const status =
+                error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0
+              if (attempt === 0 && (status === 429 || status >= 500)) continue
+              throw error
+            }
+          }
+          await finishWhatsAppHumanMessage({
+            sessionId,
+            tenantSlug,
+            clientMessageId,
+            status: 'sent',
+            ...(sent?.messageSids[0] ? { messageSid: sent.messageSids[0] } : {}),
+          })
+        } catch (error) {
+          await finishWhatsAppHumanMessage({
+            sessionId,
+            tenantSlug,
+            clientMessageId,
+            status: 'failed',
+            errorCode: 'WHATSAPP_EXPIRY_MESSAGE_FAILED',
+          })
+          logger.warn(
+            { ...logCtx, errorName: error instanceof Error ? error.name : 'UnknownError' },
+            'WhatsApp handoff expiry message failed',
+          )
+        }
+      }
       await AuditLogModel.create({
         tenant: tenantSlug,
         action: 'whatsapp_handoff_expired',

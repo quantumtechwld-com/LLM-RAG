@@ -165,6 +165,7 @@ export async function routeMessage(
       const transition = await requestWhatsAppHumanHandoff(
         sessionId,
         config.slug,
+        'patient_request',
         classification.reasoning || 'Pedido explícito de atendimento humano',
         { intent: classification.intent, transferReason: classification.reasoning },
         humanHandoffSlaDeadline(config),

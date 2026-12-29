@@ -7,6 +7,9 @@ import {
   getSessionJourney,
   updateSessionJourney,
   claimPendingAppointmentTime,
+  reserveWhatsAppHumanMessage,
+  requestWhatsAppHumanHandoff,
+  getWhatsAppHandoff,
 } from '../src/repositories/session.repository'
 
 const TENANT = 'clinica-demo'
@@ -222,5 +225,80 @@ describe('session journey', () => {
         date: '2026-12-24',
       }),
     ).resolves.toBe(false)
+  })
+})
+
+describe('WhatsApp handoff hardening', () => {
+  const whatsappSession = 'whatsapp:handoff-hardening:+351900000001'
+
+  beforeEach(async () => {
+    await SessionModel.deleteMany({ sessionId: whatsappSession })
+  })
+
+  it('reconciles a pending human message without silently resending it', async () => {
+    await SessionModel.create({
+      sessionId: whatsappSession,
+      tenantSlug: TENANT,
+      actorKey: 'whatsapp:+351900000001',
+      channel: 'whatsapp',
+      messages: [{
+        role: 'assistant', content: 'Mensagem', senderType: 'human', actor: 'admin',
+        clientMessageId: 'stuck-message', deliveryStatus: 'pending',
+        createdAt: new Date(Date.now() - 121_000),
+      }],
+      handoffStatus: 'human_active',
+    })
+
+    const result = await reserveWhatsAppHumanMessage({
+      sessionId: whatsappSession,
+      tenantSlug: TENANT,
+      actorKey: 'whatsapp:+351900000001',
+      clientMessageId: 'stuck-message',
+      body: 'Mensagem',
+      actor: 'admin',
+    })
+
+    expect(result.reserved).toBe(false)
+    expect(result.existing?.deliveryStatus).toBe('delivery_unknown')
+    expect(await SessionModel.countDocuments({ sessionId: whatsappSession })).toBe(1)
+  })
+
+  it('persists the real handoff reason and starts a new notification cycle', async () => {
+    await SessionModel.create({
+      sessionId: whatsappSession,
+      tenantSlug: TENANT,
+      actorKey: 'whatsapp:+351900000001',
+      channel: 'whatsapp',
+      messages: [],
+      handoffStatus: 'bot',
+      handoffNotificationSentAt: new Date(),
+    })
+    await requestWhatsAppHumanHandoff(
+      whatsappSession,
+      TENANT,
+      'outside_hours',
+      'Pedido fora de horário',
+    )
+    const session = await SessionModel.findOne({ sessionId: whatsappSession }).lean()
+    expect(session?.handoffReason).toBe('outside_hours')
+    expect(session?.handoffNotificationSentAt).toBeUndefined()
+  })
+
+  it('expires a handoff and clears its notification cycle', async () => {
+    await SessionModel.create({
+      sessionId: whatsappSession,
+      tenantSlug: TENANT,
+      actorKey: 'whatsapp:+351900000001',
+      channel: 'whatsapp',
+      messages: [],
+      handoffStatus: 'waiting_human',
+      handoffPausedUntil: new Date(Date.now() - 1_000),
+      handoffNotificationSentAt: new Date(),
+    })
+    const handoff = await getWhatsAppHandoff(whatsappSession, TENANT)
+    const session = await SessionModel.findOne({ sessionId: whatsappSession }).lean()
+    expect(handoff?.expired).toBe(true)
+    expect(session?.handoffStatus).toBe('bot')
+    expect(session?.handoffNotificationSentAt).toBeUndefined()
   })
 })

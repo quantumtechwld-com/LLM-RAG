@@ -11,7 +11,7 @@ interface IMessage {
   paymentConfirmationKey?: string
   createdAt?: Date
   clientMessageId?: string
-  deliveryStatus?: 'pending' | 'sent' | 'failed'
+  deliveryStatus?: 'pending' | 'sent' | 'failed' | 'delivery_unknown'
   deliveryErrorCode?: string
 }
 
@@ -145,7 +145,7 @@ const SessionSchema = new Schema<ISession>(
         paymentConfirmationKey: { type: String },
         createdAt: { type: Date, default: Date.now },
         clientMessageId: { type: String },
-        deliveryStatus: { type: String, enum: ['pending', 'sent', 'failed'] },
+        deliveryStatus: { type: String, enum: ['pending', 'sent', 'failed', 'delivery_unknown'] },
         deliveryErrorCode: { type: String },
         _id: false,
       },

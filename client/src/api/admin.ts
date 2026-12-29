@@ -29,7 +29,7 @@ export interface WhatsAppConversationMessage {
   audioTranscribed?: boolean
   createdAt?: string
   clientMessageId?: string
-  deliveryStatus?: 'pending' | 'sent' | 'failed'
+  deliveryStatus?: 'pending' | 'sent' | 'failed' | 'delivery_unknown'
   deliveryErrorCode?: string
 }
 export interface WhatsAppConversation {
