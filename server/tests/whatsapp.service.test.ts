@@ -11,6 +11,8 @@ const mockGetHistory = vi.hoisted(() => vi.fn())
 const mockAppendMessage = vi.hoisted(() => vi.fn())
 const mockFindOrCreate = vi.hoisted(() => vi.fn())
 const mockGetSessionConsent = vi.hoisted(() => vi.fn())
+const mockGetSessionJourney = vi.hoisted(() => vi.fn())
+const mockUpdateSessionJourney = vi.hoisted(() => vi.fn())
 const mockRecordSessionConsent = vi.hoisted(() => vi.fn())
 const mockGetWhatsAppHandoff = vi.hoisted(() => vi.fn())
 const mockTranscribeWhatsAppAudio = vi.hoisted(() => vi.fn())
@@ -40,6 +42,8 @@ vi.mock('../src/repositories/session.repository', () => ({
   appendMessage: mockAppendMessage,
   findOrCreateWhatsAppSession: mockFindOrCreate,
   getSessionConsent: mockGetSessionConsent,
+  getSessionJourney: mockGetSessionJourney,
+  updateSessionJourney: mockUpdateSessionJourney,
   recordSessionConsent: mockRecordSessionConsent,
   getWhatsAppHandoff: mockGetWhatsAppHandoff,
   finishWhatsAppHumanMessage: mockFinishWhatsAppHumanMessage,
@@ -100,6 +104,7 @@ describe('processWhatsAppMessage', () => {
     mockEnv.WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED = true
     mockFindOrCreate.mockResolvedValue({ sessionId: 'whatsapp:demo:351912000001', actorKey: 'whatsapp:+351912000001' })
     mockGetSessionConsent.mockResolvedValue(true)
+    mockGetSessionJourney.mockResolvedValue({ currentStage: 'started' })
     mockGetWhatsAppHandoff.mockResolvedValue({ status: 'bot' })
     process.env['TWILIO_DEMO_WHATSAPP_FROM'] = '+351210000000'
     mockRecordSessionConsent.mockResolvedValue('updated')
@@ -272,6 +277,26 @@ describe('processWhatsAppMessage', () => {
     await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Quais são os horários?', 'MM-WAITING-REPLY')
 
     expect(mockMessagesCreate).toHaveBeenCalledWith(expect.objectContaining({ body: 'Posso ajudar com a sua dúvida.' }))
+  })
+
+  it('persiste o nome informado no WhatsApp sem pedir telefone nem disparar OTP', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    mockStreamChat.mockResolvedValue({ ok: true, value: makeGenerator(['Posso ajudar.']) })
+
+    await processWhatsAppMessage(
+      'demo',
+      'whatsapp:+351912000001',
+      'Ricardo Leandro +351 912091197',
+      'MM-NAME-1',
+    )
+
+    expect(mockUpdateSessionJourney).toHaveBeenCalledWith(
+      'whatsapp:demo:351912000001',
+      'demo',
+      'whatsapp:+351912000001',
+      { patientName: 'Ricardo Leandro' },
+    )
+    expect(mockMessagesCreate).not.toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringMatching(/telefone|código|codigo/i) }))
   })
 
   it('usa a fronteira de entrega do job sem persistir a resposta do bot como já enviada', async () => {

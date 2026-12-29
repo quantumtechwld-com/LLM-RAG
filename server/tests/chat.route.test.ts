@@ -14,6 +14,7 @@ import { ok, err } from '../src/core/result'
 import { clinicaDemoCatalog } from '../src/catalogs/clinica-demo.catalog'
 import { upsertOperationalCatalog } from '../src/repositories/operational-catalog.repository'
 import {
+  capturePendingCatalogIntent,
   extractPendingOtpCode,
   otpResumeMissingScheduleMessage,
   otpTransportMessage,
@@ -1240,6 +1241,41 @@ describe('POST /chat/:tenant — deterministic price context injection (FIX-A/B)
 
 
 describe('POST /chat/:tenant — session management', () => {
+  it('limpa data e hora obsoletas quando o paciente inicia uma nova marcação com outro profissional', async () => {
+    await upsertOperationalCatalog(TENANT, makePendingTimeCatalog())
+    const sessionId = uuidv4()
+    const actorKey = `public-legacy:${TENANT}:${sessionId}`
+    const now = new Date()
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey,
+      messages: [],
+      journey: {
+        currentStage: 'started',
+        startedAt: now,
+        lastUpdatedAt: now,
+        resolvedProfessionalId: 'old-professional',
+        resolvedSpecialtyId: 'old-specialty',
+        resolvedUnitId: 'old-unit',
+        resolvedServiceId: 'old-service',
+        resolvedDate: '2020-01-01',
+        resolvedTime: '09:00',
+        pendingTime: '09:00',
+        pendingTimeDate: '2020-01-01',
+        pendingProfessionalId: 'old-professional',
+      },
+    })
+
+    await capturePendingCatalogIntent(sessionId, TENANT, 'Quero marcar com o Dr. Ricardo Oli')
+
+    const journey = (await SessionModel.findOne({ sessionId, tenantSlug: TENANT }).lean())?.journey
+    expect(journey?.resolvedDate).toBeUndefined()
+    expect(journey?.resolvedTime).toBeUndefined()
+    expect(journey?.pendingTime).toBeUndefined()
+    expect(journey?.pendingProfessionalId).toBe('ricardo-oli')
+  })
+
   it('uses provided sessionId and echoes it in X-Session-Id', async () => {
     const sessionId = uuidv4()
 
@@ -1765,6 +1801,39 @@ describe('POST /chat/:tenant — operational catalog guardrail with agenda tool 
 
     expect(res.status).toBe(200)
     expect(res.text).toContain('Não tenho confirmação suficiente para responder com segurança.')
+    expect(mockChatCreate).not.toHaveBeenCalled()
+  })
+
+  it('asks for the missing service before availability when multiple services are eligible', async () => {
+    await upsertOperationalCatalog(TENANT, makePendingTimeCatalog())
+    mockGetTenant.mockImplementation(async (slug: string) => {
+      if (slug === TENANT) return ok(makeTenantConfig({ tools: ['agenda'] }))
+      return err(new AppError(ErrorCode.TENANT_NOT_FOUND, `Tenant '${slug}' not found`, 404, { slug }))
+    })
+    const sessionId = uuidv4()
+    const actorKey = `public-legacy:${TENANT}:${sessionId}`
+    const now = new Date()
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey,
+      messages: [],
+      journey: {
+        currentStage: 'started',
+        startedAt: now,
+        lastUpdatedAt: now,
+        patientName: 'Paciente Teste',
+        pendingProfessionalId: 'ricardo-oli',
+        resolvedDate: '2027-01-04',
+      },
+    })
+
+    const res = await request(app)
+      .post(`/chat/${TENANT}`)
+      .send({ sessionId, messages: [{ role: 'user', content: 'Quais os horários?' }] })
+
+    expect(res.status).toBe(200)
+    expect(res.text).toContain('Qual serviço pretende marcar')
     expect(mockChatCreate).not.toHaveBeenCalled()
   })
 

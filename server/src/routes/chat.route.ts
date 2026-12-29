@@ -29,6 +29,7 @@ import { asyncRoute } from '@core/async-route'
 import type { Message, TenantConfig, ToolCall } from '@shared/types'
 import {
   getCurrentProposal,
+  invalidateCurrentProposal,
   invalidateProposal,
   invalidatePendingForNewUserTurn,
 } from '@services/appointment-proposal.service'
@@ -434,12 +435,13 @@ export async function capturePendingCatalogIntent(
   sessionId: string,
   tenantSlug: string,
   userTurn: string | undefined,
-): Promise<void> {
-  if (!userTurn) return
+): Promise<ReturnType<typeof extractExplicitCatalogIntent> | null> {
+  if (!userTurn) return null
   const catalog = await getOperationalCatalog(tenantSlug)
-  if (!catalog) return
+  if (!catalog) return null
   const intent = extractExplicitCatalogIntent(catalog, userTurn)
-  if (!intent.professionalId && !intent.specialtyId && !intent.unitId && !intent.serviceId) return
+  if (!intent.professionalId && !intent.specialtyId && !intent.unitId && !intent.serviceId)
+    return null
 
   const existing = await getSessionJourney(sessionId, tenantSlug)
   const hasNewProfessional = Boolean(intent.professionalId)
@@ -457,6 +459,12 @@ export async function capturePendingCatalogIntent(
           pendingTimeDate: null,
           pendingTimeExpiresAt: null,
           pendingTimeAttempts: null,
+          resolvedDate: null,
+          resolvedTime: null,
+          pendingPaymentReplacementAppointmentId: null,
+          pendingPaymentReplacementDate: null,
+          pendingPaymentReplacementTime: null,
+          pendingPaymentReplacementExpiresAt: null,
         }
       : {}),
     ...(hasNewProfessional
@@ -472,6 +480,7 @@ export async function capturePendingCatalogIntent(
       : {}),
     pendingCatalogIntentUpdatedAt: new Date(),
   })
+  return intent
 }
 
 type PendingBookingResolution =
@@ -1234,8 +1243,9 @@ router.post(
     }
 
     const lastUserTurn = getLastUserMessage(chatContext.turnMessages)?.content
+    let capturedCatalogIntent: ReturnType<typeof extractExplicitCatalogIntent> | null = null
     try {
-      await capturePendingCatalogIntent(sessionId, tenantSlug, lastUserTurn)
+      capturedCatalogIntent = await capturePendingCatalogIntent(sessionId, tenantSlug, lastUserTurn)
     } catch (intentError) {
       logger.warn(
         { event: 'session.catalog_intent.capture_failed', tenantSlug, sessionId, intentError },
@@ -1246,6 +1256,36 @@ router.post(
     // This only persists a complete, unambiguous selection; missing service/unit remains a
     // question for the patient and never causes a silent fallback to another professional.
     const journeyAfterIntent = await getSessionJourney(sessionId, tenantSlug, actorKey)
+
+    const currentDate = calcularDataFn('hoje', tenantResult.value.timezone).data
+    const hasNewDateReference = Boolean(extractDateReference(lastUserTurn))
+    if (
+      journeyAfterIntent?.resolvedDate &&
+      journeyAfterIntent.resolvedDate < currentDate &&
+      !hasNewDateReference
+    ) {
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+        resolvedUnitId: null,
+        resolvedSpecialtyId: null,
+        resolvedProfessionalId: null,
+        resolvedServiceId: null,
+        pendingProfessionalId: null,
+        pendingSpecialtyId: null,
+        pendingUnitId: null,
+        pendingServiceId: null,
+        pendingCatalogIntentUpdatedAt: null,
+        resolvedDate: null,
+        resolvedTime: null,
+        pendingTime: null,
+        pendingTimeDate: null,
+        pendingTimeExpiresAt: null,
+        pendingTimeAttempts: null,
+      })
+    }
+
+    if (capturedCatalogIntent?.professionalId) {
+      await invalidateCurrentProposal({ tenantSlug, sessionId, actorKey, channel: 'web' })
+    }
 
     // OTP is a transport concern, never an LLM decision. Consume the code here and keep a
     // redacted history entry so the code is not sent to the model, logs, or conversation history.
@@ -1877,6 +1917,26 @@ router.post(
         data: timeJourney.resolvedDate,
         hora: timeJourney.resolvedTime,
       }
+    }
+
+    if (
+      !selectedTime &&
+      !journeyAfterPendingTime?.pendingTime &&
+      resolvedAfterIntent?.kind === 'needs-input' &&
+      Boolean(
+        journeyAfterIntent?.pendingProfessionalId ?? journeyAfterIntent?.resolvedProfessionalId,
+      )
+    ) {
+      await writeOperationalFallback(
+        res,
+        sessionId,
+        tenantSlug,
+        actorKey,
+        chatContext.turnMessages,
+        chatContext.ragSources,
+        resolvedAfterIntent.message,
+      )
+      return
     }
 
     if (

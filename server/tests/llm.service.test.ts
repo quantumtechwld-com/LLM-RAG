@@ -704,7 +704,7 @@ describe('streamChat — booking confirmation preserves "aviso_consulta_existent
     ])
   })
 
-  it('never emits a booking confirmation when the model asks for confirmation without a proposal', async () => {
+  it('does not emit a proposal failure when no reservation attempt occurred', async () => {
     mockCreate.mockResolvedValueOnce(makeStream('Para confirmar a marcação às 16:00, confirma a marcação?', null))
 
     const result = await streamChat(MESSAGES, '', CONFIG, [reservationTool(async () => ({ sucesso: false }))])
@@ -712,7 +712,7 @@ describe('streamChat — booking confirmation preserves "aviso_consulta_existent
     const chunks = await collect(result.value)
 
     expect(chunks.filter((c) => !c.done).map((c) => c.delta).join('')).toBe(
-      'Não foi possível preparar uma proposta real para esse horário. Indique outro horário disponível.',
+      'Ainda não há uma proposta real pendente. Indique a data e o horário que prefere para eu verificar a disponibilidade.',
     )
   })
 

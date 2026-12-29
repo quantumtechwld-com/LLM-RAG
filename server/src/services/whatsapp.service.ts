@@ -12,6 +12,8 @@ import {
   appendMessage,
   findOrCreateWhatsAppSession,
   getSessionConsent,
+  getSessionJourney,
+  updateSessionJourney,
   recordSessionConsent,
   getWhatsAppHandoff,
   reserveWhatsAppHumanMessage,
@@ -20,6 +22,7 @@ import {
   getWhatsAppBotMessageByClientMessageId,
 } from '@repositories/session.repository'
 import { toE164 } from '@services/otp.service'
+import { extractPatientNameFromOtpTurn } from '@services/patient-identity.service'
 import { transcribeWhatsAppAudio } from '@services/whatsapp-audio.service'
 import type { WhatsAppInboundMedia } from '@services/whatsapp-audio.service'
 import {
@@ -208,6 +211,15 @@ export async function processWhatsAppMessage(
 
     const normalizedPhone = toE164(from.replace(/^whatsapp:/i, ''))
     const { sessionId, actorKey } = await findOrCreateWhatsAppSession(tenantSlug, normalizedPhone)
+    const nameFromTurn = extractPatientNameFromOtpTurn(body)
+    if (nameFromTurn) {
+      const journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
+      if (!journey?.patientName) {
+        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+          patientName: nameFromTurn,
+        })
+      }
+    }
     activeTrackedReply = options?.jobId
       ? async (responseBody: string): Promise<void> => {
           const clientMessageId = `whatsapp-job:${options.jobId}`

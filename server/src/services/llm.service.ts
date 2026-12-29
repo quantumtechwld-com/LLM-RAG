@@ -437,7 +437,9 @@ function resolveBookingAwareFinalText(
       : 'Não foi possível confirmar a marcação. Por favor, tente novamente ou repita o pedido ao utilizador.'
   }
   if (looksLikeUnbackedProposalRequest(llmText)) {
-    return 'Não foi possível preparar uma proposta real para esse horário. Indique outro horário disponível.'
+    return bookingState.attempted
+      ? 'Não foi possível preparar uma proposta real para esse horário. Indique outro horário disponível.'
+      : 'Ainda não há uma proposta real pendente. Indique a data e o horário que prefere para eu verificar a disponibilidade.'
   }
   if (containsKnownTemplateMarker(llmText)) {
     return 'Não há uma marcação pendente de confirmação. Pode indicar o horário que prefere?'
