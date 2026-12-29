@@ -1,10 +1,10 @@
 # ADR-015 — Atendimento humano operacional
 
-**Estado:** proposta operacional; Etapas 0 e 1 implementadas localmente, sem publicação.
+**Estado:** Etapas 0, 1 e 1b implementadas e publicadas; Etapa 2 formalizada,
+pendente de implementação.
 
-Este documento registra apenas o contrato de segurança da Etapa 0. A fila de
-atendimento humano, presença, alertas por email e alterações no painel pertencem
-às etapas seguintes e não são ativadas por este commit.
+Este documento registra o contrato operacional do WhatsApp. Web Chat e Widget
+permanecem fora das transições de atendimento humano deste ADR.
 
 ## Etapa 0 — WhatsApp por tenant
 
@@ -43,6 +43,99 @@ Mensagens livres são bloqueadas depois da janela WhatsApp de 24 horas e falhas
 de Twilio ficam visíveis como `deliveryStatus: failed`. A expiração do SLA
 volta a conversa para `bot` e é auditada. O horário comercial, quando
 configurado, usa exclusivamente o timezone IANA do tenant.
+
+## Etapa 2 — Confiabilidade do webhook inbound e entrega do bot no WhatsApp
+
+### Escopo e limites
+
+Esta etapa cobre exclusivamente o canal WhatsApp. O objetivo é eliminar o
+processamento volátil após o ACK da Twilio e tornar a entrega das respostas do
+bot observável e recuperável, sem reexecutar o LLM ou as ferramentas durante um
+retry de envio.
+
+Ficam fora desta etapa: Web Chat, Widget, Redis, filas externas, novos serviços
+na VPS, alterações em `configs/`, `.env`, `sites/` ou nos processos PM2.
+
+### Fluxo e estados do job inbound
+
+1. As validações da Etapa 0 continuam ocorrendo antes de criar job, sessão,
+   chamada ao LLM ou ferramenta.
+2. Depois das validações, o webhook persiste atomicamente no MongoDB um job
+   inbound idempotente por `tenantSlug + messageSid`, incluindo texto e os
+   metadados necessários de mídia/áudio. Só depois responde HTTP 200 à Twilio.
+3. Um worker leve em processo recebe um wake-up imediato para reduzir a
+   latência e também pesquisa jobs recuperáveis por lease. O lease tem TTL,
+   evita processamento sobreposto e permite retomada após crash ou restart.
+4. O processamento é dividido em duas fases:
+   - **agente:** executa LLM/ferramentas uma vez e persiste a resposta de saída
+     com `deliveryStatus: pending` e uma chave de idempotência ligada ao
+     `messageSid`;
+   - **transporte:** envia a resposta pela Twilio e atualiza para `sent` com
+     SID externo, ou `failed`/`delivery_unknown` com código técnico sanitizado.
+     Retries limitados só podem ocorrer em erros transitórios seguros; timeout
+     ambíguo não gera reenvio silencioso.
+5. O job possui limite de tentativas. Ao esgotá-lo, termina em `dead_letter`
+   ou em `failed` terminal, com auditoria sem PII e sem nova execução do agente.
+
+Os estados mínimos do job são `pending`, `processing`, `sent`, `failed`,
+`delivery_unknown` e `dead_letter`. A sessão de atendimento humano continua
+usando separadamente `bot`, `waiting_human` e `human_active`.
+
+### Operação, memória e privacidade
+
+- O worker não cria polling quando `WHATSAPP_ENABLED=false`, processa lotes
+  pequenos e não permite duas execuções sobre o mesmo job.
+- `SIGTERM` e `SIGINT` iniciam shutdown gracioso: não são aceitos novos claims,
+  o job em processamento tem o lease preservado para recuperação e o processo
+  encerra após liberar recursos.
+- Qualquer índice novo deve ficar na coleção própria de jobs inbound e ser
+  documentado; não se adicionam índices obrigatórios a documentos legados de
+  sessões.
+- O payload bruto temporário é removido por TTL ou limpeza após conclusão ou
+  dead-letter. Logs e auditoria nunca contêm telefone, nome, corpo, OTP,
+  conteúdo de áudio, tokens ou resposta clínica.
+
+### Critérios de aceite
+
+1. Uma entrega Twilio repetida com o mesmo `tenantSlug + messageSid` produz um
+   único job, uma única execução do LLM/ferramentas e uma única resposta lógica.
+2. O ACK só ocorre depois da persistência durável do job; falha nessa gravação
+   retorna erro controlado e não inicia processamento.
+3. Um crash depois do ACK permite que outro worker recupere o job após expirar
+   o lease, sem duplicar a execução do agente.
+4. Um retry de transporte não chama novamente o LLM nem as ferramentas.
+5. Respostas normais do bot têm `pending` antes do envio e só chegam a `sent`
+   após confirmação da Twilio; falha terminal, timeout ambíguo e dead-letter
+   ficam visíveis no estado técnico correto.
+6. Erros transitórios têm retry limitado; erro definitivo, janela fechada ou
+   WhatsApp desativado não gera reenvio livre nem loop infinito.
+7. O worker permanece inativo quando o WhatsApp global está desativado, encerra
+   corretamente em SIGTERM/SIGINT e não altera Web Chat ou Widget.
+8. O TTL/expurgo remove o payload temporário sem remover o recibo de
+   idempotência ou a auditoria técnica necessária.
+
+### Estratégia de testes
+
+Devem existir testes unitários e de integração para: persistência pré-ACK;
+duplicidade do webhook; metadados de mídia/áudio; claim e expiração de lease;
+retomada após crash; wake-up imediato; retry transitório; erro terminal;
+timeout para `delivery_unknown`; limite e dead-letter; não reexecução do LLM;
+shutdown gracioso; worker inativo com WhatsApp desligado; TTL/expurgo sem PII;
+isolamento por tenant; e regressão dos fluxos Web Chat/Widget.
+
+O teste de recuperação deve simular a queda entre o ACK e o envio, reiniciar o
+worker e verificar uma única resposta lógica. Os testes devem confirmar também
+que um timeout ambíguo não dispara duplicação automática.
+
+### Rollback
+
+Antes do deploy, fazer backup do release, `.env`, configuração do tenant e da
+coleção de jobs. O rollback restaura o release anterior e reinicia somente o
+serviço da aplicação. Antes de desligar a nova implementação, executar o
+drain em `dry-run`; qualquer job em `processing` deve ser deixado recuperar por
+lease ou ser encerrado de forma auditável, nunca apagado às cegas. O rollback
+só é concluído após health check, zero claims ativos indevidos e confirmação de
+que não existem conversas silenciosas em `waiting_human` ou `human_active`.
 
 ## Runbook de alteração de configuração
 
