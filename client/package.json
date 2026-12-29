@@ -51,6 +51,7 @@
     "vitest": "^2.0.0"
   },
   "overrides": {
-    "es-toolkit": ">=1.53.1"
+    "es-toolkit": ">=1.53.1",
+    "cross-spawn": "^7.1.1"
   }
 }
