@@ -249,6 +249,14 @@ export async function processWhatsAppMessage(
           })
         }
       : undefined
+    const appendBotMessageIfDirect = async (content: string): Promise<void> => {
+      if (options?.jobId) return
+      await appendMessage(sessionId, tenantSlug, actorKey, {
+        role: 'assistant',
+        content,
+        senderType: 'bot',
+      })
+    }
     if (options?.jobId) {
       const clientMessageId = `whatsapp-job:${options.jobId}`
       const existing = await getWhatsAppBotMessageByClientMessageId({
@@ -322,11 +330,7 @@ export async function processWhatsAppMessage(
         messageSid,
       })
       const accepted = 'Consentimento registado. Como posso ajudar com a sua marcação?'
-      await appendMessage(sessionId, tenantSlug, actorKey, {
-        role: 'assistant',
-        content: accepted,
-        senderType: 'bot',
-      })
+      await appendBotMessageIfDirect(accepted)
       await sendWhatsAppReply(tenantSlug, from, accepted)
       return
     }
@@ -445,7 +449,7 @@ export async function processWhatsAppMessage(
       })
       return
     }
-    if (handoff && handoff.status !== 'bot') {
+    if (handoff?.status === 'human_active') {
       await appendMessage(sessionId, tenantSlug, actorKey, {
         role: 'user',
         content: userContent,
@@ -498,11 +502,7 @@ export async function processWhatsAppMessage(
           senderType: 'patient',
           messageSid,
         })
-        await appendMessage(sessionId, tenantSlug, actorKey, {
-          role: 'assistant',
-          content: response,
-          senderType: 'bot',
-        })
+        await appendBotMessageIfDirect(response)
         await sendWhatsAppReply(tenantSlug, from, response)
         return
       }
@@ -516,11 +516,7 @@ export async function processWhatsAppMessage(
           senderType: 'patient',
           messageSid,
         })
-        await appendMessage(sessionId, tenantSlug, actorKey, {
-          role: 'assistant',
-          content: response,
-          senderType: 'bot',
-        })
+        await appendBotMessageIfDirect(response)
         await sendWhatsAppReply(tenantSlug, from, response)
         return
       }
@@ -547,11 +543,7 @@ export async function processWhatsAppMessage(
         messageSid,
         ...(audioTranscribed ? { audioTranscribed: true } : {}),
       })
-      await appendMessage(sessionId, tenantSlug, actorKey, {
-        role: 'assistant',
-        content: operationalGuardrail.message,
-        senderType: 'bot',
-      })
+      await appendBotMessageIfDirect(operationalGuardrail.message)
       await sendWhatsAppReply(tenantSlug, from, operationalGuardrail.message)
       logger.info({ ...logCtx, sessionId }, 'Operational fallback sent via WhatsApp')
       return
@@ -606,27 +598,14 @@ export async function processWhatsAppMessage(
     }
 
     const beforeSendHandoff = await getWhatsAppHandoff(sessionId, tenantSlug)
-    if (beforeSendHandoff && beforeSendHandoff.status !== 'bot') {
+    if (beforeSendHandoff?.status === 'human_active') {
       await appendMessage(sessionId, tenantSlug, actorKey, {
         ...lastUserMessage,
         senderType: 'patient',
         messageSid,
         ...(audioTranscribed ? { audioTranscribed: true } : {}),
       })
-      // The explicit human-request transition owns the immediate acknowledgement.
-      // A conversation that was already waiting/active remains silent for the bot.
-      if (
-        (!handoff || handoff.status === 'bot') &&
-        beforeSendHandoff.status === 'waiting_human' &&
-        response
-      ) {
-        await appendMessage(sessionId, tenantSlug, actorKey, {
-          role: 'assistant',
-          content: response,
-          senderType: 'bot',
-        })
-        await sendWhatsAppReply(tenantSlug, from, response)
-      }
+      // A conversation that is already human-active remains silent for the bot.
       return
     }
     await appendMessage(sessionId, tenantSlug, actorKey, {
@@ -635,11 +614,7 @@ export async function processWhatsAppMessage(
       messageSid,
       ...(audioTranscribed ? { audioTranscribed: true } : {}),
     })
-    await appendMessage(sessionId, tenantSlug, actorKey, {
-      role: 'assistant',
-      content: response,
-      senderType: 'bot',
-    })
+    await appendBotMessageIfDirect(response)
 
     await sendWhatsAppReply(tenantSlug, from, response)
     logger.info({ ...logCtx, sessionId, responseLength: response.length }, 'WhatsApp reply sent')

@@ -25,8 +25,8 @@ export function ConversationsTab({ tenant }: Readonly<{ tenant: string }>): JSX.
     let timer: ReturnType<typeof setTimeout> | undefined
     const controller = new AbortController()
     let cancelled = false
-    const tick = async (): Promise<void> => { if (!document.hidden && !cancelled) await load(controller.signal); if (!cancelled) timer = setTimeout(() => void tick(), 12_000) }
-    timer = setTimeout(() => void tick(), 12_000)
+    const tick = async (): Promise<void> => { if (!document.hidden && !cancelled) await load(controller.signal); if (!cancelled) timer = setTimeout(() => void tick(), 8_000) }
+    timer = setTimeout(() => void tick(), 8_000)
     const onVisibility = (): void => { if (!document.hidden) void load(controller.signal) }
     document.addEventListener('visibilitychange', onVisibility)
     return () => { cancelled = true; controller.abort(); if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', onVisibility) }

@@ -261,6 +261,36 @@ describe('processWhatsAppMessage', () => {
     )
   })
 
+  it('responde a outro assunto enquanto aguarda atendimento humano', async () => {
+    const config = makeConfig({ agent: { enabled: true, intents: [], toolIntents: [], humanHandoff: { enabled: true } } })
+    mockGetTenant.mockResolvedValue({ ok: true, value: config })
+    mockGetWhatsAppHandoff
+      .mockResolvedValueOnce({ status: 'waiting_human' })
+      .mockResolvedValueOnce({ status: 'waiting_human' })
+    mockRouteMessage.mockResolvedValue({ ok: true, value: makeGenerator(['Posso ajudar com a sua dúvida.']) })
+
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Quais são os horários?', 'MM-WAITING-REPLY')
+
+    expect(mockMessagesCreate).toHaveBeenCalledWith(expect.objectContaining({ body: 'Posso ajudar com a sua dúvida.' }))
+  })
+
+  it('usa a fronteira de entrega do job sem persistir a resposta do bot como já enviada', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    mockStreamChat.mockResolvedValue({ ok: true, value: makeGenerator(['Resposta pendente']) })
+
+    await processWhatsAppMessage(
+      'demo',
+      'whatsapp:+351912000001',
+      'Olá',
+      'MM-PENDING-FRONTIER',
+      undefined,
+      { jobId: 'job-pending-frontier', leaseId: 'lease-pending-frontier' },
+    )
+
+    expect(mockReserveWhatsAppHumanMessage).toHaveBeenCalledWith(expect.objectContaining({ body: 'Resposta pendente', senderType: 'bot' }))
+    expect(mockAppendMessage.mock.calls.filter(([, , , message]) => message?.role === 'assistant')).toHaveLength(0)
+  })
+
   it('não responde quando tenant não existe', async () => {
     mockGetTenant.mockResolvedValue({ ok: false, error: new Error('not found') })
 

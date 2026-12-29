@@ -44,6 +44,25 @@ de Twilio ficam visíveis como `deliveryStatus: failed`. A expiração do SLA
 volta a conversa para `bot` e é auditada. O horário comercial, quando
 configurado, usa exclusivamente o timezone IANA do tenant.
 
+### Pendências de aceite antes do piloto
+
+As etapas implementadas não constituem, por si só, homologação para utentes
+reais. Antes do piloto devem existir, por tenant:
+
+- contacto de fallback, horário de atendimento com timezone IANA e feriados;
+- expressões e resposta determinística para emergência, avaliada antes do LLM;
+- textos aprovados para pedido, espera, fora de horário e encerramento;
+- destinatário operacional do alerta por email;
+- homologação em telefone real, teste com recepção e regressão de Web Chat,
+  Widget e WhatsApp;
+- E2E com a stack real, além dos testes estruturais, e validação de segurança,
+  acessibilidade e restauração.
+
+O Web Chat e o Widget permanecem fora das transições de handoff desta etapa,
+mas devem ser explicitamente testados para confirmar que não sofrem regressão.
+O escalonamento legado do Web Chat continua dependente de
+`agent.escalationPhone` até a definição de um contrato comum em ADR posterior.
+
 ## Etapa 2 — Confiabilidade do webhook inbound e entrega do bot no WhatsApp
 
 ### Escopo e limites
