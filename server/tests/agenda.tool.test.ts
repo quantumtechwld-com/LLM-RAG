@@ -2038,20 +2038,76 @@ describe('reservar_consulta — OTP gate (OTP_ENABLED=true)', () => {
         hora: '09:00',
         telefone: '+351912000001',
       }, SESSION)) as { propostaId?: string }
-      mockCreateAppointment.mockClear()
+      mockCreateAppointment.mockReset()
 
-      const confirmations = await Promise.all([
-        agendaTool.handler(call('confirmar_proposta_consulta', {
-          propostaId: pending.propostaId,
-          confirmacao: 'sim',
-        }, SESSION)),
-        agendaTool.handler(call('confirmar_proposta_consulta', {
-          propostaId: pending.propostaId,
-          confirmacao: 'sim',
-        }, SESSION)),
-      ]) as Array<{ confirmado?: boolean }>
+      let createStarted!: () => void
+      let releaseCreate!: () => void
+      const createStartedPromise = new Promise<void>((resolve) => {
+        createStarted = resolve
+      })
+      const releaseCreatePromise = new Promise<void>((resolve) => {
+        releaseCreate = resolve
+      })
+      mockCreateAppointment.mockImplementationOnce(async () => {
+        createStarted()
+        await releaseCreatePromise
+        return { id: 'legacy-appt', shortCode: 'legacy-appt' }
+      })
 
-      expect(confirmations.filter((result) => result.confirmado === true)).toHaveLength(1)
+      const firstConfirmationPromise = agendaTool.handler(call('confirmar_proposta_consulta', {
+        propostaId: pending.propostaId,
+        confirmacao: 'sim',
+      }, SESSION))
+      await createStartedPromise
+
+      const secondConfirmation = await agendaTool.handler(call('confirmar_proposta_consulta', {
+        propostaId: pending.propostaId,
+        confirmacao: 'sim',
+      }, SESSION)) as {
+        confirmado?: boolean
+        code?: string
+      }
+      releaseCreate()
+
+      const firstConfirmation = await firstConfirmationPromise as {
+        confirmado?: boolean
+        consultaId?: string
+      }
+
+      expect(firstConfirmation.confirmado).toBe(true)
+      expect(secondConfirmation).toMatchObject({
+        confirmado: false,
+        code: 'PROPOSAL_CONFIRMATION_IN_PROGRESS',
+      })
+      expect(firstConfirmation.consultaId).toBe('legacy-appt')
+      expect(mockCreateAppointment).toHaveBeenCalledOnce()
+    })
+
+    it('recupera a mesma consulta quando a confirmação é repetida após a conclusão', async () => {
+      mockIsSlotBooked.mockResolvedValueOnce(false)
+      mockScorePatient.mockResolvedValueOnce({ score: 10, risk: 'low', factors: [] })
+      mockCreateAppointment.mockResolvedValueOnce({ id: 'legacy-appt', shortCode: 'legacy-appt' })
+
+      const pending = await agendaTool.handler(call('reservar_consulta', {
+        paciente: 'Paciente Demonstração',
+        data: '2027-01-11',
+        hora: '09:00',
+        telefone: '+351912000001',
+      }, SESSION)) as { propostaId?: string }
+      mockCreateAppointment.mockReset()
+      mockCreateAppointment.mockResolvedValueOnce({ id: 'legacy-appt', shortCode: 'legacy-appt' })
+
+      const firstConfirmation = await agendaTool.handler(call('confirmar_proposta_consulta', {
+        propostaId: pending.propostaId,
+        confirmacao: 'sim',
+      }, SESSION)) as { confirmado?: boolean; consultaId?: string }
+      const recoveredConfirmation = await agendaTool.handler(call('confirmar_proposta_consulta', {
+        propostaId: pending.propostaId,
+        confirmacao: 'sim',
+      }, SESSION)) as { confirmado?: boolean; consultaId?: string; recovered?: boolean }
+
+      expect(firstConfirmation).toMatchObject({ confirmado: true, consultaId: 'legacy-appt' })
+      expect(recoveredConfirmation).toMatchObject({ confirmado: true, consultaId: 'legacy-appt' })
       expect(mockCreateAppointment).toHaveBeenCalledOnce()
     })
 
