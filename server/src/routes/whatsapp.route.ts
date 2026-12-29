@@ -1,8 +1,8 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { verifyTwilioSignature } from '@middleware/verify-twilio-signature'
-import { processWhatsAppMessage } from '@services/whatsapp.service'
-import { claimWhatsAppMessage } from '@repositories/whatsapp-message-idempotency.repository'
+import { createWhatsAppInboundJob } from '@repositories/whatsapp-inbound-job.repository'
+import { notifyWhatsAppInboundWorker } from '@services/whatsapp-inbound.worker'
 import { logger } from '../logger'
 import { asyncRoute } from '@core/async-route'
 import type { WhatsAppInboundMedia } from '@services/whatsapp-audio.service'
@@ -65,7 +65,7 @@ function errorName(error: unknown): string {
 }
 
 // POST /webhook/whatsapp/:tenant
-// Twilio is acknowledged only after the persistent receipt has been claimed.
+// Twilio is acknowledged only after the durable inbound job has been persisted.
 router.post(
   '/',
   verifyTwilioSignature,
@@ -102,43 +102,37 @@ router.post(
     }
     const media = getMediaItems(parsed.data, NumMedia)
 
-    let claimed: boolean
+    let created: boolean
     try {
-      claimed = await claimWhatsAppMessage(tenantSlug, MessageSid)
+      created = await createWhatsAppInboundJob({
+        tenantSlug,
+        messageSid: MessageSid,
+        from: From,
+        body: Body,
+        media,
+      })
     } catch (error) {
       logger.error(
         {
-          event: 'whatsapp.webhook.receipt_failed',
+          event: 'whatsapp.webhook.job_persist_failed',
           tenantSlug,
           errorName: errorName(error),
         },
-        'Unable to persist WhatsApp webhook receipt',
+        'Unable to persist WhatsApp inbound job',
       )
-      res.set('Content-Type', 'text/xml').status(503).send('<Response/>')
+      res.set('Content-Type', 'text/xml').status(500).send('<Response/>')
       return
     }
 
     res.set('Content-Type', 'text/xml').status(200).send('<Response/>')
-    if (!claimed) {
+    if (!created) {
       logger.info(
         { event: 'whatsapp.webhook.duplicate', tenantSlug },
-        'Duplicate receipt acknowledged',
+        'Duplicate inbound job acknowledged',
       )
       return
     }
-
-    setImmediate(() => {
-      processWhatsAppMessage(tenantSlug, From, Body, MessageSid, media).catch((error: unknown) =>
-        logger.error(
-          {
-            event: 'whatsapp.process.unhandled',
-            tenantSlug,
-            errorName: errorName(error),
-          },
-          'WhatsApp background processing failed',
-        ),
-      )
-    })
+    notifyWhatsAppInboundWorker()
   }),
 )
 

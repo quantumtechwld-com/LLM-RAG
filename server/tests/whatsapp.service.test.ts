@@ -18,6 +18,13 @@ const mockLogWarn = vi.hoisted(() => vi.fn())
 const mockLogError = vi.hoisted(() => vi.fn())
 const mockLogInfo = vi.hoisted(() => vi.fn())
 const mockAuditCreate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockFinishWhatsAppHumanMessage = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockReserveWhatsAppHumanMessage = vi.hoisted(() => vi.fn().mockResolvedValue({ reserved: true }))
+const mockPrepareExistingWhatsAppBotMessage = vi.hoisted(() => vi.fn().mockResolvedValue(false))
+const mockMarkInboundPrepared = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockMarkInboundRetry = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockMarkInboundTerminal = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const mockMarkInboundSendStarted = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 
 vi.mock('twilio', () => ({
   default: vi.fn().mockReturnValue({ messages: { create: mockMessagesCreate } }),
@@ -34,6 +41,9 @@ vi.mock('../src/repositories/session.repository', () => ({
   getSessionConsent: mockGetSessionConsent,
   recordSessionConsent: mockRecordSessionConsent,
   getWhatsAppHandoff: mockGetWhatsAppHandoff,
+  finishWhatsAppHumanMessage: mockFinishWhatsAppHumanMessage,
+  reserveWhatsAppHumanMessage: mockReserveWhatsAppHumanMessage,
+  prepareExistingWhatsAppBotMessage: mockPrepareExistingWhatsAppBotMessage,
 }))
 const mockEnv = vi.hoisted(() => ({
   WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED: true,
@@ -50,8 +60,15 @@ vi.mock('../src/logger', () => ({
   logger: { warn: mockLogWarn, error: mockLogError, info: mockLogInfo, debug: vi.fn() },
 }))
 vi.mock('../src/models/audit-log.model', () => ({ AuditLogModel: { create: mockAuditCreate } }))
+vi.mock('../src/repositories/whatsapp-inbound-job.repository', () => ({
+  markWhatsAppInboundPrepared: mockMarkInboundPrepared,
+  markWhatsAppInboundRetry: mockMarkInboundRetry,
+  markWhatsAppInboundTerminal: mockMarkInboundTerminal,
+  markWhatsAppInboundSendStarted: mockMarkInboundSendStarted,
+  WHATSAPP_JOB_MAX_ATTEMPTS: 3,
+}))
 
-import { processWhatsAppMessage } from '../src/services/whatsapp.service'
+import { deliverPreparedWhatsAppReply, processWhatsAppMessage } from '../src/services/whatsapp.service'
 import type { TenantConfig } from '../../shared/types'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -86,6 +103,10 @@ describe('processWhatsAppMessage', () => {
     mockRecordSessionConsent.mockResolvedValue('updated')
     mockGetHistory.mockResolvedValue([])
     mockAppendMessage.mockResolvedValue('created')
+    mockMessagesCreate.mockResolvedValue({ sid: 'MM-test' })
+    mockFinishWhatsAppHumanMessage.mockResolvedValue(undefined)
+    mockMarkInboundRetry.mockResolvedValue(undefined)
+    mockMarkInboundTerminal.mockResolvedValue(undefined)
     mockRagQuery.mockResolvedValue({ ok: true, value: { context: 'Contexto RAG', chunks: [] } })
   })
 
@@ -99,6 +120,47 @@ describe('processWhatsAppMessage', () => {
       expect.objectContaining({ to: 'whatsapp:+351912000001', body: 'Olá!' }),
     )
     expect(mockAppendMessage).toHaveBeenCalledTimes(2)
+  })
+
+  it('faz retry apenas do transporte em erro transitório', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    const transient = Object.assign(new Error('Twilio indisponível'), { status: 503 })
+    mockMessagesCreate.mockRejectedValueOnce(transient)
+
+    await deliverPreparedWhatsAppReply({
+      jobId: 'job-transient',
+      tenantSlug: 'demo',
+      to: 'whatsapp:+351912000001',
+      sessionId: 'whatsapp:demo:351912000001',
+      actorKey: 'whatsapp:+351912000001',
+      clientMessageId: 'outbound:job-transient',
+      body: 'Resposta pronta',
+      attempts: 0,
+    })
+
+    expect(mockMarkInboundSendStarted).toHaveBeenCalledTimes(1)
+    expect(mockMarkInboundRetry).toHaveBeenCalledWith('job-transient', expect.any(String))
+    expect(mockFinishWhatsAppHumanMessage).not.toHaveBeenCalled()
+  })
+
+  it('converte timeout ambíguo em delivery_unknown sem retry', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    mockMessagesCreate.mockRejectedValueOnce(new Error('Twilio timeout'))
+
+    await deliverPreparedWhatsAppReply({
+      jobId: 'job-timeout',
+      tenantSlug: 'demo',
+      to: 'whatsapp:+351912000001',
+      sessionId: 'whatsapp:demo:351912000001',
+      actorKey: 'whatsapp:+351912000001',
+      clientMessageId: 'outbound:job-timeout',
+      body: 'Resposta pronta',
+      attempts: 0,
+    })
+
+    expect(mockMarkInboundRetry).not.toHaveBeenCalled()
+    expect(mockFinishWhatsAppHumanMessage).toHaveBeenCalledWith(expect.objectContaining({ status: 'delivery_unknown' }))
+    expect(mockMarkInboundTerminal).toHaveBeenCalledWith('job-timeout', 'delivery_unknown', expect.any(String))
   })
 
   it('não envia resposta do bot se a receção assumir durante a geração', async () => {

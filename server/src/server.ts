@@ -6,6 +6,10 @@ import { env } from './env'
 import { logger } from './logger'
 import { plantLocalSmokeEnvironmentMarker } from '@services/local-smoke-environment.service'
 import { startCalendarSyncWorker } from '@services/google-calendar-sync.service'
+import {
+  startWhatsAppInboundWorker,
+  stopWhatsAppInboundWorker,
+} from '@services/whatsapp-inbound.worker'
 
 async function bootstrap(): Promise<void> {
   await connectDatabase()
@@ -18,6 +22,15 @@ async function bootstrap(): Promise<void> {
 
   const app = createApp()
   startCalendarSyncWorker()
+  startWhatsAppInboundWorker()
+
+  const shutdown = async (signal: string): Promise<void> => {
+    logger.info({ event: 'server.shutdown', signal }, 'Server shutdown requested')
+    await stopWhatsAppInboundWorker()
+    process.exit(0)
+  }
+  process.once('SIGTERM', () => void shutdown('SIGTERM'))
+  process.once('SIGINT', () => void shutdown('SIGINT'))
 
   app.listen(env.PORT, env.HOST, () => {
     logger.info({ port: env.PORT, host: env.HOST, env: env.NODE_ENV }, 'Server started')

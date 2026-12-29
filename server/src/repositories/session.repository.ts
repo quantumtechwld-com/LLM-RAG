@@ -482,6 +482,37 @@ export async function reserveWhatsAppHumanMessage(input: {
   return { reserved: result.modifiedCount === 1 }
 }
 
+export async function prepareExistingWhatsAppBotMessage(input: {
+  sessionId: string
+  tenantSlug: string
+  clientMessageId: string
+  body: string
+  actor?: string
+}): Promise<boolean> {
+  const result = await SessionModel.updateOne(
+    {
+      sessionId: input.sessionId,
+      tenantSlug: input.tenantSlug,
+      messages: {
+        $elemMatch: {
+          role: 'assistant',
+          senderType: 'bot',
+          content: input.body,
+          deliveryStatus: { $exists: false },
+        },
+      },
+    },
+    {
+      $set: {
+        'messages.$.clientMessageId': input.clientMessageId,
+        'messages.$.deliveryStatus': 'pending',
+        ...(input.actor ? { 'messages.$.actor': input.actor } : {}),
+      },
+    },
+  ).exec()
+  return result.modifiedCount === 1
+}
+
 export const WHATSAPP_PENDING_MESSAGE_TIMEOUT_MS = 120_000
 
 export async function reconcileWhatsAppPendingMessages(
