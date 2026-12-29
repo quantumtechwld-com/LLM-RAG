@@ -103,6 +103,23 @@ export interface TenantAgentConfig {
   catalogDisambiguationMemory?: boolean
   /** Opt-in structured schedule buttons for web clients that declare the capability. */
   clickableOptions?: boolean
+  humanHandoff?: TenantHumanHandoffConfig
+}
+
+export interface TenantHumanHandoffHours {
+  open: string
+  close: string
+}
+
+export interface TenantHumanHandoffConfig {
+  enabled?: boolean
+  slaMinutes?: number
+  fallbackPhone?: string
+  waitingMessage?: string
+  outsideHoursMessage?: string
+  closedMessage?: string
+  emailEnv?: string
+  businessHours?: Record<string, TenantHumanHandoffHours>
 }
 
 export interface TenantWhatsAppConfig {
@@ -286,6 +303,10 @@ export interface Message {
   messageSid?: string
   audioTranscribed?: boolean
   paymentConfirmationKey?: string
+  createdAt?: string | Date
+  clientMessageId?: string
+  deliveryStatus?: 'pending' | 'sent' | 'failed'
+  deliveryErrorCode?: string
 }
 
 // ─── API Shapes ────────────────────────────────────────────────────────────────

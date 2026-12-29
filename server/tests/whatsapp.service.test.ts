@@ -17,6 +17,7 @@ const mockTranscribeWhatsAppAudio = vi.hoisted(() => vi.fn())
 const mockLogWarn = vi.hoisted(() => vi.fn())
 const mockLogError = vi.hoisted(() => vi.fn())
 const mockLogInfo = vi.hoisted(() => vi.fn())
+const mockAuditCreate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 
 vi.mock('twilio', () => ({
   default: vi.fn().mockReturnValue({ messages: { create: mockMessagesCreate } }),
@@ -48,6 +49,7 @@ vi.mock('../src/services/whatsapp-audio.service', () => ({
 vi.mock('../src/logger', () => ({
   logger: { warn: mockLogWarn, error: mockLogError, info: mockLogInfo, debug: vi.fn() },
 }))
+vi.mock('../src/models/audit-log.model', () => ({ AuditLogModel: { create: mockAuditCreate } }))
 
 import { processWhatsAppMessage } from '../src/services/whatsapp.service'
 import type { TenantConfig } from '../../shared/types'
@@ -151,6 +153,20 @@ describe('processWhatsAppMessage', () => {
 
     expect(mockRouteMessage).toHaveBeenCalled()
     expect(mockStreamChat).not.toHaveBeenCalled()
+  })
+
+  it('envia a confirmação imediata do pedido humano na primeira transição', async () => {
+    const config = makeConfig({ agent: { enabled: true, intents: [], toolIntents: [], humanHandoff: { enabled: true } } })
+    mockGetTenant.mockResolvedValue({ ok: true, value: config })
+    mockGetWhatsAppHandoff
+      .mockResolvedValueOnce({ status: 'bot' })
+      .mockResolvedValueOnce({ status: 'waiting_human' })
+    mockRouteMessage.mockResolvedValue({ ok: true, value: makeGenerator(['Pedido recebido']) })
+
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Preciso de uma pessoa', 'MM-HANDOFF-1')
+
+    expect(mockMessagesCreate).toHaveBeenCalledWith(expect.objectContaining({ body: 'Pedido recebido' }))
+    expect(mockAppendMessage).toHaveBeenCalledWith(expect.any(String), 'demo', expect.any(String), expect.objectContaining({ role: 'assistant', content: 'Pedido recebido' }))
   })
 
   it('envia mensagem de erro quando pipeline falha', async () => {

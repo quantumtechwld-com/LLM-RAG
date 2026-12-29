@@ -10,6 +10,9 @@ interface IMessage {
   audioTranscribed?: boolean
   paymentConfirmationKey?: string
   createdAt?: Date
+  clientMessageId?: string
+  deliveryStatus?: 'pending' | 'sent' | 'failed'
+  deliveryErrorCode?: string
 }
 
 export type HandoffStatus = 'bot' | 'waiting_human' | 'human_active'
@@ -76,6 +79,11 @@ export interface ISession extends Document {
   handoffPausedUntil?: Date
   handoffAssignedTo?: string
   handoffSummary?: ISessionHandoffSummary
+  handoffReason?: 'patient_request' | 'low_confidence' | 'manual' | 'outside_hours' | 'sla_expired'
+  handoffLastTransitionReason?: string
+  handoffRequestedAt?: Date
+  handoffNotificationSentAt?: Date
+  handoffLowConfidenceAlertedAt?: Date
   createdAt: Date
   updatedAt: Date
 }
@@ -136,6 +144,9 @@ const SessionSchema = new Schema<ISession>(
         audioTranscribed: { type: Boolean },
         paymentConfirmationKey: { type: String },
         createdAt: { type: Date, default: Date.now },
+        clientMessageId: { type: String },
+        deliveryStatus: { type: String, enum: ['pending', 'sent', 'failed'] },
+        deliveryErrorCode: { type: String },
         _id: false,
       },
     ],
@@ -152,6 +163,14 @@ const SessionSchema = new Schema<ISession>(
       transferReason: { type: String },
       _id: false,
     },
+    handoffReason: {
+      type: String,
+      enum: ['patient_request', 'low_confidence', 'manual', 'outside_hours', 'sla_expired'],
+    },
+    handoffLastTransitionReason: { type: String },
+    handoffRequestedAt: { type: Date },
+    handoffNotificationSentAt: { type: Date },
+    handoffLowConfidenceAlertedAt: { type: Date },
   },
   { timestamps: true },
 )

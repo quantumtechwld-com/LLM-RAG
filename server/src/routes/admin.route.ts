@@ -61,6 +61,8 @@ import {
   getWhatsAppHandoff,
   listWhatsAppConversations,
   setWhatsAppHandoff,
+  reserveWhatsAppHumanMessage,
+  finishWhatsAppHumanMessage,
   appendMessage,
 } from '@repositories/session.repository'
 import { sendTenantWhatsAppMessage } from '@services/whatsapp-outbound.service'
@@ -108,7 +110,12 @@ const ConversationsQuerySchema = z.object({
 })
 
 const HumanMessageSchema = z.object({
-  body: z.string().trim().min(1, 'A mensagem não pode estar vazia').max(16000, 'Mensagem demasiado longa'),
+  body: z
+    .string()
+    .trim()
+    .min(1, 'A mensagem não pode estar vazia')
+    .max(16000, 'Mensagem demasiado longa'),
+  idempotencyKey: z.string().trim().min(8).max(128).optional(),
 })
 
 const CreateUserBodySchema = z.object({
@@ -541,7 +548,8 @@ router.post(
       res.status(409).json({
         error: {
           code: 'WAITLIST_OFFER_UNAVAILABLE',
-          message: 'A vaga não está disponível, a oferta já foi enviada ou o SMS não pôde ser entregue.',
+          message:
+            'A vaga não está disponível, a oferta já foi enviada ou o SMS não pôde ser entregue.',
         },
       })
       return
@@ -1053,10 +1061,13 @@ router.get(
   '/conversations',
   requireRole('tenant_editor'),
   asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    res.set('Cache-Control', 'no-store')
     const tenant = req.params['tenant'] ?? ''
     const query = ConversationsQuerySchema.safeParse(req.query)
     if (!query.success) {
-      res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'Filtro de conversas inválido.' } })
+      res
+        .status(400)
+        .json({ error: { code: 'BAD_REQUEST', message: 'Filtro de conversas inválido.' } })
       return
     }
     const page = query.data.page ?? 1
@@ -1070,6 +1081,7 @@ router.get(
   '/conversations/:sessionId',
   requireRole('tenant_editor'),
   asyncRoute(async (req: Request, res: Response): Promise<void> => {
+    res.set('Cache-Control', 'no-store')
     const tenant = req.params['tenant'] ?? ''
     const sessionId = req.params['sessionId'] ?? ''
     const conversation = await getWhatsAppConversation(sessionId, tenant)
@@ -1093,9 +1105,20 @@ router.post(
       res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Conversa não encontrada.' } })
       return
     }
-    const updated = await setWhatsAppHandoff(sessionId, tenant, 'human_active', actor, conversation.handoffSummary ?? {
-      transferReason: 'Assumido pela recepção',
-    })
+    const tenantResult = await getTenant(tenant)
+    const slaMinutes = tenantResult.ok
+      ? (tenantResult.value.agent?.humanHandoff?.slaMinutes ?? 8 * 60)
+      : 8 * 60
+    const updated = await setWhatsAppHandoff(
+      sessionId,
+      tenant,
+      'human_active',
+      actor,
+      conversation.handoffSummary ?? {
+        transferReason: 'Assumido pela recepção',
+      },
+      slaMinutes,
+    )
     if (!updated) {
       res.status(409).json({
         error: {
@@ -1105,7 +1128,13 @@ router.post(
       })
       return
     }
-    await AuditLogModel.create({ tenant, action: 'whatsapp_handoff_claimed', source: sessionId, actor, details: { ttlHours: 8 } })
+    await AuditLogModel.create({
+      tenant,
+      action: 'whatsapp_handoff_claimed',
+      source: sessionId,
+      actor,
+      details: { ttlHours: 8 },
+    })
     res.json({ conversation: updated })
   }),
 )
@@ -1122,7 +1151,47 @@ router.post(
       res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Conversa não encontrada.' } })
       return
     }
-    await AuditLogModel.create({ tenant, action: 'whatsapp_handoff_resumed', source: sessionId, actor, details: {} })
+    await AuditLogModel.create({
+      tenant,
+      action: 'whatsapp_handoff_resumed',
+      source: sessionId,
+      actor,
+      details: {},
+    })
+    const lastPatientMessage = [...conversation.messages]
+      .reverse()
+      .find((message) => message.senderType === 'patient')
+    const lastPatientAt = lastPatientMessage?.createdAt
+      ? new Date(lastPatientMessage.createdAt).getTime()
+      : NaN
+    if (Number.isFinite(lastPatientAt) && Date.now() - lastPatientAt <= 24 * 60 * 60 * 1000) {
+      const tenantResult = await getTenant(tenant)
+      const closure = tenantResult.ok
+        ? (tenantResult.value.agent?.humanHandoff?.closedMessage ??
+          'O atendimento humano foi encerrado. O assistente voltou a ficar disponível para ajudar.')
+        : 'O atendimento humano foi encerrado. O assistente voltou a ficar disponível para ajudar.'
+      try {
+        const sent = await sendTenantWhatsAppMessage(
+          tenant,
+          conversation.actorKey.replace(/^whatsapp:/, ''),
+          closure,
+        )
+        await appendMessage(sessionId, tenant, conversation.actorKey, {
+          role: 'assistant',
+          content: closure,
+          senderType: 'bot',
+          ...(sent.messageSids[0] ? { messageSid: sent.messageSids[0] } : {}),
+        })
+      } catch {
+        await AuditLogModel.create({
+          tenant,
+          action: 'whatsapp_handoff_closure_failed',
+          source: sessionId,
+          actor,
+          details: { reasonCode: 'closure_message_failed' },
+        })
+      }
+    }
     res.json({ conversation })
   }),
 )
@@ -1135,7 +1204,14 @@ router.post(
     const sessionId = req.params['sessionId'] ?? ''
     const body = HumanMessageSchema.safeParse(req.body)
     if (!body.success) {
-      res.status(400).json({ error: { code: 'BAD_REQUEST', message: body.error.issues[0]?.message ?? 'Mensagem inválida.' } })
+      res
+        .status(400)
+        .json({
+          error: {
+            code: 'BAD_REQUEST',
+            message: body.error.issues[0]?.message ?? 'Mensagem inválida.',
+          },
+        })
       return
     }
     const conversation = await getWhatsAppConversation(sessionId, tenant)
@@ -1153,23 +1229,110 @@ router.post(
       })
       return
     }
+    const lastPatientMessage = [...conversation.messages]
+      .reverse()
+      .find((message) => message.senderType === 'patient')
+    const lastPatientAt =
+      lastPatientMessage?.createdAt instanceof Date
+        ? lastPatientMessage.createdAt.getTime()
+        : lastPatientMessage?.createdAt
+          ? new Date(lastPatientMessage.createdAt).getTime()
+          : NaN
+    if (!Number.isFinite(lastPatientAt) || Date.now() - lastPatientAt > 24 * 60 * 60 * 1000) {
+      res
+        .status(409)
+        .json({
+          error: {
+            code: 'WHATSAPP_24H_WINDOW_CLOSED',
+            message:
+              'A janela de atendimento WhatsApp expirou; não é possível enviar mensagem livre.',
+          },
+        })
+      return
+    }
     const to = conversation.actorKey.replace(/^whatsapp:/, '')
     const actor = resolveActor(res)
+    const clientMessageId =
+      body.data.idempotencyKey ??
+      `legacy-${sessionId}-${Buffer.from(body.data.body).toString('base64url').slice(0, 64)}`
+    const reservation = await reserveWhatsAppHumanMessage({
+      sessionId,
+      tenantSlug: tenant,
+      actorKey: conversation.actorKey,
+      clientMessageId,
+      body: body.data.body,
+      actor,
+    })
+    if (!reservation.reserved) {
+      if (reservation.existing?.deliveryStatus === 'sent') {
+        res
+          .status(200)
+          .json({
+            delivered: true,
+            duplicate: true,
+            messageSids: reservation.existing.messageSid ? [reservation.existing.messageSid] : [],
+          })
+      } else if (reservation.existing?.deliveryStatus === 'pending') {
+        res
+          .status(409)
+          .json({
+            error: { code: 'MESSAGE_IN_PROGRESS', message: 'Esta mensagem já está a ser enviada.' },
+          })
+      } else {
+        res
+          .status(502)
+          .json({
+            error: {
+              code: 'WHATSAPP_SEND_FAILED',
+              message:
+                'Esta mensagem falhou anteriormente; reveja o painel antes de tentar novamente.',
+            },
+          })
+      }
+      return
+    }
     let sent: { messageSids: string[] }
     try {
       sent = await sendTenantWhatsAppMessage(tenant, to, body.data.body)
     } catch (error) {
-      res.status(502).json({ error: { code: 'WHATSAPP_SEND_FAILED', message: error instanceof Error ? error.message : 'Falha ao enviar mensagem WhatsApp.' } })
+      await finishWhatsAppHumanMessage({
+        sessionId,
+        tenantSlug: tenant,
+        clientMessageId,
+        status: 'failed',
+        errorCode: 'WHATSAPP_SEND_FAILED',
+      })
+      await AuditLogModel.create({
+        tenant,
+        action: 'whatsapp_human_message_failed',
+        source: sessionId,
+        actor,
+        details: { code: 'WHATSAPP_SEND_FAILED' },
+      })
+      res
+        .status(502)
+        .json({
+          error: {
+            code: 'WHATSAPP_SEND_FAILED',
+            message: error instanceof Error ? error.message : 'Falha ao enviar mensagem WhatsApp.',
+          },
+        })
       return
     }
-    await appendMessage(sessionId, tenant, conversation.actorKey, {
-      role: 'assistant',
-      content: body.data.body,
-      senderType: 'human',
-      actor,
+    await finishWhatsAppHumanMessage({
+      sessionId,
+      tenantSlug: tenant,
+      clientMessageId,
+      status: 'sent',
       ...(sent.messageSids[0] ? { messageSid: sent.messageSids[0] } : {}),
     })
-    await AuditLogModel.create({ tenant, action: 'whatsapp_human_message_sent', source: sessionId, actor, details: { segments: sent.messageSids.length, length: body.data.body.length } })
+    await AuditLogModel.create({
+      tenant,
+      action: 'whatsapp_human_message_sent',
+      source: sessionId,
+      actor,
+      details: { segments: sent.messageSids.length, length: body.data.body.length },
+    })
     res.status(201).json({ delivered: true, messageSids: sent.messageSids })
   }),
 )

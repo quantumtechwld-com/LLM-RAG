@@ -10,6 +10,10 @@ const mockHandleScheduling = vi.hoisted(() => vi.fn())
 const mockHandleFAQ = vi.hoisted(() => vi.fn())
 const mockHandleComplaint = vi.hoisted(() => vi.fn())
 const mockGetSessionJourney = vi.hoisted(() => vi.fn())
+const mockRequestWhatsAppHumanHandoff = vi.hoisted(() => vi.fn())
+const mockClaimWhatsAppHandoffNotification = vi.hoisted(() => vi.fn())
+const mockClaimWhatsAppLowConfidenceAlert = vi.hoisted(() => vi.fn())
+const mockNotifyHumanHandoffByEmail = vi.hoisted(() => vi.fn())
 
 vi.mock('../src/agents/triage.agent', () => ({ classifyIntent: mockClassifyIntent }))
 vi.mock('../src/services/memory.service', () => ({ compressHistory: mockCompressHistory }))
@@ -18,7 +22,9 @@ vi.mock('../src/services/llm.service', () => ({ streamChat: mockStreamChat }))
 vi.mock('../src/agents/scheduling.agent', () => ({ handleScheduling: mockHandleScheduling }))
 vi.mock('../src/agents/faq.agent', () => ({ handleFAQ: mockHandleFAQ }))
 vi.mock('../src/agents/complaint.agent', () => ({ handleComplaint: mockHandleComplaint }))
-vi.mock('../src/repositories/session.repository', () => ({ getSessionJourney: mockGetSessionJourney }))
+vi.mock('../src/repositories/session.repository', () => ({ getSessionJourney: mockGetSessionJourney, requestWhatsAppHumanHandoff: mockRequestWhatsAppHumanHandoff, claimWhatsAppHandoffNotification: mockClaimWhatsAppHandoffNotification, claimWhatsAppLowConfidenceAlert: mockClaimWhatsAppLowConfidenceAlert }))
+vi.mock('../src/services/whatsapp-handoff.service', () => ({ humanHandoffMessage: () => 'Pedido recebido', humanHandoffSlaDeadline: () => new Date(Date.now() + 600000), notifyHumanHandoffByEmail: mockNotifyHumanHandoffByEmail }))
+vi.mock('../src/models/audit-log.model', () => ({ AuditLogModel: { create: vi.fn() } }))
 
 import { routeMessage } from '../src/core/agent-router'
 
@@ -50,6 +56,10 @@ beforeEach(() => {
   mockHandleComplaint.mockResolvedValue(MOCK_RESULT)
   mockStreamChat.mockResolvedValue(MOCK_RESULT)
   mockGetSessionJourney.mockResolvedValue(null)
+  mockRequestWhatsAppHumanHandoff.mockResolvedValue({ transitioned: true, session: {} })
+  mockClaimWhatsAppHandoffNotification.mockResolvedValue(true)
+  mockClaimWhatsAppLowConfidenceAlert.mockResolvedValue(true)
+  mockNotifyHumanHandoffByEmail.mockResolvedValue(true)
 })
 
 describe('routeMessage — intent routing', () => {
@@ -103,6 +113,23 @@ describe('routeMessage — intent routing', () => {
 })
 
 describe('routeMessage — escalation', () => {
+  it('cria waiting_human e devolve resposta imediata no WhatsApp para pedido explícito', async () => {
+    mockClassifyIntent.mockResolvedValueOnce({ intent: 'escalation', confidence: 0.9, reasoning: 'pedido humano' })
+    const config: TenantConfig = { ...BASE_CONFIG, agent: { ...BASE_CONFIG.agent!, humanHandoff: { enabled: true } } }
+    const result = await routeMessage(MESSAGES, CONTEXT, config, undefined, 'session-1', undefined, undefined, 'whatsapp')
+    expect(result.ok).toBe(true)
+    expect(mockRequestWhatsAppHumanHandoff).toHaveBeenCalledOnce()
+    expect(mockEscalate).not.toHaveBeenCalled()
+    if (result.ok) expect((await result.value.next()).value).toMatchObject({ delta: 'Pedido recebido', done: false })
+  })
+
+  it('mantém o bot activo quando a confiança é baixa no WhatsApp', async () => {
+    mockClassifyIntent.mockResolvedValueOnce({ intent: 'faq', confidence: 0.2, reasoning: 'incerto' })
+    await routeMessage(MESSAGES, CONTEXT, { ...BASE_CONFIG, agent: { ...BASE_CONFIG.agent!, humanHandoff: { enabled: true } } }, undefined, 'session-2', undefined, undefined, 'whatsapp')
+    expect(mockRequestWhatsAppHumanHandoff).not.toHaveBeenCalled()
+    expect(mockHandleFAQ).toHaveBeenCalledOnce()
+  })
+
   it('triggers escalation when confidence is below threshold', async () => {
     mockClassifyIntent.mockResolvedValueOnce({ intent: 'faq', confidence: 0.2, reasoning: 'low confidence' })
     await routeMessage(MESSAGES, CONTEXT, BASE_CONFIG, undefined)

@@ -33,6 +33,7 @@ import {
 import type { ProposalScope } from '@repositories/appointment-proposal.repository'
 import { confirmProposalAtTransportBoundary } from '../tools/agenda.tool'
 import { sendTenantWhatsAppMessage } from './whatsapp-outbound.service'
+import { AuditLogModel } from '@models/audit-log.model'
 
 const AUDIO_FALLBACK =
   'Não consegui processar o áudio. Por favor, envie a mensagem por texto ou um áudio curto.'
@@ -169,6 +170,31 @@ export async function processWhatsAppMessage(
     }
 
     const handoff = await getWhatsAppHandoff(sessionId, tenantSlug)
+    if (handoff?.expired) {
+      const expiryMessage =
+        config.agent?.humanHandoff?.closedMessage ??
+        'O prazo para atendimento humano terminou. O assistente voltou a ficar disponível para ajudar.'
+      await appendMessage(sessionId, tenantSlug, actorKey, {
+        role: 'user',
+        content: userContent,
+        senderType: 'patient',
+        messageSid,
+      })
+      await appendMessage(sessionId, tenantSlug, actorKey, {
+        role: 'assistant',
+        content: expiryMessage,
+        senderType: 'bot',
+      })
+      await sendWhatsAppReply(tenantSlug, from, expiryMessage)
+      await AuditLogModel.create({
+        tenant: tenantSlug,
+        action: 'whatsapp_handoff_expired',
+        source: sessionId,
+        actor: 'system',
+        details: { reasonCode: 'sla_expired' },
+      })
+      return
+    }
     if (handoff && handoff.status !== 'bot') {
       await appendMessage(sessionId, tenantSlug, actorKey, {
         role: 'user',
@@ -337,6 +363,20 @@ export async function processWhatsAppMessage(
         messageSid,
         ...(audioTranscribed ? { audioTranscribed: true } : {}),
       })
+      // The explicit human-request transition owns the immediate acknowledgement.
+      // A conversation that was already waiting/active remains silent for the bot.
+      if (
+        (!handoff || handoff.status === 'bot') &&
+        beforeSendHandoff.status === 'waiting_human' &&
+        response
+      ) {
+        await appendMessage(sessionId, tenantSlug, actorKey, {
+          role: 'assistant',
+          content: response,
+          senderType: 'bot',
+        })
+        await sendWhatsAppReply(tenantSlug, from, response)
+      }
       return
     }
     await appendMessage(sessionId, tenantSlug, actorKey, {

@@ -140,7 +140,7 @@ describe('P1.6 Admin WhatsApp handoff — claim, TTL, retoma e concorrência', (
     await expect(AuditLogModel.countDocuments({ tenant: TENANT, action: 'whatsapp_handoff_claimed' })).resolves.toBe(1)
   })
 
-  it('trata TTL expirado como aguardando humano e não permite envio sem novo claim', async () => {
+  it('trata TTL expirado como bot novamente e não permite envio humano sem novo claim', async () => {
     const conversation = await createConversation({
       handoffStatus: 'human_active',
       handoffPausedUntil: new Date(Date.now() - 1000),
@@ -149,7 +149,7 @@ describe('P1.6 Admin WhatsApp handoff — claim, TTL, retoma e concorrência', (
       .get(`/admin/${TENANT}/conversations?status=waiting_human`)
       .set('Authorization', `Bearer ${editorToken()}`)
     expect(list.status).toBe(200)
-    expect(list.body.conversations[0].handoffStatus).toBe('waiting_human')
+    expect(list.body.conversations).toHaveLength(0)
 
     const send = await request(app)
       .post(`/admin/${TENANT}/conversations/${conversation.sessionId}/messages`)
@@ -194,7 +194,8 @@ describe('P1.6 Admin WhatsApp handoff — envio, destinatário, falhas e auditor
     expect(response.body.error).toMatchObject({ code: 'WHATSAPP_SEND_FAILED' })
 
     const after = await SessionModel.findOne({ sessionId: conversation.sessionId, tenantSlug: TENANT }).lean()
-    expect(after?.messages).toHaveLength(before?.messages.length ?? 0)
+    expect(after?.messages).toHaveLength((before?.messages.length ?? 0) + 1)
+    expect(after?.messages.at(-1)).toMatchObject({ deliveryStatus: 'failed', deliveryErrorCode: 'WHATSAPP_SEND_FAILED' })
     await expect(AuditLogModel.exists({ tenant: TENANT, action: 'whatsapp_human_message_sent', source: conversation.sessionId })).resolves.toBeFalsy()
   })
 
@@ -215,5 +216,34 @@ describe('P1.6 Admin WhatsApp handoff — envio, destinatário, falhas e auditor
       .send({ body: 'x'.repeat(16001) })
     expect(tooLong.status).toBe(400)
     expect(mockSendTenantWhatsAppMessage).not.toHaveBeenCalled()
+  })
+
+  it('bloqueia mensagem livre fora da janela WhatsApp de 24 horas', async () => {
+    const conversation = await createConversation({
+      handoffStatus: 'human_active',
+      handoffPausedUntil: new Date(Date.now() + 60 * 60 * 1000),
+      messages: [{ role: 'user', content: 'mensagem antiga', senderType: 'patient', createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000) }],
+    })
+    const response = await request(app)
+      .post(`/admin/${TENANT}/conversations/${conversation.sessionId}/messages`)
+      .set('Authorization', `Bearer ${editorToken()}`)
+      .send({ body: 'Resposta fora da janela', idempotencyKey: 'window-closed-1' })
+    expect(response.status).toBe(409)
+    expect(response.body.error.code).toBe('WHATSAPP_24H_WINDOW_CLOSED')
+    expect(mockSendTenantWhatsAppMessage).not.toHaveBeenCalled()
+  })
+
+  it('não duplica uma mensagem do atendente com o mesmo idempotencyKey', async () => {
+    const conversation = await createConversation({
+      handoffStatus: 'human_active',
+      handoffPausedUntil: new Date(Date.now() + 60 * 60 * 1000),
+      messages: [{ role: 'user', content: 'mensagem recente', senderType: 'patient', createdAt: new Date() }],
+    })
+    const payload = { body: 'Resposta idempotente', idempotencyKey: 'message-idempotency-1' }
+    const first = await request(app).post(`/admin/${TENANT}/conversations/${conversation.sessionId}/messages`).set('Authorization', `Bearer ${editorToken()}`).send(payload)
+    const second = await request(app).post(`/admin/${TENANT}/conversations/${conversation.sessionId}/messages`).set('Authorization', `Bearer ${editorToken()}`).send(payload)
+    expect(first.status).toBe(201)
+    expect(second.status).toBe(200)
+    expect(mockSendTenantWhatsAppMessage).toHaveBeenCalledOnce()
   })
 })

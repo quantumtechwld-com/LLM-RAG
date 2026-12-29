@@ -69,6 +69,34 @@ export const TenantConfigSchema = z
         fallbackIntent: z.string().optional(),
         toolIntents: z.array(z.string()).optional(),
         clickableOptions: z.boolean().optional(),
+        humanHandoff: z
+          .object({
+            enabled: z.boolean().optional(),
+            slaMinutes: z
+              .number()
+              .int()
+              .positive()
+              .max(24 * 60)
+              .optional(),
+            fallbackPhone: z.string().optional(),
+            waitingMessage: z.string().max(1000).optional(),
+            outsideHoursMessage: z.string().max(1000).optional(),
+            closedMessage: z.string().max(1000).optional(),
+            emailEnv: z
+              .string()
+              .regex(/^[A-Z][A-Z0-9_]*$/)
+              .optional(),
+            businessHours: z
+              .record(
+                z.string(),
+                z.object({
+                  open: z.string().regex(/^\d{2}:\d{2}$/),
+                  close: z.string().regex(/^\d{2}:\d{2}$/),
+                }),
+              )
+              .optional(),
+          })
+          .optional(),
       })
       .optional(),
     whatsapp: z
@@ -144,6 +172,13 @@ export const TenantConfigSchema = z
           message: 'Must reference the tenant-specific WhatsApp sender variable',
         })
       }
+    }
+    if (tenant.agent?.humanHandoff?.businessHours && !tenant.timezone) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['timezone'],
+        message: 'timezone is required when human handoff businessHours are configured',
+      })
     }
     if (!referencesPresent) return
 

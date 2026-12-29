@@ -6,10 +6,20 @@ import { compressHistory } from '../services/memory.service'
 import { escalate } from '../services/escalation.service'
 import { streamChat } from '../services/llm.service'
 import { getSessionJourney } from '@repositories/session.repository'
-import { setWhatsAppHandoff } from '@repositories/session.repository'
+import {
+  requestWhatsAppHumanHandoff,
+  claimWhatsAppHandoffNotification,
+  claimWhatsAppLowConfidenceAlert,
+} from '@repositories/session.repository'
+import {
+  humanHandoffMessage,
+  humanHandoffSlaDeadline,
+  notifyHumanHandoffByEmail,
+} from '../services/whatsapp-handoff.service'
 import { logger } from '../logger'
+import { AuditLogModel } from '@models/audit-log.model'
 import type { TenantConfig, Message, ChatChunk, ToolContract } from '@shared/types'
-import type { Result } from './result'
+import { ok, type Result } from './result'
 import type { AppError } from './errors'
 import type { DetectedLanguage } from '@services/language.service'
 
@@ -17,6 +27,12 @@ const DEFAULT_CONFIDENCE_THRESHOLD = 0.4
 const DEFAULT_MEMORY_MAX_TOKENS = 3000
 const DEFAULT_ESCALATION_INTENT = 'escalation'
 const DEFAULT_TOOL_INTENTS = ['scheduling']
+
+async function* immediateResponse(content: string): AsyncGenerator<ChatChunk> {
+  await Promise.resolve()
+  yield { delta: content, done: false }
+  yield { delta: '', done: true }
+}
 
 // BUG-FIX (2026-07-24 — misclassificação de turno intermédio quebra fluxo OTP/marcação):
 // a classificação de intenção é feita a CADA mensagem, isoladamente, sem olhar ao estado real
@@ -139,17 +155,75 @@ export async function routeMessage(
 
   const threshold = agentConfig?.confidenceThreshold ?? DEFAULT_CONFIDENCE_THRESHOLD
 
-  // 3. Escalate (fire-and-forget) when confidence is low or intent is the escalation intent
-  if (
-    (classification.confidence < threshold || classification.intent === escalationIntent) &&
+  // 3. WhatsApp human handoff is explicit and channel-scoped. Low confidence alone
+  // alerts the team but does not silence the bot or change the conversation state.
+  const explicitHumanRequest =
+    classification.intent === escalationIntent && classification.confidence >= threshold
+  const lowConfidence = classification.confidence < threshold
+  if (channel === 'whatsapp' && sessionId && agentConfig?.humanHandoff?.enabled !== false) {
+    if (explicitHumanRequest) {
+      const transition = await requestWhatsAppHumanHandoff(
+        sessionId,
+        config.slug,
+        classification.reasoning || 'Pedido explícito de atendimento humano',
+        { intent: classification.intent, transferReason: classification.reasoning },
+        humanHandoffSlaDeadline(config),
+      )
+      if (transition.transitioned) {
+        const shouldNotify = await claimWhatsAppHandoffNotification(sessionId, config.slug)
+        const emailSent = shouldNotify
+          ? await notifyHumanHandoffByEmail(config, {
+              sessionId,
+              reason: classification.reasoning || 'pedido_explicito',
+            })
+          : false
+        try {
+          await AuditLogModel.create({
+            tenant: config.slug,
+            action: 'whatsapp_handoff_requested',
+            source: sessionId,
+            actor: 'patient',
+            details: { reasonCode: 'patient_request', emailSent },
+          })
+          await AuditLogModel.create({
+            tenant: config.slug,
+            action: emailSent ? 'whatsapp_handoff_email_sent' : 'whatsapp_handoff_email_failed',
+            source: sessionId,
+            actor: 'system',
+            details: { reasonCode: emailSent ? 'resend_sent' : 'resend_unavailable' },
+          })
+        } catch (error) {
+          logger.warn(
+            {
+              event: 'whatsapp.handoff.audit_failed',
+              tenantSlug: config.slug,
+              errorName: error instanceof Error ? error.name : 'UnknownError',
+            },
+            'Unable to persist handoff audit',
+          )
+        }
+        logger.info(
+          { event: 'whatsapp.handoff.requested', tenantSlug: config.slug, sessionId, emailSent },
+          'WhatsApp human handoff requested',
+        )
+        return ok(immediateResponse(humanHandoffMessage(config)))
+      }
+    } else if (lowConfidence) {
+      const shouldNotify = await claimWhatsAppLowConfidenceAlert(sessionId, config.slug)
+      const emailSent = shouldNotify
+        ? await notifyHumanHandoffByEmail(config, { sessionId, reason: 'low_confidence' })
+        : false
+      logger.info(
+        { event: 'whatsapp.handoff.low_confidence', tenantSlug: config.slug, sessionId, emailSent },
+        'Low confidence signalled without silencing bot',
+      )
+    }
+  } else if (
+    channel !== 'whatsapp' &&
+    (lowConfidence || classification.intent === escalationIntent) &&
     agentConfig?.escalationPhone
   ) {
-    if (channel === 'whatsapp' && sessionId) {
-      await setWhatsAppHandoff(sessionId, config.slug, 'waiting_human', 'bot', {
-        intent: classification.intent,
-        transferReason: classification.reasoning,
-      })
-    }
+    // Preserve the legacy Web Chat escalation behaviour; Etapa 1 does not change it.
     escalate(compressed, classification, agentConfig.escalationPhone, config).catch(
       (err: unknown) =>
         logger.error({ event: 'agent-router.escalation.error', err }, 'Escalation failed'),
