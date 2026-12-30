@@ -13,13 +13,16 @@ import type { TenantConfig } from '../../shared/types'
 import { SessionModel } from '../src/models/session.model'
 import { OperationalCatalogModel } from '../src/models/operational-catalog.model'
 import { AppointmentProposalModel } from '../src/models/appointment-proposal.model'
+import { AppointmentModel } from '../src/models/appointment.model'
 import { ScheduleOfferModel } from '../src/models/schedule-offer.model'
 import { upsertOperationalCatalog } from '../src/repositories/operational-catalog.repository'
+import * as sessionRepository from '../src/repositories/session.repository'
 import { agendaTool } from '../src/tools/agenda.tool'
 import { decideExternalRetry, resolveBookingContext } from '../src/services/booking-orchestrator.service'
 import { createIdempotentProposal } from '../src/services/appointment-proposal.service'
 import { ok } from '../src/core/result'
 import { createApp } from '../src/app'
+import { logger } from '../src/logger'
 
 const mockGetTenant = vi.hoisted(() => vi.fn())
 const mockChatCreate = vi.hoisted(() => vi.fn())
@@ -147,6 +150,7 @@ beforeEach(async () => {
   await SessionModel.deleteMany({ tenantSlug: TENANT })
   await OperationalCatalogModel.deleteMany({ tenantSlug: TENANT })
   await AppointmentProposalModel.deleteMany({ tenantSlug: TENANT })
+  await AppointmentModel.deleteMany({ tenantSlug: TENANT })
   await ScheduleOfferModel.deleteMany({ tenantSlug: TENANT })
   mockGetTenant.mockResolvedValue(ok(tenant()))
   mockChatCreate.mockReset()
@@ -367,6 +371,94 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
     const second = await createProposalThroughOptionRoute(secondSession, secondOffer)
     expect(second.status).toBe(200)
     expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(2)
+  })
+
+  it('rejects a second patient after the catalog slot is confirmed through click and text routes', async () => {
+    const firstSession = await seedJourney()
+    const firstOffer = await seedOffer(firstSession)
+    const first = await createProposalThroughOptionRoute(firstSession, firstOffer)
+    expect(first.status).toBe(200)
+    const firstProposal = await AppointmentProposalModel.findOne({ sessionId: firstSession }).lean()
+    expect(firstProposal).not.toBeNull()
+    const confirmed = await request(app)
+      .post(`/chat/${TENANT}/booking-proposals/${firstProposal?.proposalId}/confirm`)
+      .send({ sessionId: firstSession })
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.body).toMatchObject({ confirmado: true, status: 'active' })
+    expect(await AppointmentModel.countDocuments({ tenantSlug: TENANT, status: 'active' })).toBe(1)
+
+    const clickSession = await seedJourney()
+    const clickOffer = await seedOffer(clickSession)
+    const click = await request(app).post(`/chat/${TENANT}/options/select`).send({
+      sessionId: clickSession,
+      tipo: 'selecionar_horario',
+      data: '2027-01-04',
+      hora: '15:30',
+      scheduleOfferId: clickOffer.scheduleOfferId,
+    })
+    expect(click.status).toBe(200)
+    expect(click.text).toContain('TIME_SLOT_UNAVAILABLE')
+    expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(1)
+
+    const textSession = await seedJourney()
+    const textOffer = await seedOffer(textSession)
+    await SessionModel.updateOne(
+      { sessionId: textSession },
+      { $set: { 'journey.scheduleOfferId': textOffer.scheduleOfferId } },
+    )
+    mockChatCreate.mockResolvedValue(
+      streamToolCall('reservar_consulta', {
+        paciente: 'Segundo paciente',
+        telefone: '351900000002',
+        unitId: 'uc',
+        specialtyId: 'general',
+        professionalId: 'ana-monteiro',
+        serviceId: 'first',
+        data: '2027-01-04',
+        hora: '15:30',
+      }),
+    )
+    const text = await request(app).post(`/chat/${TENANT}`).send({
+      sessionId: textSession,
+      messages: [{ role: 'user', content: 'Quero marcar às 15:30' }],
+    })
+    expect(text.status).toBe(200)
+    expect(text.text).toContain('TIME_SLOT_UNAVAILABLE')
+    expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(1)
+  })
+
+  it('logs textual persistence failures without PII', async () => {
+    const sessionId = await seedJourney()
+    const appendMessage = vi.spyOn(sessionRepository, 'appendMessage').mockRejectedValue(
+      new Error('synthetic persistence failure for +351 912091197 Ricardo Leandro'),
+    )
+    const errorLog = vi.spyOn(logger, 'error').mockImplementation(() => logger)
+    mockChatCreate.mockResolvedValue(streamText('Resposta sintética'))
+    try {
+      const response = await request(app).post(`/chat/${TENANT}`).send({
+        sessionId,
+        messages: [{ role: 'user', content: 'Ricardo Leandro +351 912091197' }],
+      })
+      expect(response.status).toBe(200)
+      const [fields, message] = errorLog.mock.calls.find(([value]) =>
+        value && typeof value === 'object' && (value as Record<string, unknown>).event === 'chat.persist_conversation.failed',
+      ) ?? []
+      expect(fields).toMatchObject({
+        event: 'chat.persist_conversation.failed',
+        tenantSlug: TENANT,
+        route: 'POST /chat/:tenant',
+        stage: 'persist_conversation',
+        errorName: 'Error',
+      })
+      expect(message).toBe('Failed to save session messages')
+      const serialized = JSON.stringify(fields)
+      expect(serialized).not.toContain('Ricardo')
+      expect(serialized).not.toContain('912091197')
+      expect(serialized).not.toContain('synthetic persistence failure')
+    } finally {
+      appendMessage.mockRestore()
+      errorLog.mockRestore()
+    }
   })
 
   it('offers human fallback after two failures and resets the counter after success', async () => {

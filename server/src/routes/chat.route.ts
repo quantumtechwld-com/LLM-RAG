@@ -1191,9 +1191,12 @@ async function writeOperationalFallback(
   turnMessages: Message[],
   ragSources: string[],
   message: string,
+  bookingCode?: string,
 ): Promise<void> {
   setSseHeaders(res, sessionId, ragSources)
-  res.write(`data: ${JSON.stringify({ delta: message, done: false })}\n\n`)
+  res.write(
+    `data: ${JSON.stringify({ delta: message, done: false, ...(bookingCode ? { bookingCode } : {}) })}\n\n`,
+  )
   res.write(`data: ${JSON.stringify({ delta: '', done: true })}\n\n`)
 
   try {
@@ -2123,6 +2126,7 @@ router.post(
               chatContext.turnMessages,
               chatContext.ragSources,
               'Esse horário não está disponível na oferta actual. Escolha um dos horários apresentados.',
+              'TIME_SLOT_UNAVAILABLE',
             )
             return
           }
@@ -2590,7 +2594,21 @@ router.post(
             res.write(`data: ${JSON.stringify(deferredDoneChunk)}\n\n`)
           }
         } catch (saveErr) {
-          logger.error({ saveErr, sessionId, tenantSlug }, 'Failed to save session messages')
+          const errorRecord =
+            saveErr && typeof saveErr === 'object' ? (saveErr as Record<string, unknown>) : {}
+          logger.error(
+            {
+              event: 'chat.persist_conversation.failed',
+              tenantSlug,
+              route: 'POST /chat/:tenant',
+              stage: 'persist_conversation',
+              errorName: saveErr instanceof Error ? saveErr.name : 'UnknownError',
+              ...(typeof errorRecord['code'] === 'string'
+                ? { errorCode: errorRecord['code'] }
+                : {}),
+            },
+            'Failed to save session messages',
+          )
         }
       }
       if (!res.writableEnded) res.end()
