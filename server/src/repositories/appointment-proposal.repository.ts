@@ -89,7 +89,12 @@ export async function createAppointmentProposalIdempotent(
   delete fields.now
   try {
     const proposal = (await AppointmentProposalModel.findOneAndUpdate(
-      { tenantSlug: input.tenantSlug, scheduleOfferTimeKey },
+      {
+        tenantSlug: input.tenantSlug,
+        scheduleOfferTimeKey,
+        active: true,
+        status: { $in: ['pending', 'confirming'] },
+      },
       {
         $setOnInsert: {
           ...fields,

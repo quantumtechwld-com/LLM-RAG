@@ -39,7 +39,7 @@ vi.mock('../src/services/tenant.service', () => ({
 const app = createApp()
 const TENANT = 'booking-orchestrator-step1'
 
-function tenant(): TenantConfig {
+function tenant(withFallback = true): TenantConfig {
   return {
     slug: TENANT,
     persona: { name: 'Ana', systemPrompt: 'Assistente de teste.' },
@@ -48,7 +48,15 @@ function tenant(): TenantConfig {
     ui: { logo: '/logo.svg', primaryColor: '#000000', displayName: 'Teste' },
     tools: ['agenda'],
     timezone: 'Europe/Lisbon',
-    agent: { enabled: false, clickableOptions: true, bookingOrchestratorEnabled: true },
+    agent: {
+      enabled: false,
+      clickableOptions: true,
+      bookingOrchestratorEnabled: true,
+      humanHandoff: {
+        enabled: false,
+        ...(withFallback ? { fallbackContact: 'contacto@clinica.pt' } : {}),
+      },
+    },
   }
 }
 
@@ -290,6 +298,77 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
     expect(response.body.error.code).toBe('PROPOSAL_EXPIRED')
   })
 
+  async function createProposalThroughOptionRoute(sessionId: string, offer: Awaited<ReturnType<typeof seedOffer>>) {
+    const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
+      const proposal = await createIdempotentProposal({
+        tenantSlug: TENANT,
+        sessionId,
+        actorKey: `public-legacy:${TENANT}:${sessionId}`,
+        channel: 'web',
+        paciente: 'Paciente Sintético',
+        unitId: 'uc',
+        specialtyId: 'general',
+        professionalId: 'ana-monteiro',
+        serviceId: 'first',
+        data: '2027-01-04',
+        hora: '15:30',
+        scheduleOfferId: offer.scheduleOfferId,
+      })
+      return { mensagem: 'Proposta criada.', propostaId: proposal.proposalId, proposta: { resumo: {} } }
+    })
+    const response = await request(app).post(`/chat/${TENANT}/options/select`).send({
+      sessionId,
+      tipo: 'selecionar_horario',
+      data: '2027-01-04',
+      hora: '15:30',
+      scheduleOfferId: offer.scheduleOfferId,
+    })
+    handler.mockRestore()
+    return response
+  }
+
+  it('releases the slot for a second patient after the first proposal expires', async () => {
+    const firstSession = await seedJourney()
+    const firstOffer = await seedOffer(firstSession)
+    const first = await createProposalThroughOptionRoute(firstSession, firstOffer)
+    expect(first.status).toBe(200)
+    const firstProposal = await AppointmentProposalModel.findOne({ sessionId: firstSession }).lean()
+    expect(firstProposal?.scheduleOfferTimeKey).toBe('ana-monteiro:2027-01-04:15:30')
+    await AppointmentProposalModel.updateOne(
+      { proposalId: firstProposal?.proposalId },
+      { $set: { expiresAt: new Date(Date.now() - 1_000) } },
+    )
+    const expired = await request(app)
+      .post(`/chat/${TENANT}/booking-proposals/${firstProposal?.proposalId}/confirm`)
+      .send({ sessionId: firstSession })
+    expect(expired.status).toBe(410)
+
+    const secondSession = await seedJourney()
+    const secondOffer = await seedOffer(secondSession)
+    const second = await createProposalThroughOptionRoute(secondSession, secondOffer)
+    expect(second.status).toBe(200)
+    expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(2)
+  })
+
+  it('releases the slot for a second patient after the first proposal is cancelled', async () => {
+    const firstSession = await seedJourney()
+    const firstOffer = await seedOffer(firstSession)
+    const first = await createProposalThroughOptionRoute(firstSession, firstOffer)
+    expect(first.status).toBe(200)
+    const firstProposal = await AppointmentProposalModel.findOne({ sessionId: firstSession }).lean()
+    const cancelled = await request(app)
+      .post(`/chat/${TENANT}/booking-proposals/${firstProposal?.proposalId}/invalidate`)
+      .send({ sessionId: firstSession })
+    expect(cancelled.status).toBe(200)
+
+    const secondSession = await seedJourney()
+    const secondOffer = await seedOffer(secondSession)
+    const second = await createProposalThroughOptionRoute(secondSession, secondOffer)
+    expect(second.status).toBe(200)
+    expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(2)
+  })
+
   it('offers human fallback after two failures and resets the counter after success', async () => {
     const sessionId = await seedJourney({ bookingFailureCount: 1 })
     const offer = await seedOffer(sessionId)
@@ -306,6 +385,8 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
         scheduleOfferId: offer.scheduleOfferId,
       })
       expect(failed.text).toContain('HANDOFF_ESCALATE_AFTER_RETRIES')
+      expect(failed.text).toContain('contacto@clinica.pt')
+      expect(failed.text).not.toContain('Posso encaminhar')
       expect((await SessionModel.findOne({ sessionId }))?.journey?.bookingFailureCount).toBe(2)
     } finally {
       handler.mockRestore()
@@ -328,6 +409,28 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
       expect((await SessionModel.findOne({ sessionId: resetSession }))?.journey?.bookingFailureCount).toBe(0)
     } finally {
       success.mockRestore()
+    }
+  })
+
+  it('uses the tenant fallback contact, or no invented contact, in the visible SSE text', async () => {
+    mockGetTenant.mockResolvedValue(ok(tenant(false)))
+    const sessionId = await seedJourney({ bookingFailureCount: 1 })
+    const offer = await seedOffer(sessionId)
+    const handler = vi.spyOn(agendaTool, 'handler').mockResolvedValue({ data: '2027-01-04', horarios: [] })
+    try {
+      const response = await request(app).post(`/chat/${TENANT}/options/select`).send({
+        sessionId,
+        tipo: 'selecionar_horario',
+        data: '2027-01-04',
+        hora: '15:30',
+        scheduleOfferId: offer.scheduleOfferId,
+      })
+      expect(response.status).toBe(200)
+      expect(response.text).toContain('Contacte directamente a clínica.')
+      expect(response.text).toContain('HANDOFF_ESCALATE_AFTER_RETRIES')
+      expect(response.text).not.toContain('contacto@clinica.pt')
+    } finally {
+      handler.mockRestore()
     }
   })
 
@@ -372,8 +475,12 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
     )
     try {
       await request(app).post(`/chat/${TENANT}`).send({ sessionId, messages: [{ role: 'user', content: '15:30' }] })
+      expect((await SessionModel.findOne({ sessionId }))?.journey?.bookingFailureCount).toBe(1)
       const second = await request(app).post(`/chat/${TENANT}`).send({ sessionId, messages: [{ role: 'user', content: '15:30' }] })
+      expect((await SessionModel.findOne({ sessionId }))?.journey?.bookingFailureCount).toBe(2)
       expect(second.text).toContain('HANDOFF_ESCALATE_AFTER_RETRIES')
+      expect(second.text).toContain('contacto@clinica.pt')
+      expect(second.text.indexOf('contacto@clinica.pt')).toBeLessThan(second.text.indexOf('"done":true'))
       expect((await SessionModel.findOne({ sessionId }))?.journey?.bookingFailureCount).toBe(2)
     } finally {
       handler.mockRestore()

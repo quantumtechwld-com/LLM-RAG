@@ -101,7 +101,11 @@ AppointmentProposalSchema.index(
   { tenantSlug: 1, scheduleOfferTimeKey: 1 },
   {
     unique: true,
-    partialFilterExpression: { scheduleOfferTimeKey: { $type: 'string' } },
+    partialFilterExpression: {
+      scheduleOfferTimeKey: { $type: 'string' },
+      active: true,
+      status: { $in: ['pending', 'confirming'] },
+    },
     name: 'uniq_schedule_offer_time_proposal',
   },
 )

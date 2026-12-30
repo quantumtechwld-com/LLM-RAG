@@ -26,7 +26,7 @@ import { getTools } from '../tools/registry'
 import { routeMessage } from '@core/agent-router'
 import { logger } from '../logger'
 import { asyncRoute } from '@core/async-route'
-import type { Message, TenantConfig, ToolCall } from '@shared/types'
+import type { ChatChunk, Message, TenantConfig, ToolCall } from '@shared/types'
 import {
   getCurrentProposal,
   invalidateCurrentProposal,
@@ -657,6 +657,13 @@ function proposalConfirmationText(result: unknown): string {
   return 'Não foi possível confirmar a proposta. Podemos preparar uma nova opção.'
 }
 
+function bookingHumanFallbackText(config: StreamSuccessContext['config']): string {
+  const contact = config.agent?.humanHandoff?.fallbackContact
+  return contact
+    ? `Não consegui validar esta marcação após duas tentativas. Contacte a clínica através de ${contact}.`
+    : 'Não consegui validar esta marcação após duas tentativas. Contacte directamente a clínica.'
+}
+
 function writeOptionSseResponse(
   res: Response,
   sessionId: string,
@@ -815,7 +822,7 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
       writeOptionSseResponse(
         res,
         sessionId,
-        'Não consegui validar esta marcação após duas tentativas. Posso encaminhar o pedido para a clínica.',
+        bookingHumanFallbackText(tenantResult.value),
         undefined,
         undefined,
         'HANDOFF_ESCALATE_AFTER_RETRIES',
@@ -974,7 +981,7 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
         writeOptionSseResponse(
           res,
           sessionId,
-          'Não consegui validar esta marcação após duas tentativas. Posso encaminhar o pedido para a clínica.',
+          bookingHumanFallbackText(tenantResult.value),
           undefined,
           undefined,
           'HANDOFF_ESCALATE_AFTER_RETRIES',
@@ -1123,8 +1130,7 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
       (bookingOutcome.code === 'TIME_SLOT_UNAVAILABLE' ||
         bookingOutcome.code === 'EXTERNAL_SERVICE_ERROR')
     ) {
-      const fallback =
-        'Não consegui validar esta marcação após duas tentativas. Posso encaminhar o pedido para a clínica.'
+      const fallback = bookingHumanFallbackText(tenantResult.value)
       await persistConversation(
         sessionId,
         tenantSlug,
@@ -2508,11 +2514,16 @@ router.post(
     let assistantContent = ''
     let streamCompleted = false
     let lastBookingCode: string | undefined
+    let deferredDoneChunk: ChatChunk | undefined
 
     try {
       for await (const chunk of streamResult.value) {
         if (abortController.signal.aborted) break
         if (chunk.bookingCode) lastBookingCode = chunk.bookingCode
+        if (chunk.done && bookingOrchestratorEnabled(tenantResult.value)) {
+          deferredDoneChunk = chunk
+          continue
+        }
         if (!chunk.done) {
           assistantContent += chunk.delta
         }
@@ -2559,8 +2570,7 @@ router.post(
               (outcome.code === 'TIME_SLOT_UNAVAILABLE' ||
                 outcome.code === 'EXTERNAL_SERVICE_ERROR')
             ) {
-              const fallback =
-                'Não consegui validar esta marcação após duas tentativas. Posso encaminhar o pedido para a clínica.'
+              const fallback = bookingHumanFallbackText(tenantResult.value)
               assistantContent = `${assistantContent}${fallback}`
               res.write(
                 `data: ${JSON.stringify({ delta: fallback, done: false, bookingCode: 'HANDOFF_ESCALATE_AFTER_RETRIES' })}\n\n`,
@@ -2576,6 +2586,8 @@ router.post(
           )
           if (hasSessionConflict) {
             writeSessionConflictEvent(res)
+          } else if (deferredDoneChunk && !res.writableEnded) {
+            res.write(`data: ${JSON.stringify(deferredDoneChunk)}\n\n`)
           }
         } catch (saveErr) {
           logger.error({ saveErr, sessionId, tenantSlug }, 'Failed to save session messages')
