@@ -116,6 +116,15 @@ export function classifyBookingToolResult(
   }
 }
 
+export function nextBookingFailureCount(
+  current: number | null | undefined,
+  code: BookingOrchestratorCode,
+): number {
+  if (code === 'PROPOSAL_CREATED' || code === 'CONTEXT_READY') return 0
+  if (code !== 'TIME_SLOT_UNAVAILABLE' && code !== 'EXTERNAL_SERVICE_ERROR') return current ?? 0
+  return Math.min(2, (current ?? 0) + 1)
+}
+
 export function bookingOrchestratorEnabled(tenantConfig: TenantConfig): boolean {
   return tenantConfig.agent?.bookingOrchestratorEnabled === true
 }

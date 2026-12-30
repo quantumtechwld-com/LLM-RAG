@@ -61,6 +61,7 @@ import {
   persistBookingScheduleOffer,
   getBookingScheduleOffer,
   classifyBookingToolResult,
+  nextBookingFailureCount,
 } from '@services/booking-orchestrator.service'
 
 // SEC-016: mergeParams exposes req.params['tenant'] set by app.use('/chat/:tenant', ...)
@@ -803,6 +804,24 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
       : {}
   const availabilityOutcome = orchestrated ? classifyBookingToolResult(availabilityRecord) : null
   if (orchestrated && availabilityOutcome?.code === 'EXTERNAL_SERVICE_ERROR') {
+    const failureCount = nextBookingFailureCount(
+      journey.bookingFailureCount,
+      availabilityOutcome.code,
+    )
+    await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+      bookingFailureCount: failureCount,
+    })
+    if (failureCount >= 2) {
+      writeOptionSseResponse(
+        res,
+        sessionId,
+        'Não consegui validar esta marcação após duas tentativas. Posso encaminhar o pedido para a clínica.',
+        undefined,
+        undefined,
+        'HANDOFF_ESCALATE_AFTER_RETRIES',
+      )
+      return
+    }
     writeOptionSseResponse(
       res,
       sessionId,
@@ -943,6 +962,26 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
       0,
       orchestratedOffer?.scheduleOfferId,
     )
+    if (orchestrated) {
+      const failureCount = nextBookingFailureCount(
+        journey.bookingFailureCount,
+        'TIME_SLOT_UNAVAILABLE',
+      )
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+        bookingFailureCount: failureCount,
+      })
+      if (failureCount >= 2) {
+        writeOptionSseResponse(
+          res,
+          sessionId,
+          'Não consegui validar esta marcação após duas tentativas. Posso encaminhar o pedido para a clínica.',
+          undefined,
+          undefined,
+          'HANDOFF_ESCALATE_AFTER_RETRIES',
+        )
+        return
+      }
+    }
     writeOptionSseResponse(
       res,
       sessionId,
@@ -1074,6 +1113,36 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
         }
       : undefined
   const bookingOutcome = orchestrated ? classifyBookingToolResult(result) : null
+  if (orchestrated && bookingOutcome) {
+    const failureCount = nextBookingFailureCount(journey.bookingFailureCount, bookingOutcome.code)
+    await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+      bookingFailureCount: failureCount,
+    })
+    if (
+      failureCount >= 2 &&
+      (bookingOutcome.code === 'TIME_SLOT_UNAVAILABLE' ||
+        bookingOutcome.code === 'EXTERNAL_SERVICE_ERROR')
+    ) {
+      const fallback =
+        'Não consegui validar esta marcação após duas tentativas. Posso encaminhar o pedido para a clínica.'
+      await persistConversation(
+        sessionId,
+        tenantSlug,
+        actorKey,
+        [{ role: 'user', content: selectedMessage }],
+        fallback,
+      )
+      writeOptionSseResponse(
+        res,
+        sessionId,
+        fallback,
+        undefined,
+        undefined,
+        'HANDOFF_ESCALATE_AFTER_RETRIES',
+      )
+      return
+    }
+  }
   logger.info(
     scheduleOptionDiagnostic(
       req,
@@ -2438,10 +2507,12 @@ router.post(
 
     let assistantContent = ''
     let streamCompleted = false
+    let lastBookingCode: string | undefined
 
     try {
       for await (const chunk of streamResult.value) {
         if (abortController.signal.aborted) break
+        if (chunk.bookingCode) lastBookingCode = chunk.bookingCode
         if (!chunk.done) {
           assistantContent += chunk.delta
         }
@@ -2458,6 +2529,44 @@ router.post(
       cleanupCloseListener()
       if (streamCompleted) {
         try {
+          if (bookingOrchestratorEnabled(tenantResult.value) && lastBookingCode) {
+            const currentJourney = await getSessionJourney(sessionId, tenantSlug, actorKey)
+            const outcome =
+              lastBookingCode === 'TIME_SLOT_UNAVAILABLE' ||
+              lastBookingCode === 'EXTERNAL_SERVICE_ERROR'
+                ? {
+                    code: lastBookingCode,
+                    nextAction: 'retry_same_action' as const,
+                    reason: 'tool_outcome',
+                  }
+                : {
+                    code: 'PROPOSAL_CREATED' as const,
+                    nextAction: 'continue' as const,
+                    reason: 'proposal_created',
+                  }
+            const failureCount = nextBookingFailureCount(
+              currentJourney?.bookingFailureCount,
+              outcome.code as
+                | 'TIME_SLOT_UNAVAILABLE'
+                | 'EXTERNAL_SERVICE_ERROR'
+                | 'PROPOSAL_CREATED',
+            )
+            await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+              bookingFailureCount: failureCount,
+            })
+            if (
+              failureCount >= 2 &&
+              (outcome.code === 'TIME_SLOT_UNAVAILABLE' ||
+                outcome.code === 'EXTERNAL_SERVICE_ERROR')
+            ) {
+              const fallback =
+                'Não consegui validar esta marcação após duas tentativas. Posso encaminhar o pedido para a clínica.'
+              assistantContent = `${assistantContent}${fallback}`
+              res.write(
+                `data: ${JSON.stringify({ delta: fallback, done: false, bookingCode: 'HANDOFF_ESCALATE_AFTER_RETRIES' })}\n\n`,
+              )
+            }
+          }
           const hasSessionConflict = await persistConversation(
             sessionId,
             tenantSlug,

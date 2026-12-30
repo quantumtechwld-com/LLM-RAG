@@ -290,6 +290,96 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
     expect(response.body.error.code).toBe('PROPOSAL_EXPIRED')
   })
 
+  it('offers human fallback after two failures and resets the counter after success', async () => {
+    const sessionId = await seedJourney({ bookingFailureCount: 1 })
+    const offer = await seedOffer(sessionId)
+    const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') return { data: '2027-01-04', horarios: [] }
+      throw new Error('proposal must not be created')
+    })
+    try {
+      const failed = await request(app).post(`/chat/${TENANT}/options/select`).send({
+        sessionId,
+        tipo: 'selecionar_horario',
+        data: '2027-01-04',
+        hora: '15:30',
+        scheduleOfferId: offer.scheduleOfferId,
+      })
+      expect(failed.text).toContain('HANDOFF_ESCALATE_AFTER_RETRIES')
+      expect((await SessionModel.findOne({ sessionId }))?.journey?.bookingFailureCount).toBe(2)
+    } finally {
+      handler.mockRestore()
+    }
+
+    const resetSession = await seedJourney({ bookingFailureCount: 1 })
+    const resetOffer = await seedOffer(resetSession)
+    const success = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
+      return { mensagem: 'Proposta criada.', propostaId: uuidv4(), proposta: { resumo: {} } }
+    })
+    try {
+      await request(app).post(`/chat/${TENANT}/options/select`).send({
+        sessionId: resetSession,
+        tipo: 'selecionar_horario',
+        data: '2027-01-04',
+        hora: '15:30',
+        scheduleOfferId: resetOffer.scheduleOfferId,
+      })
+      expect((await SessionModel.findOne({ sessionId: resetSession }))?.journey?.bookingFailureCount).toBe(0)
+    } finally {
+      success.mockRestore()
+    }
+  })
+
+  it('prevents two different sessions from proposing the same professional and slot', async () => {
+    const first = await seedJourney()
+    const second = await seedJourney()
+    const input = {
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${first}`,
+      channel: 'web' as const,
+      paciente: 'Paciente Sintético',
+      unitId: 'uc',
+      specialtyId: 'general',
+      professionalId: 'ana-monteiro',
+      serviceId: 'first',
+      data: '2027-01-04',
+      hora: '15:30',
+      scheduleOfferId: uuidv4(),
+    }
+    await createIdempotentProposal({ ...input, sessionId: first })
+    await expect(
+      createIdempotentProposal({
+        ...input,
+        sessionId: second,
+        actorKey: `public-legacy:${TENANT}:${second}`,
+        scheduleOfferId: uuidv4(),
+      }),
+    ).rejects.toMatchObject({ code: 11000 })
+  })
+
+  it('persists consecutive proposal failures on the text route', async () => {
+    const sessionId = await seedJourney({ resolvedTime: '15:30' })
+    const offer = await seedOffer(sessionId)
+    await SessionModel.updateOne({ sessionId }, { $set: { 'journey.scheduleOfferId': offer.scheduleOfferId } })
+    const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) =>
+      call.function === 'buscar_disponibilidade'
+        ? { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
+        : { error: 'CALENDAR_UNAVAILABLE' },
+    )
+    mockChatCreate.mockResolvedValue(
+      streamToolCall('reservar_consulta', { data: '2027-01-04', hora: '15:30' }),
+    )
+    try {
+      await request(app).post(`/chat/${TENANT}`).send({ sessionId, messages: [{ role: 'user', content: '15:30' }] })
+      const second = await request(app).post(`/chat/${TENANT}`).send({ sessionId, messages: [{ role: 'user', content: '15:30' }] })
+      expect(second.text).toContain('HANDOFF_ESCALATE_AFTER_RETRIES')
+      expect((await SessionModel.findOne({ sessionId }))?.journey?.bookingFailureCount).toBe(2)
+    } finally {
+      handler.mockRestore()
+    }
+  })
+
   it('asks for a missing patient name without losing the active schedule offer', async () => {
     const sessionId = await seedJourney({ patientName: null })
     const offer = await seedOffer(sessionId)

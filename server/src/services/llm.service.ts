@@ -3,6 +3,7 @@ import { env } from '../env'
 import { logger } from '../logger'
 import {
   bookingOrchestratorEnabled,
+  classifyBookingToolResult,
   persistBookingScheduleOffer,
 } from '@services/booking-orchestrator.service'
 import { availabilityInstruction, buildClickableScheduleOptions } from './clickable-options.service'
@@ -762,6 +763,13 @@ async function* chunkGenerator(
       // referência, propagado para todas as rondas seguintes desta mesma resposta) — nunca deixa
       // o texto final em linguagem natural ser a única fonte de verdade sobre uma marcação.
       if (tc.name === RESERVAR_CONSULTA_TOOL_NAME && result && typeof result === 'object') {
+        if (bookingOrchestratorEnabled(config)) {
+          yield {
+            delta: '',
+            done: false,
+            bookingCode: classifyBookingToolResult(result).code,
+          }
+        }
         currentBookingState.attempted = true
         const r = result as {
           sucesso?: boolean

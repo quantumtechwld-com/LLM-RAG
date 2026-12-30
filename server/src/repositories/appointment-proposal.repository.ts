@@ -69,10 +69,11 @@ export async function createAppointmentProposalIdempotent(
 ): Promise<IAppointmentProposal> {
   await AppointmentProposalModel.init()
   const now = input.now ?? new Date()
-  const scheduleOfferTimeKey = `${input.scheduleOfferId}:${input.data}:${input.hora}`
+  const scheduleOfferTimeKey = `${input.professionalId}:${input.data}:${input.hora}`
   const alreadyCreated = await AppointmentProposalModel.findOne({
     tenantSlug: input.tenantSlug,
     scheduleOfferTimeKey,
+    sessionId: input.sessionId,
   }).exec()
   if (alreadyCreated) return alreadyCreated
   await invalidatePendingAppointmentProposal(
@@ -87,7 +88,7 @@ export async function createAppointmentProposalIdempotent(
   const fields = { ...input }
   delete fields.now
   try {
-    return (await AppointmentProposalModel.findOneAndUpdate(
+    const proposal = (await AppointmentProposalModel.findOneAndUpdate(
       { tenantSlug: input.tenantSlug, scheduleOfferTimeKey },
       {
         $setOnInsert: {
@@ -101,11 +102,20 @@ export async function createAppointmentProposalIdempotent(
       },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     ).exec()) as IAppointmentProposal
+    if (proposal.sessionId !== input.sessionId) {
+      const conflict = new Error('Schedule slot already has a proposal') as Error & {
+        code?: number
+      }
+      conflict.code = 11000
+      throw conflict
+    }
+    return proposal
   } catch (error) {
     if ((error as { code?: number }).code !== 11000) throw error
     const existing = await AppointmentProposalModel.findOne({
       tenantSlug: input.tenantSlug,
       scheduleOfferTimeKey,
+      sessionId: input.sessionId,
     }).exec()
     if (!existing) throw error
     return existing

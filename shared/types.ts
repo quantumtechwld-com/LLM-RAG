@@ -338,6 +338,7 @@ export interface ChatChunk {
   delta: string
   done: boolean
   error?: string
+  bookingCode?: string
   opcoes?: {
     tipo: 'horario'
     data: string

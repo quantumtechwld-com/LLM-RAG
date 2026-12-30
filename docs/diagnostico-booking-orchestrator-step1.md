@@ -356,7 +356,8 @@ expirados após `expiresAt`.
 Foi acrescentado o índice parcial único
 `uniq_schedule_offer_time_proposal` em `appointmentproposals`, sobre
 `{ tenantSlug, scheduleOfferTimeKey }`, onde a chave é
-`scheduleOfferId:data:hora`. Ele só se aplica a documentos que têm
+`professionalId:data:hora` (o `scheduleOfferId` continua associado à oferta).
+Ele só se aplica a documentos que têm
 `scheduleOfferTimeKey`, preservando propostas legadas. O índice deve ser criado
  apenas pelo mecanismo normal de índices da aplicação; não foi aplicado na VPS.
 

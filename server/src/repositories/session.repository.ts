@@ -138,6 +138,7 @@ export interface SessionJourneyState {
   pendingPaymentReplacementExpiresAt?: Date | null
   paymentStateNoticeKey?: string | null
   scheduleOfferId?: string | null
+  bookingFailureCount?: number | null
 }
 
 export interface UpdateSessionJourneyInput {
@@ -174,6 +175,7 @@ export interface UpdateSessionJourneyInput {
   pendingPaymentReplacementExpiresAt?: Date | null
   paymentStateNoticeKey?: string | null
   scheduleOfferId?: string | null
+  bookingFailureCount?: number | null
 }
 
 function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState | null {
@@ -220,6 +222,9 @@ function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState |
     ...(journey.pendingTimeExpiresAt ? { pendingTimeExpiresAt: journey.pendingTimeExpiresAt } : {}),
     ...(journey.pendingTimeAttempts !== undefined
       ? { pendingTimeAttempts: journey.pendingTimeAttempts }
+      : {}),
+    ...(journey.bookingFailureCount !== undefined
+      ? { bookingFailureCount: journey.bookingFailureCount }
       : {}),
     ...(journey.pendingPaymentReplacementAppointmentId
       ? { pendingPaymentReplacementAppointmentId: journey.pendingPaymentReplacementAppointmentId }
@@ -377,6 +382,7 @@ export async function updateSessionJourney(
     'pendingTimeDate',
     'pendingTimeExpiresAt',
     'pendingTimeAttempts',
+    'bookingFailureCount',
   ] as const) {
     const value = input[field]
     if (value === null) unsetPayload[`journey.${field}`] = 1
