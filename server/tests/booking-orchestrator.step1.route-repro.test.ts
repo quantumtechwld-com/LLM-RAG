@@ -263,6 +263,91 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
     expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(1)
   })
 
+  it('returns PROPOSAL_EXPIRED through the real confirmation route', async () => {
+    const sessionId = await seedJourney()
+    const proposal = await createIdempotentProposal({
+      tenantSlug: TENANT,
+      sessionId,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      channel: 'web',
+      paciente: 'Paciente Sintético',
+      unitId: 'uc',
+      specialtyId: 'general',
+      professionalId: 'ana-monteiro',
+      serviceId: 'first',
+      data: '2027-01-04',
+      hora: '15:30',
+      scheduleOfferId: uuidv4(),
+    })
+    await AppointmentProposalModel.updateOne(
+      { proposalId: proposal.proposalId },
+      { $set: { expiresAt: new Date(Date.now() - 1_000) } },
+    )
+    const response = await request(app)
+      .post(`/chat/${TENANT}/booking-proposals/${proposal.proposalId}/confirm`)
+      .send({ sessionId })
+    expect(response.status).toBe(410)
+    expect(response.body.error.code).toBe('PROPOSAL_EXPIRED')
+  })
+
+  it('asks for a missing patient name without losing the active schedule offer', async () => {
+    const sessionId = await seedJourney({ patientName: null })
+    const offer = await seedOffer(sessionId)
+    const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
+      throw new Error('proposal must not be created')
+    })
+    try {
+      const response = await request(app).post(`/chat/${TENANT}/options/select`).send({
+        sessionId,
+        tipo: 'selecionar_horario',
+        data: '2027-01-04',
+        hora: '15:30',
+        scheduleOfferId: offer.scheduleOfferId,
+      })
+      expect(response.status).toBe(200)
+      expect(response.text).toContain('nome completo')
+      expect(await ScheduleOfferModel.findOne({ scheduleOfferId: offer.scheduleOfferId, status: 'active' })).not.toBeNull()
+      expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(0)
+    } finally {
+      handler.mockRestore()
+    }
+  })
+
+  it('returns structured external and unavailable outcomes without creating a proposal', async () => {
+    const externalSession = await seedJourney()
+    const externalOffer = await seedOffer(externalSession)
+    const unavailableSession = await seedJourney()
+    const unavailableOffer = await seedOffer(unavailableSession)
+    const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function !== 'buscar_disponibilidade') throw new Error('proposal must not be created')
+      return call.sessionId === externalSession
+        ? { error: 'CALENDAR_UNAVAILABLE' }
+        : { data: '2027-01-04', horarios: [] }
+    })
+    try {
+      const external = await request(app).post(`/chat/${TENANT}/options/select`).send({
+        sessionId: externalSession,
+        tipo: 'selecionar_horario',
+        data: '2027-01-04',
+        hora: '15:30',
+        scheduleOfferId: externalOffer.scheduleOfferId,
+      })
+      const unavailable = await request(app).post(`/chat/${TENANT}/options/select`).send({
+        sessionId: unavailableSession,
+        tipo: 'selecionar_horario',
+        data: '2027-01-04',
+        hora: '15:30',
+        scheduleOfferId: unavailableOffer.scheduleOfferId,
+      })
+      expect(external.text).toContain('EXTERNAL_SERVICE_ERROR')
+      expect(unavailable.text).toContain('TIME_SLOT_UNAVAILABLE')
+      expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(0)
+    } finally {
+      handler.mockRestore()
+    }
+  })
+
   it('d) exercises click and text entry for the same date/time through the Express routes', async () => {
     const clickSession = await seedJourney()
     const textSession = await seedJourney()

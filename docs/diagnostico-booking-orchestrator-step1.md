@@ -358,4 +358,28 @@ Foi acrescentado o índice parcial único
 `{ tenantSlug, scheduleOfferTimeKey }`, onde a chave é
 `scheduleOfferId:data:hora`. Ele só se aplica a documentos que têm
 `scheduleOfferTimeKey`, preservando propostas legadas. O índice deve ser criado
-apenas pelo mecanismo normal de índices da aplicação; não foi aplicado na VPS.
+ apenas pelo mecanismo normal de índices da aplicação; não foi aplicado na VPS.
+
+### 14.1 Contrato operacional e verificação pré-deploy
+
+- A oferta expira em 10 minutos; a proposta também expira em 10 minutos. O
+  contexto usa o fuso IANA do tenant (`TenantConfig.timezone`).
+- A coleção `scheduleoffers` possui TTL em `expiresAt` com
+  `expireAfterSeconds: 0`. A proposta mantém o TTL existente em `expiresAt`.
+- O índice parcial exato é `{ key: { tenantSlug: 1, scheduleOfferTimeKey: 1 },
+  unique: true, partialFilterExpression: { scheduleOfferTimeKey: { $exists: true } },
+  name: "uniq_schedule_offer_time_proposal" }`.
+- Consulta read-only para duplicatas antes de deploy:
+  `db.appointmentproposals.aggregate([{ $match: { scheduleOfferTimeKey: { $exists: true } } }, { $group: { _id: { tenantSlug: "$tenantSlug", scheduleOfferTimeKey: "$scheduleOfferTimeKey" }, count: { $sum: 1 }, ids: { $push: "$proposalId" } } }, { $match: { count: { $gt: 1 } } }])`.
+- `server/src/db.ts` não define `autoIndex`; a criação automática depende do
+  padrão/configuração do Mongoose no ambiente. O índice não foi aplicado nem
+  verificado na VPS nesta etapa.
+- Sem `patientName`, o clique preserva a oferta ativa, grava o
+  `scheduleOfferId` na jornada e pergunta somente o nome.
+- Erro externo na revalidação retorna `EXTERNAL_SERVICE_ERROR`, sem proposta e
+  sem marcar o horário como ocupado. Slot ocupado retorna
+  `TIME_SLOT_UNAVAILABLE` e uma nova lista. O contador de falhas é reiniciado
+  pelo helper quando já existe efeito final; a persistência do contador ainda
+  não está integrada a todos os caminhos.
+- O parser aceita `15:30`, `15h30`, `às 15h30`, `1500` e `15h`. Horários
+  ambíguos, inválidos ou fora da oferta são rejeitados sem proposta.

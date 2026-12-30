@@ -60,6 +60,7 @@ import {
   resolveBookingContext,
   persistBookingScheduleOffer,
   getBookingScheduleOffer,
+  classifyBookingToolResult,
 } from '@services/booking-orchestrator.service'
 
 // SEC-016: mergeParams exposes req.params['tenant'] set by app.use('/chat/:tenant', ...)
@@ -661,10 +662,11 @@ function writeOptionSseResponse(
   message: string,
   options?: ReturnType<typeof buildClickableScheduleOptions>,
   proposal?: Record<string, unknown>,
+  bookingCode?: string,
 ): void {
   setSseHeaders(res, sessionId, [])
   res.write(
-    `data: ${JSON.stringify({ delta: message, done: false, ...(options ? { opcoes: options } : {}), ...(proposal ? { proposta: proposal } : {}) })}\n\n`,
+    `data: ${JSON.stringify({ delta: message, done: false, ...(options ? { opcoes: options } : {}), ...(proposal ? { proposta: proposal } : {}), ...(bookingCode ? { bookingCode } : {}) })}\n\n`,
   )
   res.write(`data: ${JSON.stringify({ delta: '', done: true })}\n\n`)
   res.end()
@@ -799,6 +801,18 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
     availability && typeof availability === 'object'
       ? (availability as Record<string, unknown>)
       : {}
+  const availabilityOutcome = orchestrated ? classifyBookingToolResult(availabilityRecord) : null
+  if (orchestrated && availabilityOutcome?.code === 'EXTERNAL_SERVICE_ERROR') {
+    writeOptionSseResponse(
+      res,
+      sessionId,
+      'Não foi possível validar a disponibilidade neste momento. Tente novamente mais tarde.',
+      undefined,
+      undefined,
+      availabilityOutcome.code,
+    )
+    return
+  }
   const existingOrchestratedOffer =
     orchestrated && parsed.data.scheduleOfferId
       ? await getBookingScheduleOffer(tenantSlug, sessionId, parsed.data.scheduleOfferId)
@@ -934,6 +948,8 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
       sessionId,
       'Esse horário já não está disponível. Escolha um dos horários actualizados.',
       options ?? undefined,
+      undefined,
+      orchestrated ? 'TIME_SLOT_UNAVAILABLE' : undefined,
     )
     return
   }
@@ -976,6 +992,20 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
       question,
     )
     writeOptionSseResponse(res, sessionId, question)
+    return
+  }
+  if (orchestrated && !journey.patientName && orchestratedOffer) {
+    await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+      scheduleOfferId: orchestratedOffer.scheduleOfferId,
+    })
+    writeOptionSseResponse(
+      res,
+      sessionId,
+      'Para preparar a proposta, indique o seu nome completo.',
+      undefined,
+      undefined,
+      'CONTEXT_INCOMPLETE',
+    )
     return
   }
   const journeyIdsBeforeCall = scheduleOptionJourneyIds(journey)
@@ -1043,6 +1073,7 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
           ...(typeof proposal?.expiresAt === 'string' ? { expiresAt: proposal.expiresAt } : {}),
         }
       : undefined
+  const bookingOutcome = orchestrated ? classifyBookingToolResult(result) : null
   logger.info(
     scheduleOptionDiagnostic(
       req,
@@ -1072,7 +1103,7 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
     },
     'Schedule option processed',
   )
-  writeOptionSseResponse(res, sessionId, message, undefined, options)
+  writeOptionSseResponse(res, sessionId, message, undefined, options, bookingOutcome?.code)
 }
 
 router.post('/options/select', asyncRoute(handleScheduleOptionAction))

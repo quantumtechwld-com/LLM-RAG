@@ -12,6 +12,7 @@ import type { IScheduleOffer } from '@models/schedule-offer.model'
 export type BookingOrchestratorCode =
   | 'CONTEXT_INCOMPLETE'
   | 'CONTEXT_READY'
+  | 'PROPOSAL_CREATED'
   | 'TIME_SLOT_UNAVAILABLE'
   | 'PROPOSAL_EXPIRED'
   | 'EXTERNAL_SERVICE_ERROR'
@@ -77,6 +78,41 @@ export function decideExternalRetry(
     code: 'EXTERNAL_SERVICE_ERROR',
     nextAction: 'retry_same_action',
     reason: 'external_action_can_be_retried',
+  }
+}
+
+export function classifyBookingToolResult(
+  result: unknown,
+): Pick<BookingOrchestratorResult, 'code' | 'nextAction' | 'reason'> {
+  const record = result && typeof result === 'object' ? (result as Record<string, unknown>) : {}
+  const error = typeof record.error === 'string' ? record.error : undefined
+  if (
+    typeof record.propostaId === 'string' ||
+    (record.proposta && typeof record.proposta === 'object')
+  ) {
+    return { code: 'PROPOSAL_CREATED', nextAction: 'continue', reason: 'proposal_created' }
+  }
+  if (error === 'SLOT_UNAVAILABLE') {
+    return {
+      code: 'TIME_SLOT_UNAVAILABLE',
+      nextAction: 'show_current_availability',
+      reason: 'slot_revalidation_failed',
+    }
+  }
+  if (error === 'PROPOSAL_EXPIRED') {
+    return { code: 'PROPOSAL_EXPIRED', nextAction: 'ask_new_time', reason: 'proposal_expired' }
+  }
+  if (error || record.calendarStatus === 'unavailable') {
+    return {
+      code: 'EXTERNAL_SERVICE_ERROR',
+      nextAction: 'retry_same_action',
+      reason: 'external_service_rejected_action',
+    }
+  }
+  return {
+    code: 'CONTEXT_READY',
+    nextAction: 'continue',
+    reason: 'action_completed_without_proposal',
   }
 }
 
