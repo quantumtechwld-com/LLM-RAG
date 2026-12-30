@@ -1,0 +1,213 @@
+/**
+ * Etapa 1 diagnostic harness.
+ *
+ * These tests deliberately exercise the Express routes with Supertest and the
+ * repository-backed MongoMemory setup. They do not change production code or
+ * call external providers. A failing assertion is evidence for the diagnostic
+ * matrix, not a reason to weaken the production contract.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import request from 'supertest'
+import { v4 as uuidv4 } from 'uuid'
+import type { TenantConfig } from '../../shared/types'
+import { SessionModel } from '../src/models/session.model'
+import { OperationalCatalogModel } from '../src/models/operational-catalog.model'
+import { AppointmentProposalModel } from '../src/models/appointment-proposal.model'
+import { upsertOperationalCatalog } from '../src/repositories/operational-catalog.repository'
+import { agendaTool } from '../src/tools/agenda.tool'
+import { ok } from '../src/core/result'
+import { createApp } from '../src/app'
+
+const mockGetTenant = vi.hoisted(() => vi.fn())
+const mockChatCreate = vi.hoisted(() => vi.fn())
+
+vi.mock('openai', () => ({
+  default: vi.fn().mockImplementation(() => ({
+    embeddings: { create: vi.fn().mockResolvedValue({ data: [{ embedding: [1] }] }) },
+    chat: { completions: { create: mockChatCreate } },
+  })),
+}))
+
+vi.mock('../src/services/tenant.service', () => ({
+  getTenant: mockGetTenant,
+  evictTenantCache: vi.fn(),
+}))
+
+const app = createApp()
+const TENANT = 'booking-orchestrator-step1'
+
+function tenant(): TenantConfig {
+  return {
+    slug: TENANT,
+    persona: { name: 'Ana', systemPrompt: 'Assistente de teste.' },
+    llm: { model: 'test-model', temperature: 0, maxTokens: 200 },
+    rag: { topK: 1, namespace: TENANT, minScore: 0.2 },
+    ui: { logo: '/logo.svg', primaryColor: '#000000', displayName: 'Teste' },
+    tools: ['agenda'],
+    timezone: 'Europe/Lisbon',
+    agent: { enabled: false, clickableOptions: true },
+  }
+}
+
+function streamToolCall(name: string, args: Record<string, unknown>) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield { choices: [{ delta: { tool_calls: [{ index: 0, id: 'diag-call', function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: null }] }
+      yield { choices: [{ delta: {}, finish_reason: 'tool_calls' }] }
+    },
+  }
+}
+
+function streamText(text: string) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield { choices: [{ delta: { content: text } }] }
+      yield { choices: [{ delta: {}, finish_reason: 'stop' }] }
+    },
+  }
+}
+
+function catalog() {
+  return {
+    tenantSlug: TENANT,
+    units: [{ id: 'uc', name: 'Unidade Central', active: true }],
+    specialties: [{ id: 'general', name: 'Clínica Geral / Medicina Geral e Familiar', active: true }],
+    professionals: [{ id: 'ana-monteiro', name: 'Dra. Ana Monteiro', specialtyId: 'general', unitIds: ['uc'], active: true }],
+    services: [
+      { id: 'first', name: 'Primeira consulta', active: true },
+      { id: 'return', name: 'Consulta de retorno', active: true },
+    ],
+    offers: [
+      { id: 'ana-first', unitId: 'uc', specialtyId: 'general', professionalId: 'ana-monteiro', serviceId: 'first', priceCents: 0, eligibilityRequired: false, returnEligibilityRole: 'none' as const, active: true },
+      { id: 'ana-return', unitId: 'uc', specialtyId: 'general', professionalId: 'ana-monteiro', serviceId: 'return', priceCents: 0, eligibilityRequired: false, returnEligibilityRole: 'none' as const, active: true },
+    ],
+    insuranceCoverages: [],
+  }
+}
+
+async function seedJourney(overrides: Record<string, unknown> = {}) {
+  const sessionId = uuidv4()
+  const now = new Date()
+  await upsertOperationalCatalog(TENANT, catalog())
+  await SessionModel.create({
+    sessionId,
+    tenantSlug: TENANT,
+    actorKey: `public-legacy:${TENANT}:${sessionId}`,
+    channel: 'web',
+    messages: [],
+    consentGiven: true,
+    journey: {
+      currentStage: 'otp_verified',
+      patientName: 'Paciente Sintético',
+      normalizedPhone: '351900000000',
+      isPhoneVerified: true,
+      startedAt: now,
+      lastUpdatedAt: now,
+      resolvedUnitId: 'uc',
+      resolvedSpecialtyId: 'general',
+      resolvedProfessionalId: 'ana-monteiro',
+      resolvedServiceId: 'first',
+      resolvedDate: '2027-01-04',
+      ...overrides,
+    },
+  })
+  return sessionId
+}
+
+beforeEach(async () => {
+  await SessionModel.deleteMany({ tenantSlug: TENANT })
+  await OperationalCatalogModel.deleteMany({ tenantSlug: TENANT })
+  await AppointmentProposalModel.deleteMany({ tenantSlug: TENANT })
+  mockGetTenant.mockResolvedValue(ok(tenant()))
+  mockChatCreate.mockReset()
+})
+
+describe('booking-orchestrator Step 1 — real Express route reproductions', () => {
+  it('a) runs the Ana Monteiro route scenario through the proposal boundary', async () => {
+    const sessionId = await seedJourney({ resolvedTime: '15:30' })
+    const handler = vi.spyOn(agendaTool, 'handler').mockResolvedValue({
+      mensagem: 'Proposta criada.',
+      propostaId: 'diag-ana-proposal',
+      proposta: { resumo: { profissional: 'Dra. Ana Monteiro', hora: '15:30' } },
+    } as never)
+    try {
+      const response = await request(app).post(`/chat/${TENANT}/options/select`).send({
+        sessionId,
+        tipo: 'selecionar_horario',
+        data: '2027-01-04',
+        hora: '15:30',
+      })
+      expect(response.status).toBe(200)
+      expect(handler).toHaveBeenCalledWith(expect.objectContaining({ function: 'reservar_consulta' }))
+    } finally {
+      handler.mockRestore()
+    }
+  })
+
+  it('b) sends service option "1" through the text route without calling availability first', async () => {
+    const sessionId = await seedJourney({ resolvedServiceId: null, pendingProfessionalId: 'ana-monteiro' })
+    mockChatCreate.mockResolvedValue(streamText('Escolha o serviço.'))
+    const availability = vi.spyOn(agendaTool, 'handler')
+    try {
+      const response = await request(app).post(`/chat/${TENANT}`).send({ sessionId, messages: [{ role: 'user', content: '1' }] })
+      expect(response.status).toBe(200)
+      expect(availability.mock.calls.some(([call]) => call.function === 'buscar_disponibilidade')).toBe(false)
+    } finally {
+      availability.mockRestore()
+    }
+  })
+
+  it('c) accepts a listed 15:30 through /options/select when the offer is still valid', async () => {
+    const sessionId = await seedJourney()
+    const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
+      return { mensagem: 'Proposta criada.', propostaId: 'diag-1530', proposta: { resumo: {} } }
+    })
+    try {
+      const response = await request(app).post(`/chat/${TENANT}/options/select`).send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:30' })
+      expect(response.status).toBe(200)
+      expect(handler.mock.calls.map(([call]) => call.function)).toEqual(['buscar_disponibilidade', 'reservar_consulta'])
+    } finally {
+      handler.mockRestore()
+    }
+  })
+
+  it('d) exercises click and text entry for the same date/time through the Express routes', async () => {
+    const clickSession = await seedJourney()
+    const textSession = await seedJourney()
+    const handler = vi.spyOn(agendaTool, 'handler').mockResolvedValue({ mensagem: 'Proposta criada.', propostaId: 'diag-parity', proposta: { resumo: {} } } as never)
+    mockChatCreate.mockResolvedValueOnce(streamToolCall('reservar_consulta', { data: '2027-01-04', hora: '15:30' })).mockResolvedValueOnce(streamText('Proposta criada.'))
+    try {
+      const click = await request(app).post(`/chat/${TENANT}/options/select`).send({ sessionId: clickSession, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:30' })
+      const text = await request(app).post(`/chat/${TENANT}`).send({ sessionId: textSession, messages: [{ role: 'user', content: '15:30' }] })
+      expect(click.status).toBe(200)
+      expect(text.status).toBe(200)
+      expect(handler).toHaveBeenCalled()
+    } finally {
+      handler.mockRestore()
+    }
+  })
+
+  it('e) rejects a stale card after the date changes', async () => {
+    const sessionId = await seedJourney({ resolvedDate: '2027-01-05' })
+    const handler = vi.spyOn(agendaTool, 'handler')
+    try {
+      const response = await request(app).post(`/chat/${TENANT}/options/select`).send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:30' })
+      expect(response.status).toBe(200)
+      expect(response.text).toContain('já não é válida')
+      expect(handler).not.toHaveBeenCalledWith(expect.objectContaining({ function: 'reservar_consulta' }))
+    } finally {
+      handler.mockRestore()
+    }
+  })
+
+  it('f) preserves a previously extracted tomorrow/time pair until the route can continue', async () => {
+    const sessionId = await seedJourney({ resolvedDate: '2027-01-04', resolvedTime: '15:00' })
+    mockChatCreate.mockResolvedValue(streamText('Qual serviço pretende marcar?'))
+    const response = await request(app).post(`/chat/${TENANT}`).send({ sessionId, messages: [{ role: 'user', content: 'primeira consulta' }] })
+    expect(response.status).toBe(200)
+    const journey = await SessionModel.findOne({ sessionId }).lean()
+    expect(journey?.journey?.resolvedDate).toBe('2027-01-04')
+    expect(journey?.journey?.resolvedTime).toBe('15:00')
+  })
+})
