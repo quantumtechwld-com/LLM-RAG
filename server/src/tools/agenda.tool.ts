@@ -332,6 +332,7 @@ interface ReservarConsultaInput {
   professionalId: string
   serviceId: string
   insurerId?: string
+  scheduleOfferId?: string
 }
 
 interface ProposalAppointmentBinding {
@@ -426,6 +427,7 @@ function parseReservarConsultaInput(
   const telefone = readOptionalStringArg(args, 'telefone')
   const unidade = readOptionalStringArg(args, 'unidade')
   const especialidade = readOptionalStringArg(args, 'especialidade')
+  const scheduleOfferId = readOptionalStringArg(args, 'scheduleOfferId')
 
   return {
     tenantSlug,
@@ -435,6 +437,7 @@ function parseReservarConsultaInput(
     ...(telefone ? { telefone } : {}),
     ...(unidade ? { unidade } : {}),
     ...(especialidade ? { especialidade } : {}),
+    ...(scheduleOfferId ? { scheduleOfferId } : {}),
     ...offerSelection,
   }
 }
@@ -1375,6 +1378,7 @@ async function handleReservarConsulta(
     data: effectiveInput.data,
     hora: effectiveInput.hora,
     unidade: quote.offer.unitName,
+    ...(effectiveInput.scheduleOfferId ? { scheduleOfferId: effectiveInput.scheduleOfferId } : {}),
   })
 
   return {

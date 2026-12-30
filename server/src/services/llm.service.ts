@@ -1,7 +1,10 @@
 import OpenAI from 'openai'
 import { env } from '../env'
 import { logger } from '../logger'
-import { bookingOrchestratorEnabled } from '@services/booking-orchestrator.service'
+import {
+  bookingOrchestratorEnabled,
+  persistBookingScheduleOffer,
+} from '@services/booking-orchestrator.service'
 import { availabilityInstruction, buildClickableScheduleOptions } from './clickable-options.service'
 import { AppError, ErrorCode } from '@core/errors'
 import { abortableDelay, isAbortError, throwIfAborted } from '@core/abort'
@@ -32,6 +35,7 @@ function sanitizeToolArguments(args: Record<string, unknown>): Record<string, un
     'hora',
     'date',
     'time',
+    'scheduleOfferId',
   ])
   return Object.fromEntries(
     Object.entries(args).filter(
@@ -691,7 +695,7 @@ async function* chunkGenerator(
         return
       }
 
-      const clickableAvailability =
+      let clickableAvailability =
         tc.name === 'buscar_disponibilidade' &&
         channel === 'web' &&
         config.agent?.clickableOptions === true &&
@@ -700,8 +704,58 @@ async function* chunkGenerator(
         typeof result === 'object'
           ? buildClickableScheduleOptions(result as Record<string, unknown>, detectedLanguage)
           : null
+      let scheduleOfferId: string | undefined
+      if (
+        tc.name === 'buscar_disponibilidade' &&
+        bookingOrchestratorEnabled(config) &&
+        channel === 'web' &&
+        sessionId &&
+        result &&
+        typeof result === 'object'
+      ) {
+        const resultRecord = result as Record<string, unknown>
+        const requiredIds = ['unitId', 'specialtyId', 'professionalId', 'serviceId', 'data']
+        if (requiredIds.every((key) => typeof args[key] === 'string')) {
+          const slots = Array.isArray(resultRecord.horarios)
+            ? resultRecord.horarios
+                .map((item) =>
+                  item && typeof item === 'object'
+                    ? (item as Record<string, unknown>).horario
+                    : undefined,
+                )
+                .filter((value): value is string => typeof value === 'string')
+            : []
+          const offer = await persistBookingScheduleOffer({
+            tenantSlug: config.slug,
+            sessionId,
+            unitId: args.unitId as string,
+            specialtyId: args.specialtyId as string,
+            professionalId: args.professionalId as string,
+            serviceId: args.serviceId as string,
+            date: args.data as string,
+            slots,
+            origin: typeof resultRecord.calendarStatus === 'string' ? 'google_calendar' : 'catalog',
+            timezone: config.timezone ?? 'UTC',
+          })
+          scheduleOfferId = offer.scheduleOfferId
+          if (clickableAvailability) {
+            clickableAvailability = buildClickableScheduleOptions(
+              result as Record<string, unknown>,
+              detectedLanguage,
+              0,
+              scheduleOfferId,
+            )
+          }
+        }
+      }
       if (clickableAvailability) {
-        yield { delta: '', done: false, opcoes: clickableAvailability }
+        yield {
+          delta: '',
+          done: false,
+          opcoes: scheduleOfferId
+            ? { ...clickableAvailability, scheduleOfferId }
+            : clickableAvailability,
+        }
       }
 
       // Regista o resultado REAL de reservar_consulta em currentBookingState (mutado por

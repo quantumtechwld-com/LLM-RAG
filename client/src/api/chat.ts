@@ -39,6 +39,7 @@ export type ScheduleOptionAction = {
   tipo: 'selecionar_horario' | 'ver_mais'
   data: string
   hora?: string
+  scheduleOfferId?: string
 }
 
 export type BookingProposalErrorKind = 'expired' | 'slot-unavailable' | 'generic'

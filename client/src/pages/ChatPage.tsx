@@ -386,7 +386,12 @@ function Chat({ tenant }: Readonly<{ tenant: string }>): JSX.Element {
       { id: newId(), role: 'assistant', content: '', createdAt: new Date() },
     ])
     try {
-      const result = await selectScheduleOption(tenant, sessionId, { tipo, data, ...(hora ? { hora } : {}) })
+      const result = await selectScheduleOption(tenant, sessionId, {
+        tipo,
+        data,
+        ...(hora ? { hora } : {}),
+        ...(scheduleOptions?.scheduleOfferId ? { scheduleOfferId: scheduleOptions.scheduleOfferId } : {}),
+      })
       sessionIdRef.current = result.sessionId
       for await (const chunk of result.stream) {
         if (chunk.proposta) {

@@ -2,6 +2,12 @@ import type { TenantConfig } from '@shared/types'
 import type { OperationalCatalog } from '@repositories/operational-catalog.repository'
 import type { SessionJourneyState } from '@repositories/session.repository'
 import { logger } from '../logger'
+import {
+  createScheduleOffer,
+  findActiveScheduleOffer,
+  type NewScheduleOffer,
+} from '@repositories/schedule-offer.repository'
+import type { IScheduleOffer } from '@models/schedule-offer.model'
 
 export type BookingOrchestratorCode =
   | 'CONTEXT_INCOMPLETE'
@@ -177,4 +183,18 @@ export function logBookingOrchestratorResult(
   result: BookingOrchestratorResult,
 ): void {
   logger.info({ tenantSlug, ...bookingOrchestratorResultLog(result) }, 'Booking context resolved')
+}
+
+export async function persistBookingScheduleOffer(
+  input: NewScheduleOffer,
+): Promise<IScheduleOffer> {
+  return createScheduleOffer(input)
+}
+
+export async function getBookingScheduleOffer(
+  tenantSlug: string,
+  sessionId: string,
+  scheduleOfferId?: string,
+): Promise<IScheduleOffer | null> {
+  return findActiveScheduleOffer(tenantSlug, sessionId, scheduleOfferId)
 }

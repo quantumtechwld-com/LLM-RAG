@@ -13,9 +13,11 @@ import type { TenantConfig } from '../../shared/types'
 import { SessionModel } from '../src/models/session.model'
 import { OperationalCatalogModel } from '../src/models/operational-catalog.model'
 import { AppointmentProposalModel } from '../src/models/appointment-proposal.model'
+import { ScheduleOfferModel } from '../src/models/schedule-offer.model'
 import { upsertOperationalCatalog } from '../src/repositories/operational-catalog.repository'
 import { agendaTool } from '../src/tools/agenda.tool'
 import { decideExternalRetry, resolveBookingContext } from '../src/services/booking-orchestrator.service'
+import { createIdempotentProposal } from '../src/services/appointment-proposal.service'
 import { ok } from '../src/core/result'
 import { createApp } from '../src/app'
 
@@ -115,10 +117,29 @@ async function seedJourney(overrides: Record<string, unknown> = {}) {
   return sessionId
 }
 
+async function seedOffer(sessionId: string, date = '2027-01-04') {
+  return ScheduleOfferModel.create({
+    scheduleOfferId: uuidv4(),
+    tenantSlug: TENANT,
+    sessionId,
+    unitId: 'uc',
+    specialtyId: 'general',
+    professionalId: 'ana-monteiro',
+    serviceId: 'first',
+    date,
+    slots: ['15:30'],
+    origin: 'catalog',
+    timezone: 'Europe/Lisbon',
+    status: 'active',
+    expiresAt: new Date(Date.now() + 600000),
+  })
+}
+
 beforeEach(async () => {
   await SessionModel.deleteMany({ tenantSlug: TENANT })
   await OperationalCatalogModel.deleteMany({ tenantSlug: TENANT })
   await AppointmentProposalModel.deleteMany({ tenantSlug: TENANT })
+  await ScheduleOfferModel.deleteMany({ tenantSlug: TENANT })
   mockGetTenant.mockResolvedValue(ok(tenant()))
   mockChatCreate.mockReset()
 })
@@ -126,6 +147,7 @@ beforeEach(async () => {
 describe('booking-orchestrator Step 1 — real Express route reproductions', () => {
   it('a) runs the Ana Monteiro route scenario through the proposal boundary', async () => {
     const sessionId = await seedJourney({ resolvedTime: '15:30' })
+    const offer = await seedOffer(sessionId)
     const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
       if (call.function === 'buscar_disponibilidade') {
         return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
@@ -142,6 +164,7 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
         tipo: 'selecionar_horario',
         data: '2027-01-04',
         hora: '15:30',
+        scheduleOfferId: offer.scheduleOfferId,
       })
       expect(response.status).toBe(200)
       expect(handler).toHaveBeenCalledWith(expect.objectContaining({ function: 'reservar_consulta' }))
@@ -184,12 +207,13 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
 
   it('c) accepts a listed 15:30 through /options/select when the offer is still valid', async () => {
     const sessionId = await seedJourney()
+    const offer = await seedOffer(sessionId)
     const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
       if (call.function === 'buscar_disponibilidade') return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
       return { mensagem: 'Proposta criada.', propostaId: 'diag-1530', proposta: { resumo: {} } }
     })
     try {
-      const response = await request(app).post(`/chat/${TENANT}/options/select`).send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:30' })
+      const response = await request(app).post(`/chat/${TENANT}/options/select`).send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:30', scheduleOfferId: offer.scheduleOfferId })
       expect(response.status).toBe(200)
       expect(handler.mock.calls.map(([call]) => call.function)).toEqual(['buscar_disponibilidade', 'reservar_consulta'])
     } finally {
@@ -197,13 +221,56 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
     }
   })
 
+  it('rejects a cached click without scheduleOfferId and returns a refreshed offer', async () => {
+    const sessionId = await seedJourney()
+    const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
+      throw new Error('proposal must not be created')
+    })
+    try {
+      const response = await request(app).post(`/chat/${TENANT}/options/select`).send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:30' })
+      expect(response.status).toBe(200)
+      expect(response.text).toContain('scheduleOfferId')
+      expect(handler.mock.calls.map(([call]) => call.function)).toEqual(['buscar_disponibilidade'])
+      expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(0)
+    } finally {
+      handler.mockRestore()
+    }
+  })
+
+  it('creates exactly one proposal for concurrent identical offer/time requests', async () => {
+    const sessionId = await seedJourney()
+    const input = {
+      tenantSlug: TENANT,
+      sessionId,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      channel: 'web' as const,
+      paciente: 'Paciente Sintético',
+      telefone: '351900000000',
+      unitId: 'uc',
+      specialtyId: 'general',
+      professionalId: 'ana-monteiro',
+      serviceId: 'first',
+      data: '2027-01-04',
+      hora: '15:30',
+      scheduleOfferId: uuidv4(),
+    }
+    const [first, second] = await Promise.all([
+      createIdempotentProposal(input),
+      createIdempotentProposal(input),
+    ])
+    expect(first.proposalId).toBe(second.proposalId)
+    expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(1)
+  })
+
   it('d) exercises click and text entry for the same date/time through the Express routes', async () => {
     const clickSession = await seedJourney()
     const textSession = await seedJourney()
+    const clickOffer = await seedOffer(clickSession)
     const handler = vi.spyOn(agendaTool, 'handler').mockResolvedValue({ mensagem: 'Proposta criada.', propostaId: 'diag-parity', proposta: { resumo: {} } } as never)
     mockChatCreate.mockResolvedValueOnce(streamToolCall('reservar_consulta', { data: '2027-01-04', hora: '15:30' })).mockResolvedValueOnce(streamText('Proposta criada.'))
     try {
-      const click = await request(app).post(`/chat/${TENANT}/options/select`).send({ sessionId: clickSession, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:30' })
+      const click = await request(app).post(`/chat/${TENANT}/options/select`).send({ sessionId: clickSession, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:30', scheduleOfferId: clickOffer.scheduleOfferId })
       const text = await request(app).post(`/chat/${TENANT}`).send({ sessionId: textSession, messages: [{ role: 'user', content: '15:30' }] })
       expect(click.status).toBe(200)
       expect(text.status).toBe(200)
@@ -292,5 +359,23 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
     expect(decideExternalRetry({ paymentStatus: 'pending', failureCount: 1 }).nextAction).toBe('continue')
     expect(decideExternalRetry({ failureCount: 2 }).nextAction).toBe('offer_human_fallback')
     expect(decideExternalRetry({ failureCount: 1 }).nextAction).toBe('retry_same_action')
+  })
+
+  it('keeps the legacy route when the orchestrator flag is disabled', async () => {
+    const sessionId = await seedJourney()
+    mockGetTenant.mockResolvedValueOnce(
+      ok({ ...tenant(), agent: { enabled: false, clickableOptions: true, bookingOrchestratorEnabled: false } }),
+    )
+    const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
+      return { mensagem: 'Proposta criada.', propostaId: 'legacy-proposal', proposta: { resumo: {} } }
+    })
+    try {
+      const response = await request(app).post(`/chat/${TENANT}/options/select`).send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:30' })
+      expect(response.status).toBe(200)
+      expect(handler.mock.calls.map(([call]) => call.function)).toEqual(['buscar_disponibilidade'])
+    } finally {
+      handler.mockRestore()
+    }
   })
 })

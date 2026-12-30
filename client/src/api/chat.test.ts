@@ -270,6 +270,7 @@ describe('booking proposal API', () => {
       tipo: 'selecionar_horario',
       data: '2026-12-24',
       hora: '10:00',
+      scheduleOfferId: 'offer-123',
     })
     const chunks = []
     for await (const chunk of result.stream) chunks.push(chunk)
@@ -283,6 +284,7 @@ describe('booking proposal API', () => {
         tipo: 'selecionar_horario',
         data: '2026-12-24',
         hora: '10:00',
+        scheduleOfferId: 'offer-123',
       }) }),
     )
     expect(chunks[0]?.opcoes?.grupos[0]?.itens[0]?.valor).toBe('10:00')

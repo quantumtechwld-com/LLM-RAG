@@ -5,6 +5,7 @@ import {
   claimAppointmentProposalEffect,
   claimStaleAppointmentProposal,
   createAppointmentProposal,
+  createAppointmentProposalIdempotent,
   expireAppointmentProposal,
   findAppointmentProposal,
   findActiveAppointmentProposal,
@@ -119,6 +120,15 @@ export async function createProposal(input: NewAppointmentProposal): Promise<IAp
     throw new Error('Uma proposta exige tenant, sessão e actor vinculados.')
   }
   return createAppointmentProposal(input)
+}
+
+export async function createIdempotentProposal(
+  input: NewAppointmentProposal & { scheduleOfferId: string },
+): Promise<IAppointmentProposal> {
+  if (!input.sessionId || !input.actorKey || !input.tenantSlug) {
+    throw new Error('Uma proposta exige tenant, sessão e actor vinculados.')
+  }
+  return createAppointmentProposalIdempotent(input)
 }
 
 export async function getCurrentProposal(

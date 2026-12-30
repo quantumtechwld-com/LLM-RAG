@@ -344,3 +344,18 @@ Testes da Etapa 2A: `10/10` verdes no harness Express com MongoDB em memória e
 providers simulados. A suíte completa posterior ficou em `1489/1489` servidor,
 `120/120` cliente e `36/36` E2E estrutural. O Widget publicado não foi testado;
 isso permanece requisito antes de remover o caminho legado.
+
+## 14. Etapa 2B — oferta e proposta
+
+A Etapa 2B usa uma oferta persistida por `scheduleOfferId`, válida por 10 minutos,
+com o fuso IANA do tenant (`TenantConfig.timezone`). A proposta também permanece
+válida por 10 minutos. A oferta é imutável; novas listas marcam a anterior como
+`superseded`, e o TTL MongoDB da coleção `scheduleoffers` remove documentos
+expirados após `expiresAt`.
+
+Foi acrescentado o índice parcial único
+`uniq_schedule_offer_time_proposal` em `appointmentproposals`, sobre
+`{ tenantSlug, scheduleOfferTimeKey }`, onde a chave é
+`scheduleOfferId:data:hora`. Ele só se aplica a documentos que têm
+`scheduleOfferTimeKey`, preservando propostas legadas. O índice deve ser criado
+apenas pelo mecanismo normal de índices da aplicação; não foi aplicado na VPS.

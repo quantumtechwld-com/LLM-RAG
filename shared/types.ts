@@ -291,6 +291,7 @@ export interface ToolCall {
   explicitProposalConfirmation?: boolean
   /** Proposal visible as pending before this turn began; model tool output cannot set this. */
   pendingProposalIdAtTurnStart?: string
+  scheduleOfferId?: string
 }
 
 // Minimum interface a tenant tools.js module must export
@@ -340,6 +341,7 @@ export interface ChatChunk {
   opcoes?: {
     tipo: 'horario'
     data: string
+    scheduleOfferId?: string
     grupos: Array<{
       periodo: 'manha' | 'tarde'
       itens: Array<{ rotulo: string; valor: string }>

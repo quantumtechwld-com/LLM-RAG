@@ -38,6 +38,8 @@ export interface IAppointmentProposal extends Document {
   failureCode?: string
   reminderAttemptedAt?: Date
   paymentSmsAttemptedAt?: Date
+  scheduleOfferId?: string
+  scheduleOfferTimeKey?: string
   createdAt: Date
   updatedAt: Date
 }
@@ -78,6 +80,8 @@ const AppointmentProposalSchema = new Schema<IAppointmentProposal>(
     failureCode: { type: String },
     reminderAttemptedAt: { type: Date },
     paymentSmsAttemptedAt: { type: Date },
+    scheduleOfferId: { type: String },
+    scheduleOfferTimeKey: { type: String },
   },
   { timestamps: true },
 )
@@ -93,6 +97,14 @@ AppointmentProposalSchema.index(
 AppointmentProposalSchema.index({ tenantSlug: 1, proposalId: 1 }, { unique: true })
 AppointmentProposalSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 })
 AppointmentProposalSchema.index({ tenantSlug: 1, sessionId: 1, actorKey: 1, status: 1 })
+AppointmentProposalSchema.index(
+  { tenantSlug: 1, scheduleOfferTimeKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { scheduleOfferTimeKey: { $exists: true } },
+    name: 'uniq_schedule_offer_time_proposal',
+  },
+)
 
 export const AppointmentProposalModel = model<IAppointmentProposal>(
   'AppointmentProposal',

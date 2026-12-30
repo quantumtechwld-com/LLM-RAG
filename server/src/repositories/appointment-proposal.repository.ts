@@ -24,6 +24,7 @@ export interface NewAppointmentProposal extends ProposalScope {
   unidade?: string
   unitAddress?: string
   now?: Date
+  scheduleOfferId?: string
 }
 
 export interface ProposalPaymentResult {
@@ -39,9 +40,21 @@ const CONFIRMATION_CLAIM_LEASE_MS = 60_000
 export async function createAppointmentProposal(
   input: NewAppointmentProposal,
 ): Promise<IAppointmentProposal> {
+  if (input.scheduleOfferId)
+    return createAppointmentProposalIdempotent(
+      input as NewAppointmentProposal & { scheduleOfferId: string },
+    )
   await AppointmentProposalModel.init()
   const now = input.now ?? new Date()
-  await invalidatePendingAppointmentProposal(input, now)
+  await invalidatePendingAppointmentProposal(
+    {
+      tenantSlug: input.tenantSlug,
+      sessionId: input.sessionId,
+      actorKey: input.actorKey,
+      channel: input.channel,
+    },
+    now,
+  )
   return AppointmentProposalModel.create({
     ...input,
     proposalId: randomUUID(),
@@ -49,6 +62,54 @@ export async function createAppointmentProposal(
     active: true,
     expiresAt: new Date(now.getTime() + 10 * 60 * 1000),
   })
+}
+
+export async function createAppointmentProposalIdempotent(
+  input: NewAppointmentProposal & { scheduleOfferId: string },
+): Promise<IAppointmentProposal> {
+  await AppointmentProposalModel.init()
+  const now = input.now ?? new Date()
+  const scheduleOfferTimeKey = `${input.scheduleOfferId}:${input.data}:${input.hora}`
+  const alreadyCreated = await AppointmentProposalModel.findOne({
+    tenantSlug: input.tenantSlug,
+    scheduleOfferTimeKey,
+  }).exec()
+  if (alreadyCreated) return alreadyCreated
+  await invalidatePendingAppointmentProposal(
+    {
+      tenantSlug: input.tenantSlug,
+      sessionId: input.sessionId,
+      actorKey: input.actorKey,
+      channel: input.channel,
+    },
+    now,
+  )
+  const fields = { ...input }
+  delete fields.now
+  try {
+    return (await AppointmentProposalModel.findOneAndUpdate(
+      { tenantSlug: input.tenantSlug, scheduleOfferTimeKey },
+      {
+        $setOnInsert: {
+          ...fields,
+          proposalId: randomUUID(),
+          scheduleOfferTimeKey,
+          status: 'pending',
+          active: true,
+          expiresAt: new Date(now.getTime() + 10 * 60 * 1000),
+        },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    ).exec()) as IAppointmentProposal
+  } catch (error) {
+    if ((error as { code?: number }).code !== 11000) throw error
+    const existing = await AppointmentProposalModel.findOne({
+      tenantSlug: input.tenantSlug,
+      scheduleOfferTimeKey,
+    }).exec()
+    if (!existing) throw error
+    return existing
+  }
 }
 
 export async function findActiveAppointmentProposal(

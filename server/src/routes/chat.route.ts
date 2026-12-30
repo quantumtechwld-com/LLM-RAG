@@ -58,6 +58,8 @@ import {
   bookingOrchestratorEnabled,
   logBookingOrchestratorResult,
   resolveBookingContext,
+  persistBookingScheduleOffer,
+  getBookingScheduleOffer,
 } from '@services/booking-orchestrator.service'
 
 // SEC-016: mergeParams exposes req.params['tenant'] set by app.use('/chat/:tenant', ...)
@@ -89,6 +91,7 @@ const ScheduleOptionActionSchema = z.discriminatedUnion('tipo', [
       tipo: z.literal('selecionar_horario'),
       data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       hora: z.string().regex(/^\d{2}:\d{2}$/),
+      scheduleOfferId: z.string().uuid().optional(),
     })
     .strict(),
   z
@@ -96,6 +99,7 @@ const ScheduleOptionActionSchema = z.discriminatedUnion('tipo', [
       sessionId: z.string().uuid(),
       tipo: z.literal('ver_mais'),
       data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      scheduleOfferId: z.string().uuid().optional(),
     })
     .strict(),
 ])
@@ -795,10 +799,54 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
     availability && typeof availability === 'object'
       ? (availability as Record<string, unknown>)
       : {}
+  const existingOrchestratedOffer =
+    orchestrated && parsed.data.scheduleOfferId
+      ? await getBookingScheduleOffer(tenantSlug, sessionId, parsed.data.scheduleOfferId)
+      : null
+  const orchestratedOffer =
+    orchestrated &&
+    journey.resolvedUnitId &&
+    journey.resolvedSpecialtyId &&
+    journey.resolvedProfessionalId &&
+    journey.resolvedServiceId
+      ? existingOrchestratedOffer &&
+        existingOrchestratedOffer.date === availabilityDate &&
+        existingOrchestratedOffer.unitId === journey.resolvedUnitId &&
+        existingOrchestratedOffer.specialtyId === journey.resolvedSpecialtyId &&
+        existingOrchestratedOffer.professionalId === journey.resolvedProfessionalId &&
+        existingOrchestratedOffer.serviceId === journey.resolvedServiceId
+        ? existingOrchestratedOffer
+        : await persistBookingScheduleOffer({
+            tenantSlug,
+            sessionId,
+            unitId: journey.resolvedUnitId,
+            specialtyId: journey.resolvedSpecialtyId,
+            professionalId: journey.resolvedProfessionalId,
+            serviceId: journey.resolvedServiceId,
+            date: availabilityDate,
+            slots: Array.isArray(availabilityRecord.horarios)
+              ? availabilityRecord.horarios
+                  .map((item) =>
+                    item && typeof item === 'object'
+                      ? (item as Record<string, unknown>).horario
+                      : undefined,
+                  )
+                  .filter((value): value is string => typeof value === 'string')
+              : [],
+            origin:
+              typeof availabilityRecord.calendarStatus === 'string' ? 'google_calendar' : 'catalog',
+            timezone: tenantResult.value.timezone ?? 'UTC',
+          })
+      : null
   const history = await getHistory(sessionId, tenantSlug, actorKey)
   const language = detectSessionLanguage(history)
   if (journey.resolvedDate !== data) {
-    const options = buildClickableScheduleOptions(availabilityRecord, language)
+    const options = buildClickableScheduleOptions(
+      availabilityRecord,
+      language,
+      0,
+      orchestratedOffer?.scheduleOfferId,
+    )
     writeOptionSseResponse(
       res,
       sessionId,
@@ -808,7 +856,12 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
     return
   }
   if (tipo === 'ver_mais') {
-    const options = buildClickableScheduleOptions(availabilityRecord, language, 12)
+    const options = buildClickableScheduleOptions(
+      availabilityRecord,
+      language,
+      12,
+      orchestratedOffer?.scheduleOfferId,
+    )
     writeOptionSseResponse(
       res,
       sessionId,
@@ -850,8 +903,32 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
       'Booking availability result',
     )
   }
+  if (
+    orchestrated &&
+    orchestratedOffer &&
+    parsed.data.scheduleOfferId !== orchestratedOffer.scheduleOfferId
+  ) {
+    const options = buildClickableScheduleOptions(
+      availabilityRecord,
+      language,
+      0,
+      orchestratedOffer.scheduleOfferId,
+    )
+    writeOptionSseResponse(
+      res,
+      sessionId,
+      'Esta lista de horários já não é válida. Veja a disponibilidade actualizada.',
+      options ?? undefined,
+    )
+    return
+  }
   if (!normalized.ok || !availableTimes.includes(normalized.time)) {
-    const options = buildClickableScheduleOptions(availabilityRecord, language)
+    const options = buildClickableScheduleOptions(
+      availabilityRecord,
+      language,
+      0,
+      orchestratedOffer?.scheduleOfferId,
+    )
     writeOptionSseResponse(
       res,
       sessionId,
@@ -914,6 +991,7 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
         serviceId: journey.resolvedServiceId,
         data,
         hora: normalized.time,
+        ...(orchestratedOffer ? { scheduleOfferId: orchestratedOffer.scheduleOfferId } : {}),
       },
       tenantSlug,
       tenantConfig: tenantResult.value,
@@ -1868,6 +1946,85 @@ router.post(
         otpSatisfied &&
         contextComplete
       ) {
+        if (bookingOrchestratorEnabled(tenantResult.value) && journey) {
+          const offerAvailability = await agendaTool.handler({
+            function: 'buscar_disponibilidade',
+            arguments: {
+              data: selectedDate ?? journey.resolvedDate,
+              professionalId: journey.resolvedProfessionalId,
+              forceFresh: true,
+              allowIncompleteContext: true,
+            },
+            tenantSlug,
+            tenantConfig: tenantResult.value,
+            sessionId,
+            actorKey,
+            channel: 'web',
+            userTurnText: selectedTime,
+          })
+          const availabilityForOffer =
+            offerAvailability && typeof offerAvailability === 'object'
+              ? (offerAvailability as Record<string, unknown>)
+              : {}
+          const slots = Array.isArray(availabilityForOffer.horarios)
+            ? availabilityForOffer.horarios
+                .map((item) =>
+                  item && typeof item === 'object'
+                    ? (item as Record<string, unknown>).horario
+                    : undefined,
+                )
+                .filter((value): value is string => typeof value === 'string')
+            : []
+          const currentOffer = await getBookingScheduleOffer(tenantSlug, sessionId)
+          const offer =
+            currentOffer &&
+            currentOffer.date === (selectedDate ?? journey.resolvedDate) &&
+            currentOffer.professionalId === journey.resolvedProfessionalId
+              ? currentOffer
+              : await persistBookingScheduleOffer({
+                  tenantSlug,
+                  sessionId,
+                  unitId: journey.resolvedUnitId!,
+                  specialtyId: journey.resolvedSpecialtyId!,
+                  professionalId: journey.resolvedProfessionalId!,
+                  serviceId: journey.resolvedServiceId!,
+                  date: selectedDate ?? journey.resolvedDate!,
+                  slots,
+                  origin:
+                    typeof availabilityForOffer.calendarStatus === 'string'
+                      ? 'google_calendar'
+                      : 'catalog',
+                  timezone: tenantResult.value.timezone ?? 'UTC',
+                })
+          if (!journey.patientName) {
+            await writeOperationalFallback(
+              res,
+              sessionId,
+              tenantSlug,
+              actorKey,
+              chatContext.turnMessages,
+              chatContext.ragSources,
+              'Para preparar a proposta, indique o seu nome completo.',
+            )
+            return
+          }
+          if (!slots.includes(selectedTime)) {
+            await writeOperationalFallback(
+              res,
+              sessionId,
+              tenantSlug,
+              actorKey,
+              chatContext.turnMessages,
+              chatContext.ragSources,
+              'Esse horário não está disponível na oferta actual. Escolha um dos horários apresentados.',
+            )
+            return
+          }
+          await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+            scheduleOfferId: offer.scheduleOfferId,
+          })
+          timeJourney = { ...journey, scheduleOfferId: offer.scheduleOfferId }
+        }
         forceToolName = 'reservar_consulta'
         forcedToolArguments = {
           paciente: journey?.patientName,
@@ -1877,6 +2034,7 @@ router.post(
           serviceId: journey?.resolvedServiceId,
           data: selectedDate ?? journey?.resolvedDate,
           hora: selectedTime,
+          ...(timeJourney?.scheduleOfferId ? { scheduleOfferId: timeJourney.scheduleOfferId } : {}),
         }
       }
     }

@@ -3,6 +3,7 @@ import type { DetectedLanguage } from './language.service'
 export interface ClickableScheduleOptions {
   tipo: 'horario'
   data: string
+  scheduleOfferId?: string
   grupos: Array<{
     periodo: 'manha' | 'tarde'
     itens: Array<{ rotulo: string; valor: string }>
@@ -22,6 +23,7 @@ export function buildClickableScheduleOptions(
   result: AvailabilityResult,
   language: DetectedLanguage | undefined,
   offset = 0,
+  scheduleOfferId?: string,
 ): ClickableScheduleOptions | null {
   if (typeof result.data !== 'string' || !Array.isArray(result.horarios)) return null
   const times = result.horarios
@@ -45,6 +47,7 @@ export function buildClickableScheduleOptions(
   const opcoes: ClickableScheduleOptions = {
     tipo: 'horario',
     data: result.data,
+    ...(scheduleOfferId ? { scheduleOfferId } : {}),
     grupos: [...grupo('manha'), ...grupo('tarde')],
   }
   if (offset === 0 && times.length > 12) {
