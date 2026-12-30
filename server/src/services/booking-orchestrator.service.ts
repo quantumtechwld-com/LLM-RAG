@@ -1,6 +1,9 @@
 import type { TenantConfig } from '@shared/types'
 import type { OperationalCatalog } from '@repositories/operational-catalog.repository'
-import type { SessionJourneyState } from '@repositories/session.repository'
+import type {
+  SessionJourneyState,
+  UpdateSessionJourneyInput,
+} from '@repositories/session.repository'
 import { logger } from '../logger'
 import {
   createScheduleOffer,
@@ -42,6 +45,103 @@ export interface BookingOrchestratorContext {
   journey: SessionJourneyState
   tenantSlug: string
   channel: 'web' | 'whatsapp'
+}
+
+export type CatalogSelectionKind = 'unidade' | 'servico'
+
+export interface DeterministicCatalogSelection {
+  kind: CatalogSelectionKind
+  options: Array<{ tipo: CatalogSelectionKind; id: string; name: string }>
+  patch?: UpdateSessionJourneyInput
+}
+
+function normalizeCatalogAnswer(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Resolves the patient's catalogue answer before the LLM can invent an ID. */
+export function resolveDeterministicCatalogSelection(
+  catalog: OperationalCatalog,
+  journey: SessionJourneyState,
+  previousAssistantText: string | undefined,
+  answer: string,
+): DeterministicCatalogSelection | null {
+  const prompt = normalizeCatalogAnswer(previousAssistantText ?? '')
+  const kind: CatalogSelectionKind | null = /servico/.test(prompt)
+    ? 'servico'
+    : /unidade/.test(prompt)
+      ? 'unidade'
+      : null
+  if (!kind) return null
+
+  let options: Array<{ tipo: CatalogSelectionKind; id: string; name: string }>
+  if (kind === 'unidade') {
+    const professionalId = journey.pendingProfessionalId ?? journey.resolvedProfessionalId
+    const professional = professionalId
+      ? catalog.professionals.find((item) => item.id === professionalId && item.active)
+      : undefined
+    const units = professional
+      ? catalog.units.filter((item) => item.active && professional.unitIds.includes(item.id))
+      : catalog.units.filter((item) => item.active)
+    options = units.map((item) => ({ tipo: kind, id: item.id, name: item.name }))
+  } else {
+    const professionalId = journey.pendingProfessionalId ?? journey.resolvedProfessionalId
+    const specialtyId = journey.pendingSpecialtyId ?? journey.resolvedSpecialtyId
+    const unitId = journey.pendingUnitId ?? journey.resolvedUnitId
+    const serviceIds = new Set(
+      catalog.offers
+        .filter(
+          (offer) =>
+            offer.active &&
+            (!professionalId || offer.professionalId === professionalId) &&
+            (!specialtyId || offer.specialtyId === specialtyId) &&
+            (!unitId || offer.unitId === unitId),
+        )
+        .map((offer) => offer.serviceId),
+    )
+    options = catalog.services
+      .filter((item) => item.active && serviceIds.has(item.id))
+      .map((item) => ({ tipo: kind, id: item.id, name: item.name }))
+  }
+  if (options.length === 0) return null
+
+  const normalized = normalizeCatalogAnswer(answer)
+  const numeric = /^\d+$/.test(normalized) ? Number(normalized) : null
+  const selected =
+    numeric !== null && numeric >= 1 && numeric <= options.length
+      ? options[numeric - 1]
+      : options.filter((option) => {
+            const name = normalizeCatalogAnswer(option.name)
+            return name === normalized || name.includes(normalized) || normalized.includes(name)
+          }).length === 1
+        ? options.find((option) => {
+            const name = normalizeCatalogAnswer(option.name)
+            return name === normalized || name.includes(normalized) || normalized.includes(name)
+          })
+        : undefined
+
+  return {
+    kind,
+    options,
+    ...(selected
+      ? {
+          patch:
+            kind === 'unidade'
+              ? { resolvedUnitId: selected.id, pendingUnitId: null, pendingCatalogOptions: options }
+              : {
+                  resolvedServiceId: selected.id,
+                  pendingServiceId: null,
+                  pendingCatalogOptions: options,
+                },
+        }
+      : { patch: { pendingCatalogOptions: options } }),
+  }
 }
 
 export interface ExternalActionState {
@@ -226,8 +326,31 @@ export function bookingOrchestratorResultLog(
 export function logBookingOrchestratorResult(
   tenantSlug: string,
   result: BookingOrchestratorResult,
+  metadata?: {
+    traceId?: string | number
+    sessionId?: string
+    bookingOrchestratorEnabled?: boolean
+    scheduleOfferId?: string
+    optionsCount?: number
+  },
 ): void {
-  logger.info({ tenantSlug, ...bookingOrchestratorResultLog(result) }, 'Booking context resolved')
+  const journey = result.journey
+  logger.info(
+    {
+      tenantSlug,
+      ...bookingOrchestratorResultLog(result),
+      ...(metadata ?? {}),
+      journeyFields: {
+        hasProfessional: Boolean(journey.resolvedProfessionalId ?? journey.pendingProfessionalId),
+        hasSpecialty: Boolean(journey.resolvedSpecialtyId ?? journey.pendingSpecialtyId),
+        hasUnit: Boolean(journey.resolvedUnitId ?? journey.pendingUnitId),
+        hasService: Boolean(journey.resolvedServiceId ?? journey.pendingServiceId),
+        hasDate: Boolean(journey.resolvedDate),
+        hasTime: Boolean(journey.resolvedTime ?? journey.pendingTime),
+      },
+    },
+    'Booking context resolved',
+  )
 }
 
 export async function persistBookingScheduleOffer(

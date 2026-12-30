@@ -82,6 +82,22 @@ describe('getTenant', () => {
     expect(result.ok).toBe(true)
   })
 
+  it('accepts the orchestrator flag only under agent and rejects a root duplicate', async () => {
+    const result = await getTenant('demo', REAL_CONFIGS)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const canonical = TenantConfigSchema.safeParse({
+      ...result.value,
+      agent: { enabled: true, ...(result.value.agent ?? {}), bookingOrchestratorEnabled: true },
+    })
+    expect(canonical.success, canonical.success ? undefined : JSON.stringify(canonical.error.issues)).toBe(true)
+    expect(canonical.success && canonical.data.agent?.bookingOrchestratorEnabled).toBe(true)
+
+    const rootFlag = TenantConfigSchema.safeParse({ ...result.value, bookingOrchestratorEnabled: true })
+    expect(rootFlag.success).toBe(false)
+  })
+
   it('validates the per-tenant Google Calendar patient-details opt-in', async () => {
     const result = await getTenant('demo', REAL_CONFIGS)
     expect(result.ok).toBe(true)

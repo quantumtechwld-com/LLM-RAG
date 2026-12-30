@@ -25,6 +25,7 @@ const MESSAGES = [{ role: 'user' as const, content: 'Olá!' }]
 type ChatChunk = {
   delta: string
   done: boolean
+  opcoes?: { tipo?: string }
   proposta?: { resumo?: Record<string, string> }
 }
 
@@ -60,6 +61,47 @@ function makeToolCallStream(toolName: string, argumentsStr: string) {
 beforeEach(() => { mockCreate.mockReset() })
 
 describe('streamChat', () => {
+  it('uses one deterministic text when clickable schedule options are emitted', async () => {
+    mockCreate.mockResolvedValueOnce(makeToolCallStream('buscar_disponibilidade', JSON.stringify({
+      unitId: 'unit-canonical',
+      specialtyId: 'specialty-canonical',
+      professionalId: 'professional-canonical',
+      serviceId: 'service-canonical',
+      data: '2027-01-04',
+    })))
+    mockCreate.mockResolvedValueOnce(makeStream('09:00, 11:00, 14:00 e 16:00', null))
+    const config = {
+      ...CONFIG,
+      agent: { enabled: true, clickableOptions: true, bookingOrchestratorEnabled: false },
+    }
+    const tool = {
+      name: 'agenda',
+      functions: [{ name: 'buscar_disponibilidade', description: 'Busca horários', parameters: {} }],
+      handler: async () => ({ data: '2027-01-04', horarios: [{ horario: '09:00' }, { horario: '11:00' }] }),
+    }
+
+    const result = await streamChat(
+      MESSAGES,
+      '',
+      config,
+      [tool],
+      undefined,
+      'pt',
+      undefined,
+      'web',
+      undefined,
+      undefined,
+      undefined,
+      ['options'],
+    )
+    if (!result.ok) throw new Error('expected ok result')
+    const chunks = await collect(result.value)
+    const content = chunks.filter((chunk) => !chunk.done).map((chunk) => chunk.delta).join(' ')
+    expect(content).toContain('horários disponíveis')
+    expect(content).not.toContain('09:00, 11:00, 14:00 e 16:00')
+    expect(chunks.some((chunk) => chunk.opcoes?.tipo === 'horario')).toBe(true)
+  })
+
   it('passes the SSE abort signal to the OpenAI request', async () => {
     mockCreate.mockResolvedValueOnce(makeStream(null))
     const controller = new AbortController()

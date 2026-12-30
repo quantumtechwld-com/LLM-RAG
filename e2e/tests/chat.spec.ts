@@ -292,6 +292,68 @@ test.describe('Chat — Página de chat (estrutural)', () => {
     )).toBeAttached()
   })
 
+  test('renderiza horários clicáveis sem repetir uma segunda lista no texto', async ({ page }) => {
+    await page.route(`**/chat/${TENANT}`, (route) => route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream', 'x-session-id': 'session-options' },
+      body: [
+        `data: ${JSON.stringify({ delta: 'Os horários disponíveis estão nos botões abaixo.', done: false, opcoes: {
+          tipo: 'horario', data: '2027-01-04', grupos: [{ periodo: 'manha', itens: [{ rotulo: '09:00', valor: '09:00' }] }],
+        } })}`,
+        'data: {"delta":"","done":true}', '',
+      ].join('\n\n'),
+    }))
+    await page.getByRole('textbox').fill('Quero marcar consulta')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: 'Escolher 09:00' })).toBeVisible()
+    await expect(page.getByText('Os horários disponíveis estão nos botões abaixo.')).toBeVisible()
+    await expect(page.getByText('09:00', { exact: true })).toHaveCount(1)
+  })
+
+  test('recupera OTP_REQUIRED no clique sem chatError técnico', async ({ page }) => {
+    await page.route(`**/chat/${TENANT}`, (route) => route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream', 'x-session-id': 'session-otp' },
+      body: [
+        `data: ${JSON.stringify({ delta: 'Escolha um horário.', done: false, opcoes: {
+          tipo: 'horario', data: '2027-01-04', grupos: [{ periodo: 'manha', itens: [{ rotulo: '09:00', valor: '09:00' }] }],
+        } })}`,
+        'data: {"delta":"","done":true}', '',
+      ].join('\n\n'),
+    }))
+    await page.route(`**/chat/${TENANT}/options/select`, (route) => route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream', 'x-session-id': 'session-otp' },
+      body: 'data: {"delta":"Para continuar, indique o seu número de telemóvel. Depois do código, retomo o horário escolhido.","done":false,"bookingCode":"OTP_REQUIRED"}\n\ndata: {"delta":"","done":true}\n\n',
+    }))
+    await page.getByRole('textbox').fill('Quero marcar consulta')
+    await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: 'Escolher 09:00' }).click()
+    await expect(page.getByText(/retomo o horário escolhido/)).toBeVisible()
+    await expect(page.getByText(/Identity verification is required/)).toHaveCount(0)
+  })
+
+  test('mostra fallback visível após duas falhas sem prometer atendente ao vivo', async ({ page }) => {
+    let attempts = 0
+    await page.route(`**/chat/${TENANT}`, (route) => {
+      attempts += 1
+      const message = attempts >= 2
+        ? 'Não consegui validar esta marcação após duas tentativas. Contacte directamente a clínica.'
+        : 'Não foi possível validar a disponibilidade neste momento. Tente novamente mais tarde.'
+      return route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'text/event-stream', 'x-session-id': 'session-fallback' },
+        body: `data: ${JSON.stringify({ delta: message, done: false, bookingCode: attempts >= 2 ? 'HANDOFF_ESCALATE_AFTER_RETRIES' : 'EXTERNAL_SERVICE_ERROR' })}\n\ndata: {"delta":"","done":true}\n\n`,
+      })
+    })
+    for (const text of ['15:30', '15:30']) {
+      await page.getByRole('textbox').fill(text)
+      await page.keyboard.press('Enter')
+    }
+    await expect(page.getByText(/Contacte directamente a clínica/)).toBeVisible()
+    await expect(page.getByText(/atendente humano|posso encaminhar/i)).toHaveCount(0)
+  })
+
 })
 
 test('página de chat — acesso sem token [smoke]', async ({ page }) => {

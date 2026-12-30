@@ -18,7 +18,11 @@ import { ScheduleOfferModel } from '../src/models/schedule-offer.model'
 import { upsertOperationalCatalog } from '../src/repositories/operational-catalog.repository'
 import * as sessionRepository from '../src/repositories/session.repository'
 import { agendaTool } from '../src/tools/agenda.tool'
-import { decideExternalRetry, resolveBookingContext } from '../src/services/booking-orchestrator.service'
+import {
+  decideExternalRetry,
+  resolveBookingContext,
+  resolveDeterministicCatalogSelection,
+} from '../src/services/booking-orchestrator.service'
 import { createIdempotentProposal } from '../src/services/appointment-proposal.service'
 import { ok } from '../src/core/result'
 import { createApp } from '../src/app'
@@ -157,6 +161,82 @@ beforeEach(async () => {
 })
 
 describe('booking-orchestrator Step 1 — real Express route reproductions', () => {
+  it('resolves numeric unit and service answers against the persisted catalogue, never LLM IDs', () => {
+    const baseJourney = {
+      currentStage: 'otp_verified' as const,
+      startedAt: new Date(),
+      lastUpdatedAt: new Date(),
+      resolvedProfessionalId: 'ana-monteiro',
+      resolvedSpecialtyId: 'general',
+    }
+    const unit = resolveDeterministicCatalogSelection(
+      catalog(),
+      baseJourney,
+      'Escolha a unidade onde pretende ser atendido:',
+      '1',
+    )
+    expect(unit?.patch?.resolvedUnitId).toBe('uc')
+    expect(unit?.patch?.pendingCatalogOptions).toEqual([{ tipo: 'unidade', id: 'uc', name: 'Unidade Central' }])
+
+    const service = resolveDeterministicCatalogSelection(
+      catalog(),
+      { ...baseJourney, resolvedUnitId: 'uc' },
+      'Qual serviço pretende marcar?',
+      '1',
+    )
+    expect(service?.patch?.resolvedServiceId).toBe('first')
+    expect(service?.patch?.resolvedServiceId).not.toBe('llm-invented-id')
+  })
+
+  it('resolves unit "1" and service "1" through the real text route before the LLM', async () => {
+    const sessionId = await seedJourney({ resolvedUnitId: null, resolvedServiceId: null })
+    await SessionModel.updateOne(
+      { sessionId },
+      { $push: { messages: { role: 'assistant', content: 'Escolha a unidade para continuar.', createdAt: new Date() } } },
+    )
+    mockChatCreate.mockResolvedValue(streamText('Contexto recebido.'))
+    await request(app).post(`/chat/${TENANT}`).send({ sessionId, messages: [{ role: 'user', content: '1' }] })
+    let journey = (await SessionModel.findOne({ sessionId }))?.journey
+    expect(journey?.resolvedUnitId).toBe('uc')
+
+    await SessionModel.updateOne(
+      { sessionId },
+      { $push: { messages: { role: 'assistant', content: 'Qual serviço pretende marcar?', createdAt: new Date() } } },
+    )
+    await request(app).post(`/chat/${TENANT}`).send({ sessionId, messages: [{ role: 'user', content: '1' }] })
+    journey = (await SessionModel.findOne({ sessionId }))?.journey
+    expect(journey?.resolvedServiceId).toBe('first')
+    expect(journey?.resolvedServiceId).not.toBe('llm-invented-id')
+  })
+
+  it('defines controlled OTP recovery for an unverified or expired journey', async () => {
+    const { scheduleOptionRequiresOtp } = await import('../src/routes/chat.route')
+    expect(scheduleOptionRequiresOtp(true, null)).toBe(true)
+    expect(scheduleOptionRequiresOtp(true, { isPhoneVerified: false })).toBe(true)
+    expect(scheduleOptionRequiresOtp(true, { isPhoneVerified: true })).toBe(false)
+    expect(scheduleOptionRequiresOtp(false, null)).toBe(false)
+  })
+
+  it('creates a journey and preserves the selected time after a widget reload with no journey', async () => {
+    const sessionId = uuidv4()
+    await SessionModel.create({
+      sessionId,
+      tenantSlug: TENANT,
+      actorKey: `public-legacy:${TENANT}:${sessionId}`,
+      channel: 'web',
+      messages: [],
+      consentGiven: true,
+    })
+    const response = await request(app).post(`/chat/${TENANT}/options/select`).send({
+      sessionId,
+      tipo: 'selecionar_horario',
+      data: '2027-01-04',
+      hora: '15:30',
+    })
+    expect(response.status).toBe(200)
+    expect(response.text).toContain('Depois de confirmar o código')
+    expect((await SessionModel.findOne({ sessionId }))?.journey?.pendingTime).toBe('15:30')
+  })
   it('a) runs the Ana Monteiro route scenario through the proposal boundary', async () => {
     const sessionId = await seedJourney({ resolvedTime: '15:30' })
     const offer = await seedOffer(sessionId)
@@ -252,6 +332,16 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
 
   it('creates exactly one proposal for concurrent identical offer/time requests', async () => {
     const sessionId = await seedJourney()
+    await AppointmentProposalModel.init()
+    const slotIndex = (await AppointmentProposalModel.collection.indexes()).find(
+      (index) => index.name === 'uniq_schedule_offer_time_proposal',
+    )
+    expect(slotIndex?.unique).toBe(true)
+    expect(slotIndex?.partialFilterExpression).toEqual({
+      scheduleOfferTimeKey: { $type: 'string' },
+      active: true,
+      status: { $in: ['pending', 'confirming'] },
+    })
     const input = {
       tenantSlug: TENANT,
       sessionId,

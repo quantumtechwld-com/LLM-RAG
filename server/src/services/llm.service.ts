@@ -471,6 +471,8 @@ async function* chunkGenerator(
   forcedToolArguments?: Record<string, unknown>,
   clientCapabilities?: readonly string[],
   persistedPaymentState?: BookingState['persistedPaymentState'],
+  suppressScheduleNarrative = false,
+  schedulePresentationText?: string,
 ): AsyncGenerator<ChatChunk> {
   const currentBookingState: BookingState = bookingState ?? { attempted: false, confirmed: false }
   if (persistedPaymentState) currentBookingState.persistedPaymentState = persistedPaymentState
@@ -487,6 +489,7 @@ async function* chunkGenerator(
   const accumulator: Record<number, AccumulatedCall> = {}
   const contentParts: string[] = []
   let emittedContentLength = 0
+  let generatedSchedulePresentationText: string | undefined
   let finishReason: string | null = null
   const generationStartedAt = Date.now()
   let firstChunkAt: number | undefined
@@ -501,7 +504,7 @@ async function* chunkGenerator(
     const content = choice.delta.content
     if (content) {
       contentParts.push(content)
-      if (!hasReservationTool) {
+      if (!hasReservationTool && !suppressScheduleNarrative) {
         const fullText = contentParts.join('')
         if (!containsKnownTemplateMarker(fullText)) {
           yield { delta: content, done: false }
@@ -750,6 +753,10 @@ async function* chunkGenerator(
         }
       }
       if (clickableAvailability) {
+        generatedSchedulePresentationText =
+          detectedLanguage === 'en'
+            ? 'The available times for your selected professional, service and unit are shown below. Choose one of the displayed options.'
+            : 'Os horários disponíveis para o profissional, serviço e unidade seleccionados estão apresentados abaixo. Escolha uma das opções.'
         yield {
           delta: '',
           done: false,
@@ -930,7 +937,15 @@ async function* chunkGenerator(
       forcedToolArguments,
       clientCapabilities,
       persistedPaymentState,
+      suppressScheduleNarrative || Boolean(generatedSchedulePresentationText),
+      generatedSchedulePresentationText,
     )
+    return
+  }
+
+  if (suppressScheduleNarrative && schedulePresentationText) {
+    yield { delta: schedulePresentationText, done: false }
+    yield { delta: '', done: true }
     return
   }
 

@@ -56,6 +56,7 @@ import { getPatientProfile } from '@repositories/patient-profile.repository'
 import { extractStandalonePatientName, patientNamesMatch } from '@services/patient-identity.service'
 import {
   bookingOrchestratorEnabled,
+  resolveDeterministicCatalogSelection,
   logBookingOrchestratorResult,
   resolveBookingContext,
   persistBookingScheduleOffer,
@@ -680,6 +681,13 @@ function writeOptionSseResponse(
   res.end()
 }
 
+export function scheduleOptionRequiresOtp(
+  otpEnabled: boolean,
+  journey: { isPhoneVerified?: boolean } | null,
+): boolean {
+  return otpEnabled && (!journey || journey.isPhoneVerified !== true)
+}
+
 async function handleScheduleOptionAction(req: Request, res: Response): Promise<void> {
   const parsed = ScheduleOptionActionSchema.safeParse(req.body)
   const tenant = z.string().min(1).max(100).safeParse(req.params['tenant'])
@@ -725,14 +733,27 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
     return
   }
   let journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
-  const otpSatisfied = !env.OTP_ENABLED || journey?.isPhoneVerified === true
-  if (!journey || !otpSatisfied) {
-    res.status(403).json({
-      error: {
-        code: 'OTP_REQUIRED',
-        message: 'Identity verification is required before selecting a schedule option',
-      },
-    })
+  if (!journey || scheduleOptionRequiresOtp(env.OTP_ENABLED, journey)) {
+    const preservedTime =
+      tipo === 'selecionar_horario' ? normalizeAppointmentTime(parsed.data.hora) : null
+    if (preservedTime?.ok) {
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+        pendingTime: preservedTime.time,
+        pendingTimeDate: data,
+        pendingTimeExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        pendingTimeAttempts: 0,
+        ...(parsed.data.scheduleOfferId ? { scheduleOfferId: parsed.data.scheduleOfferId } : {}),
+      })
+      journey = await getSessionJourney(sessionId, tenantSlug, actorKey)
+    }
+    writeOptionSseResponse(
+      res,
+      sessionId,
+      'Para continuar, indique o seu número de telemóvel com indicativo do país. Depois de confirmar o código, retomo o horário escolhido.',
+      undefined,
+      undefined,
+      'OTP_REQUIRED',
+    )
     return
   }
   const catalog = await getOperationalCatalog(tenantSlug)
@@ -747,7 +768,12 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
         })
       : null
   if (orchestrated) {
-    logBookingOrchestratorResult(tenantSlug, orchestrated)
+    logBookingOrchestratorResult(tenantSlug, orchestrated, {
+      traceId: scheduleOptionTraceId(req),
+      sessionId,
+      bookingOrchestratorEnabled: bookingOrchestratorEnabled(tenantResult.value),
+      ...(parsed.data.scheduleOfferId ? { scheduleOfferId: parsed.data.scheduleOfferId } : {}),
+    })
     if (orchestrated.code === 'CONTEXT_INCOMPLETE') {
       const missing = orchestrated.missing[0]
       const question =
@@ -1502,7 +1528,55 @@ router.post(
     // Resolve explicit professional context independently of the optional catalog-memory flag.
     // This only persists a complete, unambiguous selection; missing service/unit remains a
     // question for the patient and never causes a silent fallback to another professional.
-    const journeyAfterIntent = await getSessionJourney(sessionId, tenantSlug, actorKey)
+    let journeyAfterIntent = await getSessionJourney(sessionId, tenantSlug, actorKey)
+
+    if (bookingOrchestratorEnabled(tenantResult.value) && lastUserTurn && journeyAfterIntent) {
+      const previousAssistantText = [
+        ...chatContext.history,
+        ...chatContext.turnMessages.slice(0, -1),
+      ]
+        .reverse()
+        .find((message) => message.role === 'assistant')?.content
+      const selectionCatalog = await getOperationalCatalog(tenantSlug)
+      const deterministicSelection = selectionCatalog
+        ? resolveDeterministicCatalogSelection(
+            selectionCatalog,
+            journeyAfterIntent,
+            previousAssistantText,
+            lastUserTurn,
+          )
+        : null
+      if (deterministicSelection) {
+        await updateSessionJourney(
+          sessionId,
+          tenantSlug,
+          actorKey,
+          deterministicSelection.patch ?? {},
+        )
+        journeyAfterIntent = await getSessionJourney(sessionId, tenantSlug, actorKey)
+        logger.info(
+          {
+            event: 'booking_orchestrator.catalog_selection',
+            tenantSlug,
+            sessionId,
+            bookingOrchestratorEnabled: true,
+            selectionType: deterministicSelection.kind,
+            optionsCount: deterministicSelection.options.length,
+            resolved: Boolean(
+              deterministicSelection.patch?.pendingUnitId ||
+              deterministicSelection.patch?.pendingServiceId,
+            ),
+            resultCode:
+              deterministicSelection.patch?.pendingUnitId ||
+              deterministicSelection.patch?.pendingServiceId
+                ? 'CATALOG_SELECTION_RESOLVED'
+                : 'CATALOG_SELECTION_UNRESOLVED',
+            reason: 'server_catalog_resolution_before_llm',
+          },
+          'Deterministic booking catalogue selection',
+        )
+      }
+    }
 
     const currentDate = calcularDataFn('hoje', tenantResult.value.timezone).data
     const hasNewDateReference = Boolean(extractDateReference(lastUserTurn))
@@ -1962,7 +2036,11 @@ router.post(
           channel: 'web',
           tenantConfig: tenantResult.value,
         })
-        logBookingOrchestratorResult(tenantSlug, orchestrated)
+        logBookingOrchestratorResult(tenantSlug, orchestrated, {
+          sessionId,
+          bookingOrchestratorEnabled: bookingOrchestratorEnabled(tenantResult.value),
+          ...(timeJourney.scheduleOfferId ? { scheduleOfferId: timeJourney.scheduleOfferId } : {}),
+        })
         if (orchestrated.code === 'CONTEXT_INCOMPLETE') {
           await updateSessionJourney(sessionId, tenantSlug, actorKey, {
             pendingTime: selectedTime,

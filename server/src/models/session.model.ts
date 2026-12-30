@@ -69,6 +69,11 @@ export interface ISessionJourney extends PendingAppointmentTime {
   paymentStateNoticeKey?: string
   scheduleOfferId?: string
   bookingFailureCount?: number
+  pendingCatalogOptions?: Array<{
+    tipo: 'unidade' | 'servico'
+    id: string
+    name: string
+  }>
 }
 
 export interface ISession extends Document {
@@ -135,6 +140,14 @@ const SessionJourneySchema = new Schema<ISessionJourney>(
     paymentStateNoticeKey: { type: String },
     scheduleOfferId: { type: String },
     bookingFailureCount: { type: Number, min: 0, max: 2 },
+    pendingCatalogOptions: [
+      {
+        tipo: { type: String, enum: ['unidade', 'servico'], required: true },
+        id: { type: String, required: true },
+        name: { type: String, required: true },
+        _id: false,
+      },
+    ],
   },
   { _id: false },
 )

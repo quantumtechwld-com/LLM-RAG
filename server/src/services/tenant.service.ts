@@ -12,6 +12,9 @@ const TenantSlugSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
 
 export const TenantConfigSchema = z
   .object({
+    // The flag is intentionally only accepted under agent. Reject a legacy/ambiguous
+    // root-level copy instead of silently stripping it and leaving operators misled.
+    bookingOrchestratorEnabled: z.never().optional(),
     slug: z.string().min(1),
     timezone: z
       .string()
