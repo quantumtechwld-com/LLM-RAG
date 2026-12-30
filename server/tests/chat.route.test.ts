@@ -364,7 +364,34 @@ describe('POST /chat/:tenant/options/select — reservation diagnostics', () => 
         resolvedProfessionalId: 'ricardo-oli',
         resolvedServiceId: 'first-consultation',
       })
-      expect(JSON.stringify(diagnostic)).not.toContain('Paciente Teste')
+      const bookingEvents = infoSpy.mock.calls
+        .map(([payload]) => payload)
+        .filter((payload) =>
+          [
+            'booking_orchestrator.context_result',
+            'booking_orchestrator.availability_result',
+            'booking_orchestrator.catalog_selection',
+            'chat.schedule_option.reserve_result',
+            'chat.schedule_option.reserve_exception',
+            'chat.schedule_option.selected',
+          ].includes((payload as { event?: string }).event ?? ''),
+        )
+      expect(bookingEvents.length).toBeGreaterThan(0)
+      const serializedBookingEvents = JSON.stringify(bookingEvents)
+      const forbiddenKeys = new Set(['name', 'phone', 'telefone', 'otp', 'email', 'body', 'content', 'message', 'err', 'error', 'stack'])
+      for (const event of bookingEvents as Array<Record<string, unknown>>) {
+        expect(Object.keys(event).some((key) => forbiddenKeys.has(key))).toBe(false)
+      }
+      for (const forbidden of [
+        'Paciente Teste',
+        '+351912000000',
+        '123456',
+        'patient@example.com',
+        'Quero marcar uma consulta com o Dr. Ricardo Oli',
+        'Ricardo Leandro',
+      ]) {
+        expect(serializedBookingEvents).not.toContain(forbidden)
+      }
       expect(handlerSpy.mock.calls.map(([call]) => call.function)).toEqual([
         'buscar_disponibilidade',
         'reservar_consulta',
@@ -479,7 +506,9 @@ describe('POST /chat/:tenant/options/select — reservation diagnostics', () => 
         reason: 'reservation_tool_exception',
         exceptionType: 'Error',
       })
+      expect(Object.keys(diagnostic ?? {}).some((key) => ['err', 'error', 'stack', 'message'].includes(key))).toBe(false)
       expect(JSON.stringify(diagnostic)).not.toContain('internal reservation failure')
+      expect(JSON.stringify(diagnostic)).not.toMatch(/Paciente Teste|\+351912000000|123456|patient@example\.com|Quero marcar uma consulta/i)
     } finally {
       handlerSpy.mockRestore()
       errorSpy.mockRestore()
