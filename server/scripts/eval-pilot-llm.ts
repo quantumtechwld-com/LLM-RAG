@@ -1,6 +1,12 @@
 import { config as loadEnv } from 'dotenv'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 loadEnv({ quiet: true })
+// This script is invoked from `server/`, while tenant configs live at the
+// repository root. Set the path before dynamically importing tenant.service,
+// which reads CONFIGS_DIR during module initialization.
+process.env.CONFIGS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../configs')
 
 type PilotCase = {
   id: string
