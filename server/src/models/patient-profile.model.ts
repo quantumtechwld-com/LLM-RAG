@@ -4,6 +4,7 @@ export interface IPatientProfile extends Document {
   telefone: string // normalized digits only (e.g. "351919919919")
   tenantSlug: string
   nome: string
+  birthDate?: string // canonical YYYY-MM-DD
   unidadeHabitual?: string
   totalConsultas: number
   ultimaConsulta?: string // YYYY-MM-DD
@@ -17,6 +18,7 @@ const PatientProfileSchema = new Schema<IPatientProfile>(
     telefone: { type: String, required: true },
     tenantSlug: { type: String, required: true, index: true },
     nome: { type: String, required: true },
+    birthDate: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
     unidadeHabitual: { type: String },
     totalConsultas: { type: Number, default: 0 },
     ultimaConsulta: { type: String },

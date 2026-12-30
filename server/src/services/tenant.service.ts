@@ -79,12 +79,24 @@ export const TenantConfigSchema = z
               .max(24 * 60)
               .optional(),
             fallbackPhone: z.string().optional(),
+            fallbackContact: z.string().max(320).optional(),
             waitingMessage: z.string().max(1000).optional(),
             outsideHoursMessage: z.string().max(1000).optional(),
             closedMessage: z.string().max(1000).optional(),
             emailEnv: z
               .string()
               .regex(/^[A-Z][A-Z0-9_]*$/)
+              .optional(),
+            emailAlertsEnabled: z.boolean().optional(),
+            humanActiveMinutes: z
+              .number()
+              .int()
+              .positive()
+              .max(24 * 60)
+              .optional(),
+            holidays: z
+              .array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/))
+              .max(100)
               .optional(),
             businessHours: z
               .record(

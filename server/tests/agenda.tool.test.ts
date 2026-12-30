@@ -190,6 +190,7 @@ function call(
   args: Record<string, unknown> = {},
   sessionId?: string,
   tenantConfig?: ToolCall['tenantConfig'],
+  channel: ToolCall['channel'] = 'web',
 ): ToolCall {
   const resolvedSessionId =
     sessionId ?? (['reservar_consulta', 'confirmar_proposta_consulta', 'invalidar_proposta_consulta'].includes(fn) ? SESSION : undefined)
@@ -204,7 +205,7 @@ function call(
     tenantSlug: TENANT,
     ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
     actorKey: 'actor-test',
-    channel: 'web',
+    channel,
     ...(fn === 'confirmar_proposta_consulta'
       ? {
           userTurnText: typeof args['confirmacao'] === 'string' ? args['confirmacao'] : '',
@@ -1870,6 +1871,82 @@ describe('consultar_minhas_consultas', () => {
     ) as { total: number; consultas: { id: string; estado: string }[] }
     expect(result.total).toBe(1)
     expect(result.consultas[0]?.estado).toBe('Agendada')
+  })
+
+  it('exige data de nascimento no WhatsApp para consultar marcações existentes', async () => {
+    mockGetPatientProfile.mockResolvedValueOnce({
+      nome: 'Ricardo Leandro',
+      totalConsultas: 1,
+      birthDate: '1980-02-01',
+    })
+
+    const result = await agendaTool.handler(
+      call(
+        'consultar_minhas_consultas',
+        { paciente: 'Ricardo Leandro', telefone: '+351919919919' },
+        SESSION,
+        undefined,
+        'whatsapp',
+      ),
+    ) as { error: string }
+
+    expect(result.error).toBe('BIRTH_DATE_REQUIRED')
+    expect(mockGetAppointmentsByPhone).not.toHaveBeenCalled()
+  })
+
+  it('valida a data de nascimento no servidor e aceita a data normalizada', async () => {
+    mockGetPatientProfile.mockResolvedValueOnce({
+      nome: 'Ricardo Leandro',
+      totalConsultas: 1,
+      birthDate: '1980-02-01',
+    })
+    mockGetAppointmentsByPhone.mockResolvedValueOnce([])
+
+    const result = await agendaTool.handler(
+      call(
+        'consultar_minhas_consultas',
+        { paciente: 'Ricardo Leandro', telefone: '+351919919919', dataNascimento: '01/02/1980' },
+        SESSION,
+        undefined,
+        'whatsapp',
+      ),
+    ) as { novo_paciente?: boolean }
+
+    expect(result.novo_paciente).toBe(true)
+    expect(mockUpdateSessionJourney).toHaveBeenCalledWith(
+      SESSION,
+      TENANT,
+      undefined,
+      expect.objectContaining({ birthDate: '1980-02-01', birthDateAttempts: 0 }),
+    )
+  })
+
+  it('bloqueia após três datas de nascimento incorretas sem consultar marcações', async () => {
+    mockGetPatientProfile.mockResolvedValueOnce({
+      nome: 'Ricardo Leandro',
+      totalConsultas: 1,
+      birthDate: '1980-02-01',
+    })
+    mockGetSessionJourney.mockResolvedValueOnce({ birthDateAttempts: 2 })
+
+    const result = await agendaTool.handler(
+      call(
+        'consultar_minhas_consultas',
+        { paciente: 'Ricardo Leandro', telefone: '+351919919919', dataNascimento: '02/02/1980' },
+        SESSION,
+        undefined,
+        'whatsapp',
+      ),
+    ) as { error: string }
+
+    expect(result.error).toBe('BIRTH_DATE_BLOCKED')
+    expect(mockGetAppointmentsByPhone).not.toHaveBeenCalled()
+    expect(mockUpdateSessionJourney).toHaveBeenCalledWith(
+      SESSION,
+      TENANT,
+      undefined,
+      { birthDateAttempts: 3 },
+    )
   })
 
   it('includes perfil when patient profile exists', async () => {

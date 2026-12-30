@@ -100,6 +100,81 @@ function normalizePhone(telefone: string): string {
   return telefone.replace(/\D/g, '')
 }
 
+function normalizeBirthDate(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const match =
+    value.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/) ??
+    value.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!match) return null
+  const [, a, b, c] = match
+  const iso = match[0].includes('/') ? `${c}-${b}-${a}` : `${a}-${b}-${c}`
+  const date = new Date(`${iso}T00:00:00Z`)
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso ? null : iso
+}
+
+async function ensureWhatsAppBirthDate(
+  call: ToolCall,
+  telefone: string,
+  provided: unknown,
+): Promise<Record<string, string> | null> {
+  if (call.channel !== 'whatsapp') return null
+  const birthDate = normalizeBirthDate(provided)
+  const journey = call.sessionId
+    ? await getSessionJourney(call.sessionId, call.tenantSlug, call.actorKey)
+    : null
+  const recentlyVerified = Boolean(
+    journey?.birthDateVerifiedAt &&
+    journey.birthDateVerifiedAt.getTime() + 30 * 60_000 > Date.now(),
+  )
+  if (recentlyVerified) return null
+  if ((journey?.birthDateAttempts ?? 0) >= 3) {
+    return {
+      error: 'BIRTH_DATE_BLOCKED',
+      mensagem:
+        'Não foi possível validar os dados. Contacte a receção através do contacto da clínica.',
+    }
+  }
+  const profile = await getPatientProfile(normalizePhone(telefone), call.tenantSlug)
+  if (!birthDate) {
+    return {
+      error: 'BIRTH_DATE_REQUIRED',
+      mensagem:
+        'Para proteger as suas marcações, indique a sua data de nascimento no formato DD/MM/AAAA.',
+    }
+  }
+  if (!profile?.birthDate) {
+    return {
+      error: 'BIRTH_DATE_UNAVAILABLE',
+      mensagem:
+        'Não foi possível validar a data de nascimento. Contacte a clínica para uma verificação segura.',
+    }
+  }
+  if (profile.birthDate !== birthDate) {
+    const attempts = (journey?.birthDateAttempts ?? 0) + 1
+    if (call.sessionId) await persistJourneyState(call, { birthDateAttempts: attempts })
+    if (attempts >= 3) {
+      return {
+        error: 'BIRTH_DATE_BLOCKED',
+        mensagem:
+          'Não foi possível validar os dados. Contacte a receção através do contacto da clínica.',
+      }
+    }
+    return {
+      error: 'BIRTH_DATE_INVALID',
+      mensagem:
+        'Não foi possível validar a data de nascimento. Contacte a clínica para uma verificação segura.',
+    }
+  }
+  if (call.sessionId) {
+    await persistJourneyState(call, {
+      birthDate,
+      birthDateVerifiedAt: new Date(),
+      birthDateAttempts: 0,
+    })
+  }
+  return null
+}
+
 async function persistJourneyState(
   call: ToolCall,
   input: {
@@ -107,6 +182,9 @@ async function persistJourneyState(
     normalizedPhone?: string
     patientName?: string
     pendingPatientName?: string | null
+    birthDate?: string | null
+    birthDateVerifiedAt?: Date | null
+    birthDateAttempts?: number | null
     isPhoneVerified?: boolean
     specialty?: string
     otpSentAt?: Date
@@ -2001,6 +2079,8 @@ async function handleCancelarConsulta(
   const data = typeof args['data'] === 'string' ? args['data'] : null
   const hora = typeof args['hora'] === 'string' ? args['hora'] : null
   const telefoneArg = typeof args['telefone'] === 'string' ? args['telefone'] : undefined
+  const birthDateArg =
+    typeof args['dataNascimento'] === 'string' ? args['dataNascimento'] : undefined
 
   if (!consultaId && !(paciente && data && hora)) {
     return { error: 'Forneça consultaId OU (paciente + data + hora) para cancelar' }
@@ -2009,6 +2089,8 @@ async function handleCancelarConsulta(
   // SEC-AUD-001: mesmo gate OTP que reservar_consulta — telefone verificado aplicado como filtro atómico.
   const otpGate = await ensureOtpGateForReservation(call, telefoneArg)
   if ('error' in otpGate) return otpGate
+  const birthDateGate = await ensureWhatsAppBirthDate(call, otpGate.telefone ?? '', birthDateArg)
+  if (birthDateGate) return birthDateGate
 
   // STEP 1: lookup status BEFORE any write — avoids cancel-then-revert anti-pattern
   let preStatus: { id: string; status: string } | null = null
@@ -2227,6 +2309,8 @@ async function handleConsultarMinhasConsultas(
   const tenantSlug = call.tenantSlug
   const paciente = typeof args['paciente'] === 'string' ? args['paciente'] : null
   const telefone = typeof args['telefone'] === 'string' ? args['telefone'] : null
+  const birthDateArg =
+    typeof args['dataNascimento'] === 'string' ? args['dataNascimento'] : undefined
 
   if (!paciente || !telefone) {
     return { error: 'Parâmetros obrigatórios: paciente e telefone' }
@@ -2247,6 +2331,9 @@ async function handleConsultarMinhasConsultas(
         'Verificação de identidade necessária. Use a ferramenta enviar_otp com o número de telefone do utente antes de prosseguir.',
     }
   }
+
+  const birthDateGate = await ensureWhatsAppBirthDate(call, canonicalTelefone, birthDateArg)
+  if (birthDateGate) return birthDateGate
 
   await persistJourneyState(call, { patientName: paciente })
 
@@ -3323,6 +3410,11 @@ export const agendaTool: ToolContract = {
             type: 'string',
             description: 'Hora no formato HH:MM (obrigatório se não tiveres consultaId)',
           },
+          dataNascimento: {
+            type: 'string',
+            description:
+              'Data de nascimento DD/MM/AAAA, obrigatória no WhatsApp para consultas existentes',
+          },
           telefone: {
             type: 'string',
             description:
@@ -3506,6 +3598,11 @@ export const agendaTool: ToolContract = {
           telefone: {
             type: 'string',
             description: 'Número de WhatsApp fornecido pelo paciente (com ou sem indicativo)',
+          },
+          dataNascimento: {
+            type: 'string',
+            description:
+              'Data de nascimento DD/MM/AAAA, obrigatória no WhatsApp para consultas existentes',
           },
         },
         required: ['paciente', 'telefone'],

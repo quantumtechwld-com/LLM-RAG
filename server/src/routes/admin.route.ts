@@ -1107,7 +1107,7 @@ router.post(
     }
     const tenantResult = await getTenant(tenant)
     const slaMinutes = tenantResult.ok
-      ? (tenantResult.value.agent?.humanHandoff?.slaMinutes ?? 8 * 60)
+      ? (tenantResult.value.agent?.humanHandoff?.humanActiveMinutes ?? 8 * 60)
       : 8 * 60
     const updated = await setWhatsAppHandoff(
       sessionId,
@@ -1204,14 +1204,12 @@ router.post(
     const sessionId = req.params['sessionId'] ?? ''
     const body = HumanMessageSchema.safeParse(req.body)
     if (!body.success) {
-      res
-        .status(400)
-        .json({
-          error: {
-            code: 'BAD_REQUEST',
-            message: body.error.issues[0]?.message ?? 'Mensagem inválida.',
-          },
-        })
+      res.status(400).json({
+        error: {
+          code: 'BAD_REQUEST',
+          message: body.error.issues[0]?.message ?? 'Mensagem inválida.',
+        },
+      })
       return
     }
     const conversation = await getWhatsAppConversation(sessionId, tenant)
@@ -1239,15 +1237,13 @@ router.post(
           ? new Date(lastPatientMessage.createdAt).getTime()
           : NaN
     if (!Number.isFinite(lastPatientAt) || Date.now() - lastPatientAt > 24 * 60 * 60 * 1000) {
-      res
-        .status(409)
-        .json({
-          error: {
-            code: 'WHATSAPP_24H_WINDOW_CLOSED',
-            message:
-              'A janela de atendimento WhatsApp expirou; não é possível enviar mensagem livre.',
-          },
-        })
+      res.status(409).json({
+        error: {
+          code: 'WHATSAPP_24H_WINDOW_CLOSED',
+          message:
+            'A janela de atendimento WhatsApp expirou; não é possível enviar mensagem livre.',
+        },
+      })
       return
     }
     const to = conversation.actorKey.replace(/^whatsapp:/, '')
@@ -1265,29 +1261,23 @@ router.post(
     })
     if (!reservation.reserved) {
       if (reservation.existing?.deliveryStatus === 'sent') {
-        res
-          .status(200)
-          .json({
-            delivered: true,
-            duplicate: true,
-            messageSids: reservation.existing.messageSid ? [reservation.existing.messageSid] : [],
-          })
+        res.status(200).json({
+          delivered: true,
+          duplicate: true,
+          messageSids: reservation.existing.messageSid ? [reservation.existing.messageSid] : [],
+        })
       } else if (reservation.existing?.deliveryStatus === 'pending') {
-        res
-          .status(409)
-          .json({
-            error: { code: 'MESSAGE_IN_PROGRESS', message: 'Esta mensagem já está a ser enviada.' },
-          })
+        res.status(409).json({
+          error: { code: 'MESSAGE_IN_PROGRESS', message: 'Esta mensagem já está a ser enviada.' },
+        })
       } else {
-        res
-          .status(502)
-          .json({
-            error: {
-              code: 'WHATSAPP_SEND_FAILED',
-              message:
-                'Esta mensagem falhou anteriormente; reveja o painel antes de tentar novamente.',
-            },
-          })
+        res.status(502).json({
+          error: {
+            code: 'WHATSAPP_SEND_FAILED',
+            message:
+              'Esta mensagem falhou anteriormente; reveja o painel antes de tentar novamente.',
+          },
+        })
       }
       return
     }
@@ -1309,14 +1299,12 @@ router.post(
         actor,
         details: { code: 'WHATSAPP_SEND_FAILED' },
       })
-      res
-        .status(502)
-        .json({
-          error: {
-            code: 'WHATSAPP_SEND_FAILED',
-            message: error instanceof Error ? error.message : 'Falha ao enviar mensagem WhatsApp.',
-          },
-        })
+      res.status(502).json({
+        error: {
+          code: 'WHATSAPP_SEND_FAILED',
+          message: error instanceof Error ? error.message : 'Falha ao enviar mensagem WhatsApp.',
+        },
+      })
       return
     }
     await finishWhatsAppHumanMessage({

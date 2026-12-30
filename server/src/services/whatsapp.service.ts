@@ -23,6 +23,7 @@ import {
 } from '@repositories/session.repository'
 import { toE164 } from '@services/otp.service'
 import { extractPatientNameFromOtpTurn } from '@services/patient-identity.service'
+import { savePatientBirthDate } from '@repositories/patient-profile.repository'
 import { transcribeWhatsAppAudio } from '@services/whatsapp-audio.service'
 import type { WhatsAppInboundMedia } from '@services/whatsapp-audio.service'
 import {
@@ -75,6 +76,15 @@ function isWhatsAppConsentAcceptance(text: string): boolean {
     .replace(/[.!]+$/u, '')
     .trim()
   return normalized === WHATSAPP_CONSENT_ACCEPTANCE
+}
+
+function extractBirthDate(text: string): string | null {
+  const match =
+    text.match(/\b(\d{2})\/(\d{2})\/(\d{4})\b/) ?? text.match(/\b(\d{4})-(\d{2})-(\d{2})\b/)
+  if (!match) return null
+  const iso = match[0].includes('/') ? `${match[3]}-${match[2]}-${match[1]}` : match[0]
+  const date = new Date(`${iso}T00:00:00.000Z`)
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso ? null : iso
 }
 async function collectResponse(gen: AsyncGenerator<ChatChunk>): Promise<string> {
   let result = ''
@@ -234,10 +244,23 @@ export async function processWhatsAppMessage(
     const schedulingCatalog = await getOperationalCatalog(tenantSlug)
     const journeyAtTurnStart = await getSessionJourney(sessionId, tenantSlug, actorKey)
     const nameFromTurn = extractPatientNameFromOtpTurn(body)
+    const birthDateFromTurn = extractBirthDate(body)
     if (nameFromTurn) {
       if (!journeyAtTurnStart?.patientName) {
         await updateSessionJourney(sessionId, tenantSlug, actorKey, {
           patientName: nameFromTurn,
+        })
+      }
+    }
+    if (birthDateFromTurn) {
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, { birthDate: birthDateFromTurn })
+      const identityName = nameFromTurn ?? journeyAtTurnStart?.patientName
+      if (identityName) {
+        await savePatientBirthDate({
+          telefone: normalizedPhone,
+          tenantSlug,
+          nome: identityName,
+          birthDate: birthDateFromTurn,
         })
       }
     }

@@ -3,6 +3,7 @@ import { paginationSkip, type PaginationParams } from '@core/pagination'
 
 export interface PatientProfileSummary {
   nome: string
+  birthDate?: string
   unidadeHabitual?: string
   totalConsultas: number
   ultimaConsulta?: string
@@ -14,6 +15,7 @@ export interface UpsertProfileData {
   tenantSlug: string
   nome: string
   unidade?: string
+  birthDate?: string
 }
 
 /** Normalize a phone to digits only for consistent keying */
@@ -35,6 +37,7 @@ export async function getPatientProfile(
   return {
     nome: doc.nome,
     totalConsultas: doc.totalConsultas,
+    ...(doc.birthDate ? { birthDate: doc.birthDate } : {}),
     ...(doc.unidadeHabitual ? { unidadeHabitual: doc.unidadeHabitual } : {}),
     ...(doc.ultimaConsulta ? { ultimaConsulta: doc.ultimaConsulta } : {}),
     ...(doc.ultimaUnidade ? { ultimaUnidade: doc.ultimaUnidade } : {}),
@@ -52,6 +55,7 @@ export async function upsertPatientProfile(data: UpsertProfileData): Promise<voi
     setFields['unidadeHabitual'] = data.unidade
     setFields['ultimaUnidade'] = data.unidade
   }
+  if (data.birthDate) setFields['birthDate'] = data.birthDate
 
   const update: Record<string, unknown> = {
     $set: setFields,
@@ -65,6 +69,24 @@ export async function upsertPatientProfile(data: UpsertProfileData): Promise<voi
   await PatientProfileModel.findOneAndUpdate(
     { telefone: normalized, tenantSlug: data.tenantSlug },
     update,
+    { upsert: true, new: true },
+  ).exec()
+}
+
+/** Persists identity data without incrementing consultation counters. */
+export async function savePatientBirthDate(data: {
+  telefone: string
+  tenantSlug: string
+  nome: string
+  birthDate: string
+}): Promise<void> {
+  const normalized = normalizePhone(data.telefone)
+  await PatientProfileModel.findOneAndUpdate(
+    { telefone: normalized, tenantSlug: data.tenantSlug },
+    {
+      $set: { birthDate: data.birthDate },
+      $setOnInsert: { nome: data.nome, totalConsultas: 0 },
+    },
     { upsert: true, new: true },
   ).exec()
 }

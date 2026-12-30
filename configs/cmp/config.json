@@ -62,7 +62,24 @@
         "name": "escalation",
         "description": "pedido explícito de falar com um humano, emergência médica, questão completamente fora do âmbito da clínica (política, desporto, entretenimento, tecnologia, notícias, etc.)"
       }
-    ]
+    ],
+    "humanHandoff": {
+      "enabled": true,
+      "fallbackContact": "contacto@clinica.pt",
+      "emailAlertsEnabled": false,
+      "slaMinutes": 10,
+      "humanActiveMinutes": 30,
+      "businessHours": {
+        "1": { "open": "09:00", "close": "18:00" },
+        "2": { "open": "09:00", "close": "18:00" },
+        "3": { "open": "09:00", "close": "18:00" },
+        "4": { "open": "09:00", "close": "18:00" },
+        "5": { "open": "09:00", "close": "18:00" }
+      },
+      "holidays": [],
+      "emergencyNumber": "112",
+      "emergencyMessage": "Se está perante uma emergência, ligue imediatamente para 112. Não posso substituir os serviços de emergência."
+    }
   },
   "phoneCountryCode": "351",
   "publicChat": true,

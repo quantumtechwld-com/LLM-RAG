@@ -115,10 +115,14 @@ export interface TenantHumanHandoffConfig {
   enabled?: boolean
   slaMinutes?: number
   fallbackPhone?: string
+  fallbackContact?: string
   waitingMessage?: string
   outsideHoursMessage?: string
   closedMessage?: string
   emailEnv?: string
+  emailAlertsEnabled?: boolean
+  humanActiveMinutes?: number
+  holidays?: string[]
   businessHours?: Record<string, TenantHumanHandoffHours>
   emergencyNumber?: string
   emergencyMessage?: string

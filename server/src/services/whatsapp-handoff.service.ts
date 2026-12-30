@@ -45,6 +45,8 @@ export function isTenantWithinHumanHours(config: TenantConfig, now = new Date())
   const hours = config.agent?.humanHandoff?.businessHours
   if (!hours || Object.keys(hours).length === 0) return true
   if (!config.timezone) return false
+  const localDate = new Intl.DateTimeFormat('en-CA', { timeZone: config.timezone }).format(now)
+  if (config.agent?.humanHandoff?.holidays?.includes(localDate)) return false
   const local = localWeekdayAndMinutes(now, config.timezone)
   const window = hours[local.weekday]
   if (!window) return false
@@ -60,9 +62,8 @@ export function humanHandoffMessage(config: TenantConfig, now = new Date()): str
   const handoff = config.agent?.humanHandoff
   if (!isTenantWithinHumanHours(config, now)) {
     const message = handoff?.outsideHoursMessage ?? DEFAULT_OUTSIDE_HOURS
-    return handoff?.fallbackPhone
-      ? `${message} Se for urgente, contacte ${handoff.fallbackPhone}.`
-      : message
+    const fallback = handoff?.fallbackContact ?? handoff?.fallbackPhone
+    return fallback ? `${message} Se for urgente, contacte ${fallback}.` : message
   }
   return handoff?.waitingMessage ?? DEFAULT_WAITING
 }

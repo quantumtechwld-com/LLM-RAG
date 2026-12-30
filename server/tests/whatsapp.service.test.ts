@@ -25,6 +25,7 @@ const mockReserveWhatsAppHumanMessage = vi.hoisted(() => vi.fn().mockResolvedVal
 const mockPrepareExistingWhatsAppBotMessage = vi.hoisted(() => vi.fn().mockResolvedValue(false))
 const mockGetWhatsAppBotMessageByClientMessageId = vi.hoisted(() => vi.fn().mockResolvedValue(null))
 const mockGetOperationalCatalog = vi.hoisted(() => vi.fn().mockResolvedValue(null))
+const mockSavePatientBirthDate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockMarkInboundPrepared = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockMarkInboundRetry = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
 const mockMarkInboundTerminal = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
@@ -54,6 +55,9 @@ vi.mock('../src/repositories/session.repository', () => ({
 }))
 vi.mock('../src/repositories/operational-catalog.repository', () => ({
   getOperationalCatalog: mockGetOperationalCatalog,
+}))
+vi.mock('../src/repositories/patient-profile.repository', () => ({
+  savePatientBirthDate: mockSavePatientBirthDate,
 }))
 const mockEnv = vi.hoisted(() => ({
   WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED: true,
@@ -371,6 +375,32 @@ describe('processWhatsAppMessage', () => {
       { patientName: 'Ricardo Leandro' },
     )
     expect(mockMessagesCreate).not.toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringMatching(/telefone|código|codigo/i) }))
+  })
+
+  it('persiste a data de nascimento normalizada sem incrementar consultas', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    mockGetSessionJourney.mockResolvedValue({ currentStage: 'started', patientName: 'Ricardo Leandro' })
+    mockStreamChat.mockResolvedValue({ ok: true, value: makeGenerator(['Posso ajudar.']) })
+
+    await processWhatsAppMessage(
+      'demo',
+      'whatsapp:+351912000001',
+      '01/02/1980',
+      'MM-BIRTH-DATE-1',
+    )
+
+    expect(mockUpdateSessionJourney).toHaveBeenCalledWith(
+      'whatsapp:demo:351912000001',
+      'demo',
+      'whatsapp:+351912000001',
+      { birthDate: '1980-02-01' },
+    )
+    expect(mockSavePatientBirthDate).toHaveBeenCalledWith({
+      telefone: '+351912000001',
+      tenantSlug: 'demo',
+      nome: 'Ricardo Leandro',
+      birthDate: '1980-02-01',
+    })
   })
 
   it('limpa contexto de agenda obsoleto no fluxo WhatsApp ao escolher novo profissional', async () => {

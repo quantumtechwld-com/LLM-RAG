@@ -160,7 +160,7 @@ export async function routeMessage(
   const explicitHumanRequest =
     classification.intent === escalationIntent && classification.confidence >= threshold
   const lowConfidence = classification.confidence < threshold
-  if (channel === 'whatsapp' && sessionId && agentConfig?.humanHandoff?.enabled !== false) {
+  if (channel === 'whatsapp' && sessionId && agentConfig?.humanHandoff?.enabled === true) {
     if (explicitHumanRequest) {
       const transition = await requestWhatsAppHumanHandoff(
         sessionId,
@@ -172,12 +172,13 @@ export async function routeMessage(
       )
       if (transition.transitioned) {
         const shouldNotify = await claimWhatsAppHandoffNotification(sessionId, config.slug)
-        const emailSent = shouldNotify
-          ? await notifyHumanHandoffByEmail(config, {
-              sessionId,
-              reason: classification.reasoning || 'pedido_explicito',
-            })
-          : false
+        const emailSent =
+          shouldNotify && agentConfig?.humanHandoff?.emailAlertsEnabled !== false
+            ? await notifyHumanHandoffByEmail(config, {
+                sessionId,
+                reason: classification.reasoning || 'pedido_explicito',
+              })
+            : false
         try {
           await AuditLogModel.create({
             tenant: config.slug,
@@ -211,9 +212,10 @@ export async function routeMessage(
       }
     } else if (lowConfidence) {
       const shouldNotify = await claimWhatsAppLowConfidenceAlert(sessionId, config.slug)
-      const emailSent = shouldNotify
-        ? await notifyHumanHandoffByEmail(config, { sessionId, reason: 'low_confidence' })
-        : false
+      const emailSent =
+        shouldNotify && agentConfig?.humanHandoff?.emailAlertsEnabled !== false
+          ? await notifyHumanHandoffByEmail(config, { sessionId, reason: 'low_confidence' })
+          : false
       logger.info(
         { event: 'whatsapp.handoff.low_confidence', tenantSlug: config.slug, sessionId, emailSent },
         'Low confidence signalled without silencing bot',

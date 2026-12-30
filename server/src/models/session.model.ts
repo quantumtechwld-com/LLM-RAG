@@ -34,6 +34,9 @@ export interface ISessionJourney extends PendingAppointmentTime {
   normalizedPhone?: string
   patientName?: string
   pendingPatientName?: string
+  birthDate?: string
+  birthDateVerifiedAt?: Date
+  birthDateAttempts?: number
   isPhoneVerified?: boolean
   specialty?: string
   startedAt: Date
@@ -98,6 +101,9 @@ const SessionJourneySchema = new Schema<ISessionJourney>(
     normalizedPhone: { type: String },
     patientName: { type: String },
     pendingPatientName: { type: String },
+    birthDate: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
+    birthDateVerifiedAt: { type: Date },
+    birthDateAttempts: { type: Number, min: 0, max: 3 },
     isPhoneVerified: { type: Boolean },
     specialty: { type: String },
     startedAt: { type: Date, required: true },

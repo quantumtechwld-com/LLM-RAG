@@ -1,8 +1,10 @@
 # ADR-015 — Atendimento humano operacional
 
 **Estado:** Etapas 0, 1/1b e 2/2b publicadas; Lote 1 (`06c6e17`), Lote A
-(`5eeaedc`) e Lote B estão concluídos localmente. O Lote B ainda aguarda
-homologação e publicação; o ADR não autoriza, por si só, push ou deploy.
+(`5eeaedc`) e Lote B (`1f915a6`) concluídos localmente. O Lote C está
+configurado localmente para homologação, mas a bateria com LLM real e o Lote D
+(publicação/homologação final) continuam pendentes. O ADR não autoriza, por si
+só, push ou deploy.
 
 Este documento registra o contrato operacional do WhatsApp. Web Chat e Widget
 permanecem fora das transições de atendimento humano deste ADR.
@@ -75,6 +77,15 @@ O escalonamento legado do Web Chat continua dependente de
 - **Lote B:** adiciona emergência determinística antes do LLM, proteção contra
   envio do bot após takeover humano, fronteira de entrega também para os
   caminhos WhatsApp antecipados e validação de contexto de serviço no WhatsApp.
+- **Lote C (configuração local):** explicita a política de handoff da cmp
+  (fallback institucional, horário IANA Europe/Lisbon, feriados, SLA,
+  encerramento, emergência 112 e alertas por email desativados), mantém o
+  atendimento humano explicitamente ativado no tenant de homologação e
+  protege consultas existentes no WhatsApp com data de nascimento normalizada
+  (`YYYY-MM-DD`), validade de 30 minutos e máximo de três tentativas. A
+  bateria versionada de 40 casos está registrada em
+  `docs/adr-015-lote-c-baseline.md`; a execução com LLM real permanece
+  **NÃO EXECUTADA** até a homologação autorizada.
 
 O escopo congelado do piloto não inclui presença/heartbeat/capacidade, coleção
 separada de tickets, templates pagos fora da janela de 24 horas, handoff no Web

@@ -107,6 +107,9 @@ export interface SessionJourneyState {
   normalizedPhone?: string
   patientName?: string
   pendingPatientName?: string
+  birthDate?: string
+  birthDateVerifiedAt?: Date
+  birthDateAttempts?: number
   isPhoneVerified?: boolean
   specialty?: string
   startedAt: Date
@@ -141,6 +144,9 @@ export interface UpdateSessionJourneyInput {
   normalizedPhone?: string
   patientName?: string
   pendingPatientName?: string | null
+  birthDate?: string | null
+  birthDateVerifiedAt?: Date | null
+  birthDateAttempts?: number | null
   isPhoneVerified?: boolean
   specialty?: string
   otpSentAt?: Date
@@ -176,6 +182,11 @@ function toJourneyState(journey?: ISessionJourney | null): SessionJourneyState |
     ...(journey.normalizedPhone ? { normalizedPhone: journey.normalizedPhone } : {}),
     ...(journey.patientName ? { patientName: journey.patientName } : {}),
     ...(journey.pendingPatientName ? { pendingPatientName: journey.pendingPatientName } : {}),
+    ...(journey.birthDate ? { birthDate: journey.birthDate } : {}),
+    ...(journey.birthDateVerifiedAt ? { birthDateVerifiedAt: journey.birthDateVerifiedAt } : {}),
+    ...(journey.birthDateAttempts !== undefined
+      ? { birthDateAttempts: journey.birthDateAttempts }
+      : {}),
     ...(journey.isPhoneVerified !== undefined ? { isPhoneVerified: journey.isPhoneVerified } : {}),
     ...(journey.specialty ? { specialty: journey.specialty } : {}),
     startedAt: journey.startedAt,
@@ -323,6 +334,13 @@ export async function updateSessionJourney(
   if (input.pendingPatientName !== undefined && input.pendingPatientName !== null) {
     updatePayload['journey.pendingPatientName'] = input.pendingPatientName.trim()
   }
+  if (input.birthDate !== undefined) {
+    updatePayload['journey.birthDate'] = input.birthDate === null ? null : input.birthDate.trim()
+  }
+  if (input.birthDateVerifiedAt !== undefined)
+    updatePayload['journey.birthDateVerifiedAt'] = input.birthDateVerifiedAt
+  if (input.birthDateAttempts !== undefined)
+    updatePayload['journey.birthDateAttempts'] = input.birthDateAttempts
   if (input.isPhoneVerified !== undefined) {
     updatePayload['journey.isPhoneVerified'] = input.isPhoneVerified
   }
