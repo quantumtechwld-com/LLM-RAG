@@ -32,10 +32,19 @@ export class CalendarAvailabilityError extends Error {
       | 'CALENDAR_RECONNECTION_REQUIRED'
       | 'CALENDAR_UNAVAILABLE'
       | 'SLOT_UNAVAILABLE',
+    public readonly technicalReason?: string,
   ) {
     super(message)
     this.name = 'CalendarAvailabilityError'
   }
+}
+
+function classifyAvailabilityError(error: unknown): string {
+  const text = String((error as { message?: unknown })?.message ?? '')
+  if (/invalid_grant/i.test(text)) return 'invalid_grant'
+  if (/timeout|abort|timedout|etimedout/i.test(text)) return 'timeout'
+  if (/econnreset|socket|network|fetch failed/i.test(text)) return 'timeout'
+  return 'calendar_unavailable'
 }
 
 export interface BusyInterval {
@@ -94,9 +103,18 @@ async function queryGoogleFreeBusy(
     signal: AbortSignal.timeout(FREEBUSY_TIMEOUT_MS),
   })
   if (!response.ok) {
+    const reasonCode =
+      response.status === 401 || response.status === 403
+        ? `http_${response.status}`
+        : response.status === 429
+          ? 'http_429'
+          : response.status >= 500
+            ? 'http_5xx'
+            : 'http_error'
     throw new CalendarAvailabilityError(
       'Google Calendar está temporariamente indisponível.',
       'CALENDAR_UNAVAILABLE',
+      reasonCode,
     )
   }
   const parsed = FreeBusyResponseSchema.safeParse(await response.json())
@@ -104,6 +122,7 @@ async function queryGoogleFreeBusy(
     throw new CalendarAvailabilityError(
       'Google Calendar devolveu uma resposta inválida.',
       'CALENDAR_UNAVAILABLE',
+      'invalid_response',
     )
   }
   const calendar = parsed.data.calendars['primary']
@@ -111,6 +130,7 @@ async function queryGoogleFreeBusy(
     throw new CalendarAvailabilityError(
       'Google Calendar não devolveu a disponibilidade do profissional.',
       'CALENDAR_UNAVAILABLE',
+      'google_calendar_error',
     )
   }
   return calendar.busy.map((interval) => ({
@@ -158,6 +178,7 @@ export async function getBusyIntervalsForDate(input: {
     throw new CalendarAvailabilityError(
       'Google Calendar está temporariamente indisponível.',
       'CALENDAR_UNAVAILABLE',
+      classifyAvailabilityError(error),
     )
   }
 }

@@ -828,6 +828,15 @@ async function handleBuscarDisponibilidade(
     })
   } catch (error) {
     if (error instanceof CalendarAvailabilityError) {
+      logger.warn(
+        {
+          event: 'calendar.availability_failed',
+          tenantSlug,
+          professionalId,
+          reasonCode: error.technicalReason ?? error.code,
+        },
+        'Google Calendar availability failed',
+      )
       return {
         mensagem:
           error.code === 'MISSING_FREEBUSY_SCOPE' || error.code === 'CALENDAR_RECONNECTION_REQUIRED'
@@ -1328,6 +1337,15 @@ async function handleReservarConsulta(
     })
   } catch (error) {
     if (error instanceof CalendarAvailabilityError) {
+      logger.warn(
+        {
+          event: 'calendar.slot_validation_failed',
+          tenantSlug: effectiveInput.tenantSlug,
+          professionalId: effectiveInput.professionalId,
+          reasonCode: error.technicalReason ?? error.code,
+        },
+        'Google Calendar slot validation failed',
+      )
       const alternatives =
         error.code === 'SLOT_UNAVAILABLE'
           ? await handleBuscarDisponibilidade(
@@ -2222,7 +2240,7 @@ async function handleEnviarOtp(args: Record<string, unknown>, call: ToolCall): P
   if (env.OTP_ENABLED && call.sessionId) {
     const journey = await getSessionJourney(call.sessionId, call.tenantSlug, call.actorKey)
     const explicitResend =
-      /\b(reenviar|novo\s+c[oó]digo|outro\s+c[oó]digo|mandar\s+novamente)\b/i.test(
+      /\b(reenviar|novo\s+c[oó]digo|outro\s+c[oó]digo|mandar\s+novamente|resend|new\s+code|another\s+code|send\s+(?:a\s+)?new\s+code|send\s+again|another\s+phone|new\s+number|outro\s+telefone|novo\s+n[uú]mero)\b/i.test(
         call.userTurnText ?? '',
       )
     const otpStillValid = Boolean(
@@ -2230,7 +2248,13 @@ async function handleEnviarOtp(args: Record<string, unknown>, call: ToolCall): P
       journey.otpSentAt &&
       journey.otpSentAt.getTime() + 10 * 60 * 1000 > Date.now(),
     )
-    if (otpStillValid && !explicitResend) {
+    const requestedPhone = normalizePhone(toE164(telefone, countryCode))
+    const pendingPhone = journey?.normalizedPhone
+    const phoneMentionedInTurn = /\+?\d(?:[\s().-]*\d){8,}/.test(call.userTurnText ?? '')
+    const changedPendingPhone = Boolean(
+      pendingPhone && requestedPhone !== pendingPhone && phoneMentionedInTurn,
+    )
+    if (otpStillValid && !explicitResend && !changedPendingPhone) {
       return {
         sucesso: false,
         code: 'OTP_ALREADY_SENT',

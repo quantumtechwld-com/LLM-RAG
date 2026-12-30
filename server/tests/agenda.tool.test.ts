@@ -1715,6 +1715,54 @@ describe('enviar_otp', () => {
     expect(resend.sucesso).toBe(true)
     expect(mockSendOtp).toHaveBeenCalledTimes(1)
   })
+
+  it('accepts an explicit resend request in English', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockIsOtpVerified.mockResolvedValue(false)
+    mockGetSessionJourney.mockResolvedValue({
+      currentStage: 'otp_pending',
+      normalizedPhone: '351912000000',
+      otpSentAt: new Date(Date.now() - 60_000),
+      startedAt: new Date(),
+      lastUpdatedAt: new Date(),
+    })
+    mockSendOtp.mockResolvedValueOnce({ sucesso: true, mensagem: 'sent', canal: 'sms' })
+
+    const result = await agendaTool.handler({
+      ...call('enviar_otp', { telefone: '+351912000000' }, SESSION),
+      userTurnText: 'I need a new code, please',
+    }) as { sucesso: boolean }
+
+    expect(result.sucesso).toBe(true)
+    expect(mockSendOtp).toHaveBeenCalledWith('+351912000000', '351')
+  })
+
+  it('allows a new phone explicitly supplied while the OTP is pending', async () => {
+    mockEnv.OTP_ENABLED = true
+    mockIsOtpVerified.mockResolvedValue(false)
+    mockGetSessionJourney.mockResolvedValue({
+      currentStage: 'otp_pending',
+      normalizedPhone: '351912000000',
+      otpSentAt: new Date(Date.now() - 60_000),
+      startedAt: new Date(),
+      lastUpdatedAt: new Date(),
+    })
+    mockSendOtp.mockResolvedValueOnce({ sucesso: true, mensagem: 'sent', canal: 'sms' })
+
+    const result = await agendaTool.handler({
+      ...call('enviar_otp', { telefone: '+351913000000' }, SESSION),
+      userTurnText: 'Use this new number +351 913 000 000',
+    }) as { sucesso: boolean }
+
+    expect(result.sucesso).toBe(true)
+    expect(mockUpdateSessionJourney).toHaveBeenCalledWith(
+      SESSION,
+      TENANT,
+      undefined,
+      expect.objectContaining({ normalizedPhone: '351913000000', currentStage: 'otp_pending' }),
+    )
+    expect(mockSendOtp).toHaveBeenCalledWith('+351913000000', '351')
+  })
 })
 
 describe('verificar_otp', () => {

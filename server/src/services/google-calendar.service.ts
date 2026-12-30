@@ -269,6 +269,15 @@ async function postForm(url: string, values: URLSearchParams): Promise<globalThi
   })
 }
 
+function classifyCalendarTransportError(error: unknown): string {
+  const candidate = error as { name?: unknown; code?: unknown; message?: unknown }
+  const text = `${String(candidate?.name ?? '')} ${String(candidate?.code ?? '')} ${String(candidate?.message ?? '')}`
+  if (/invalid_grant/i.test(text)) return 'invalid_grant'
+  if (/timeout|abort|timedout|etimedout/i.test(text)) return 'timeout'
+  if (/econnreset|socket|network|fetch failed/i.test(text)) return 'token_refresh_network'
+  return 'token_refresh_failed'
+}
+
 export async function consumeProfessionalCalendarOAuthState(
   state: string,
 ): Promise<ValidatedCalendarOAuthState> {
@@ -565,16 +574,59 @@ export async function refreshProfessionalCalendarAccessToken(connection: {
     provider: 'google-calendar' as const,
   }
   const refreshToken = decryptCalendarSecret(connection.encryptedRefreshToken, encryptionContext)
-  const response = await postForm(
-    GOOGLE_TOKEN_ENDPOINT,
-    new URLSearchParams({
-      client_id: env.GOOGLE_CALENDAR_CLIENT_ID,
-      client_secret: env.GOOGLE_CALENDAR_CLIENT_SECRET,
-      refresh_token: refreshToken,
-      grant_type: 'refresh_token',
-    }),
-  )
-  if (!response.ok) throw new Error('Google Calendar access token refresh failed')
+  let response: Response
+  try {
+    response = await postForm(
+      GOOGLE_TOKEN_ENDPOINT,
+      new URLSearchParams({
+        client_id: env.GOOGLE_CALENDAR_CLIENT_ID,
+        client_secret: env.GOOGLE_CALENDAR_CLIENT_SECRET,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token',
+      }),
+    )
+  } catch (error) {
+    const reasonCode = classifyCalendarTransportError(error)
+    logger.warn(
+      {
+        event: 'calendar.token_refresh_failed',
+        tenantSlug: connection.tenantSlug,
+        professionalId: connection.professionalId,
+        reasonCode,
+      },
+      'Google Calendar token refresh failed',
+    )
+    throw error
+  }
+  if (!response.ok) {
+    let providerCode: string | undefined
+    try {
+      const payload = (await response.clone().json()) as { error?: unknown }
+      providerCode = typeof payload.error === 'string' ? payload.error : undefined
+    } catch {
+      // Keep the diagnostic restricted to the HTTP class when Google returns non-JSON.
+    }
+    const reasonCode =
+      providerCode === 'invalid_grant'
+        ? 'invalid_grant'
+        : response.status === 401 || response.status === 403
+          ? `http_${response.status}`
+          : response.status === 429
+            ? 'http_429'
+            : response.status >= 500
+              ? 'http_5xx'
+              : 'token_refresh_failed'
+    logger.warn(
+      {
+        event: 'calendar.token_refresh_failed',
+        tenantSlug: connection.tenantSlug,
+        professionalId: connection.professionalId,
+        reasonCode,
+      },
+      'Google Calendar token refresh rejected',
+    )
+    throw new Error(`Google Calendar access token refresh failed: ${reasonCode}`)
+  }
   const parsed = GoogleRefreshTokenResponseSchema.safeParse(await response.json())
   if (!parsed.success) throw new Error('Google Calendar token response was invalid')
   if (parsed.data.scope) validateGoogleGrantedScopes(parsed.data.scope)

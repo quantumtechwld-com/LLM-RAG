@@ -1571,7 +1571,7 @@ router.post(
             actorKey,
             chatContext.turnMessages,
             chatContext.ragSources,
-            'O número já está associado a outro nome. Confirme o nome completo que pretende usar para esta marcação.',
+            'Este número já está associado a outro nome cadastrado. Para proteger os seus dados, confirme o nome usado no cadastro ou contacte a receção da clínica para atualizar o registo.',
           )
           return
         }
