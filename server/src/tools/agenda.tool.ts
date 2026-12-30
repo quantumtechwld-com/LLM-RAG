@@ -1191,6 +1191,19 @@ async function handleReservarConsulta(
   if ('error' in otpGate) {
     return otpGate
   }
+  const isWhatsAppReschedule =
+    call.channel === 'whatsapp' &&
+    /\b(?:remarcar|reagendar|alterar|mudar|trocar)\b[\s\S]*\b(?:consulta|marcação|marcacao|horário|horario)\b/i.test(
+      call.userTurnText ?? '',
+    )
+  if (isWhatsAppReschedule) {
+    const birthDateGate = await ensureWhatsAppBirthDate(
+      call,
+      otpGate.telefone ?? '',
+      typeof args['dataNascimento'] === 'string' ? args['dataNascimento'] : undefined,
+    )
+    if (birthDateGate) return birthDateGate
+  }
 
   const { telefone: _untrustedToolPhone, ...proposalFields } = parsedInput
   void _untrustedToolPhone
@@ -3320,6 +3333,11 @@ export const agendaTool: ToolContract = {
             type: 'string',
             description:
               'Número de telemóvel com indicativo (ex: +351912345678). Necessário para confirmação por SMS.',
+          },
+          dataNascimento: {
+            type: 'string',
+            description:
+              'Para remarcar consultas existentes no WhatsApp: data de nascimento em DD/MM/AAAA ou YYYY-MM-DD.',
           },
           unidade: {
             type: 'string',

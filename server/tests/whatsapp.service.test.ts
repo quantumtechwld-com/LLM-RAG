@@ -137,7 +137,10 @@ describe('processWhatsAppMessage', () => {
     expect(mockMessagesCreate).toHaveBeenCalledWith(
       expect.objectContaining({ to: 'whatsapp:+351912000001', body: 'Olá!' }),
     )
-    expect(mockAppendMessage).toHaveBeenCalledTimes(2)
+    expect(mockReserveWhatsAppHumanMessage).toHaveBeenCalledWith(expect.objectContaining({
+      body: 'Olá!',
+      senderType: 'bot',
+    }))
   })
 
   it('faz retry apenas do transporte em erro transitório', async () => {
@@ -259,6 +262,21 @@ describe('processWhatsAppMessage', () => {
     expect(mockAuditCreate).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'whatsapp_emergency_detected' }),
     )
+  })
+
+  it('marca falha de entrega em caminho antecipado quando a Twilio falha', async () => {
+    mockGetTenant.mockResolvedValue({ ok: true, value: makeConfig() })
+    mockMessagesCreate.mockRejectedValueOnce(Object.assign(new Error('Twilio indisponível'), { status: 503 }))
+
+    await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Não consigo respirar agora', 'MM-EMERGENCY-FAILED')
+
+    expect(mockReserveWhatsAppHumanMessage).toHaveBeenCalledWith(expect.objectContaining({
+      clientMessageId: 'whatsapp-message:MM-EMERGENCY-FAILED',
+    }))
+    expect(mockFinishWhatsAppHumanMessage).toHaveBeenCalledWith(expect.objectContaining({
+      clientMessageId: 'whatsapp-message:MM-EMERGENCY-FAILED',
+      status: 'failed',
+    }))
   })
 
   it('classifica timeout com status 503 como delivery_unknown sem retry', async () => {
@@ -472,7 +490,10 @@ describe('processWhatsAppMessage', () => {
     expect(mockMessagesCreate).toHaveBeenCalledWith(
       expect.objectContaining({ body: 'Resposta nova' }),
     )
-    expect(mockAppendMessage).toHaveBeenCalledTimes(2)
+    expect(mockReserveWhatsAppHumanMessage).toHaveBeenCalledWith(expect.objectContaining({
+      body: 'Resposta nova',
+      senderType: 'bot',
+    }))
   })
 
   it('usa routeMessage quando agent.enabled=true', async () => {
@@ -497,7 +518,10 @@ describe('processWhatsAppMessage', () => {
     await processWhatsAppMessage('demo', 'whatsapp:+351912000001', 'Preciso de uma pessoa', 'MM-HANDOFF-1')
 
     expect(mockMessagesCreate).toHaveBeenCalledWith(expect.objectContaining({ body: 'Pedido recebido' }))
-    expect(mockAppendMessage).toHaveBeenCalledWith(expect.any(String), 'demo', expect.any(String), expect.objectContaining({ role: 'assistant', content: 'Pedido recebido' }))
+    expect(mockReserveWhatsAppHumanMessage).toHaveBeenCalledWith(expect.objectContaining({
+      body: 'Pedido recebido',
+      senderType: 'bot',
+    }))
   })
 
   it('envia mensagem de erro quando pipeline falha', async () => {

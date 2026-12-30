@@ -79,7 +79,7 @@ export const TenantConfigSchema = z
               .max(24 * 60)
               .optional(),
             fallbackPhone: z.string().optional(),
-            fallbackContact: z.string().max(320).optional(),
+            fallbackContact: z.string().trim().min(1).max(320).optional(),
             waitingMessage: z.string().max(1000).optional(),
             outsideHoursMessage: z.string().max(1000).optional(),
             closedMessage: z.string().max(1000).optional(),
@@ -194,6 +194,28 @@ export const TenantConfigSchema = z
         path: ['timezone'],
         message: 'timezone is required when human handoff businessHours are configured',
       })
+    }
+    if (tenant.agent?.humanHandoff?.enabled === true) {
+      const fallbackContact = tenant.agent.humanHandoff.fallbackContact?.trim()
+      if (!fallbackContact) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['agent', 'humanHandoff', 'fallbackContact'],
+          message: 'fallbackContact is required when human handoff is enabled',
+        })
+      } else {
+        const configuredSender = tenant.whatsapp?.fromEnv
+          ? normalizeWhatsAppSender(process.env[tenant.whatsapp.fromEnv])
+          : null
+        const fallbackSender = normalizeWhatsAppSender(fallbackContact)
+        if (configuredSender && fallbackSender === configuredSender) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['agent', 'humanHandoff', 'fallbackContact'],
+            message: 'fallbackContact must differ from the WhatsApp sender',
+          })
+        }
+      }
     }
     if (!referencesPresent) return
 

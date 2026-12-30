@@ -241,6 +241,79 @@ export async function processWhatsAppMessage(
 
     const normalizedPhone = toE164(from.replace(/^whatsapp:/i, ''))
     const { sessionId, actorKey } = await findOrCreateWhatsAppSession(tenantSlug, normalizedPhone)
+    activeTrackedReply = async (responseBody: string): Promise<void> => {
+      const clientMessageId = options?.jobId
+        ? `whatsapp-job:${options.jobId}`
+        : `whatsapp-message:${messageSid}`
+      if (options?.jobId) {
+        const existingPrepared = await prepareExistingWhatsAppBotMessage({
+          sessionId,
+          tenantSlug,
+          clientMessageId,
+          body: responseBody,
+        })
+        if (!existingPrepared) {
+          const reservation = await reserveWhatsAppHumanMessage({
+            sessionId,
+            tenantSlug,
+            actorKey,
+            clientMessageId,
+            body: responseBody,
+            actor: 'bot',
+            senderType: 'bot',
+          })
+          if (!reservation.reserved) return
+        }
+        await markWhatsAppInboundPrepared({
+          jobId: options.jobId,
+          ...(options.leaseId ? { leaseId: options.leaseId } : {}),
+          responseBody,
+          sessionId,
+          actorKey,
+          outboundIdempotencyKey: clientMessageId,
+        })
+        await deliverPreparedWhatsAppReply({
+          jobId: options.jobId,
+          tenantSlug,
+          to: from,
+          sessionId,
+          actorKey,
+          clientMessageId,
+          body: responseBody,
+          attempts: 0,
+        })
+        return
+      }
+
+      const reservation = await reserveWhatsAppHumanMessage({
+        sessionId,
+        tenantSlug,
+        actorKey,
+        clientMessageId,
+        body: responseBody,
+        actor: 'bot',
+        senderType: 'bot',
+      })
+      if (!reservation.reserved) return
+      try {
+        const messageSid = await sendWhatsAppReplyTransport(tenantSlug, from, responseBody)
+        await finishWhatsAppHumanMessage({
+          sessionId,
+          tenantSlug,
+          clientMessageId,
+          status: 'sent',
+          ...(messageSid ? { messageSid } : {}),
+        })
+      } catch (error) {
+        await finishWhatsAppHumanMessage({
+          sessionId,
+          tenantSlug,
+          clientMessageId,
+          status: ambiguousTransportError(error) ? 'delivery_unknown' : 'failed',
+          errorCode: errorCode(error, 'WHATSAPP_SEND_FAILED'),
+        })
+      }
+    }
     const schedulingCatalog = await getOperationalCatalog(tenantSlug)
     const journeyAtTurnStart = await getSessionJourney(sessionId, tenantSlug, actorKey)
     const nameFromTurn = extractPatientNameFromOtpTurn(body)
@@ -321,55 +394,7 @@ export async function processWhatsAppMessage(
         pendingTimeAttempts: null,
       })
     }
-    activeTrackedReply = options?.jobId
-      ? async (responseBody: string): Promise<void> => {
-          const clientMessageId = `whatsapp-job:${options.jobId}`
-          const existingPrepared = await prepareExistingWhatsAppBotMessage({
-            sessionId,
-            tenantSlug,
-            clientMessageId,
-            body: responseBody,
-          })
-          if (!existingPrepared) {
-            const reservation = await reserveWhatsAppHumanMessage({
-              sessionId,
-              tenantSlug,
-              actorKey,
-              clientMessageId,
-              body: responseBody,
-              actor: 'bot',
-              senderType: 'bot',
-            })
-            if (!reservation.reserved && reservation.existing?.deliveryStatus === 'sent') return
-          }
-          await markWhatsAppInboundPrepared({
-            jobId: options.jobId as string,
-            ...(options.leaseId ? { leaseId: options.leaseId } : {}),
-            responseBody,
-            sessionId,
-            actorKey,
-            outboundIdempotencyKey: clientMessageId,
-          })
-          await deliverPreparedWhatsAppReply({
-            jobId: options.jobId as string,
-            tenantSlug,
-            to: from,
-            sessionId,
-            actorKey,
-            clientMessageId,
-            body: responseBody,
-            attempts: 0,
-          })
-        }
-      : undefined
-    const appendBotMessageIfDirect = async (content: string): Promise<void> => {
-      if (options?.jobId) return
-      await appendMessage(sessionId, tenantSlug, actorKey, {
-        role: 'assistant',
-        content,
-        senderType: 'bot',
-      })
-    }
+    const appendBotMessageIfDirect = (_content: string): void => undefined
     if (options?.jobId) {
       const clientMessageId = `whatsapp-job:${options.jobId}`
       const existing = await getWhatsAppBotMessageByClientMessageId({
@@ -467,7 +492,7 @@ export async function processWhatsAppMessage(
         messageSid,
       })
       const accepted = 'Consentimento registado. Como posso ajudar com a sua marcação?'
-      await appendBotMessageIfDirect(accepted)
+      appendBotMessageIfDirect(accepted)
       await sendWhatsAppReply(tenantSlug, from, accepted)
       return
     }
@@ -639,7 +664,7 @@ export async function processWhatsAppMessage(
           senderType: 'patient',
           messageSid,
         })
-        await appendBotMessageIfDirect(response)
+        appendBotMessageIfDirect(response)
         await sendWhatsAppReply(tenantSlug, from, response)
         return
       }
@@ -653,7 +678,7 @@ export async function processWhatsAppMessage(
           senderType: 'patient',
           messageSid,
         })
-        await appendBotMessageIfDirect(response)
+        appendBotMessageIfDirect(response)
         await sendWhatsAppReply(tenantSlug, from, response)
         return
       }
@@ -683,7 +708,7 @@ export async function processWhatsAppMessage(
         messageSid,
         ...(audioTranscribed ? { audioTranscribed: true } : {}),
       })
-      await appendBotMessageIfDirect(missingServiceMessage)
+      appendBotMessageIfDirect(missingServiceMessage)
       await sendWhatsAppReply(tenantSlug, from, missingServiceMessage)
       return
     }
@@ -697,7 +722,7 @@ export async function processWhatsAppMessage(
         messageSid,
         ...(audioTranscribed ? { audioTranscribed: true } : {}),
       })
-      await appendBotMessageIfDirect(operationalGuardrail.message)
+      appendBotMessageIfDirect(operationalGuardrail.message)
       await sendWhatsAppReply(tenantSlug, from, operationalGuardrail.message)
       logger.info({ ...logCtx, sessionId }, 'Operational fallback sent via WhatsApp')
       return
@@ -768,7 +793,7 @@ export async function processWhatsAppMessage(
       messageSid,
       ...(audioTranscribed ? { audioTranscribed: true } : {}),
     })
-    await appendBotMessageIfDirect(response)
+    appendBotMessageIfDirect(response)
 
     await sendWhatsAppReply(tenantSlug, from, response)
     logger.info({ ...logCtx, sessionId, responseLength: response.length }, 'WhatsApp reply sent')

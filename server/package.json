@@ -18,6 +18,7 @@
     "tenant:provision": "tsx scripts/provision-tenant.ts",
     "admin:create-user": "tsx scripts/create-admin-user.ts",
     "eval:rag": "tsx scripts/eval-rag.ts",
+    "eval:pilot-llm": "tsx scripts/eval-pilot-llm.ts",
     "smoke:otp:real": "tsx scripts/real-otp-smoke.ts",
     "migrate:otp-session-verification-tenant": "tsx scripts/migrate-otp-session-verification-tenant.ts"
   },

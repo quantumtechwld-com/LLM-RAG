@@ -191,6 +191,7 @@ function call(
   sessionId?: string,
   tenantConfig?: ToolCall['tenantConfig'],
   channel: ToolCall['channel'] = 'web',
+  userTurnText?: string,
 ): ToolCall {
   const resolvedSessionId =
     sessionId ?? (['reservar_consulta', 'confirmar_proposta_consulta', 'invalidar_proposta_consulta'].includes(fn) ? SESSION : undefined)
@@ -206,6 +207,7 @@ function call(
     ...(resolvedSessionId ? { sessionId: resolvedSessionId } : {}),
     actorKey: 'actor-test',
     channel,
+    ...(userTurnText !== undefined ? { userTurnText } : {}),
     ...(fn === 'confirmar_proposta_consulta'
       ? {
           userTurnText: typeof args['confirmacao'] === 'string' ? args['confirmacao'] : '',
@@ -2001,6 +2003,33 @@ describe('reservar_consulta — OTP gate (OTP_ENABLED=true)', () => {
     mockIsSlotBooked.mockResolvedValue(false)
     mockScorePatient.mockResolvedValue({ score: 10, risk: 'low', factors: [] })
     mockCreateAppointment.mockResolvedValue({ id: 'appt-otp-001', shortCode: 'appt-otp-001' })
+  })
+
+  it('exige data de nascimento para remarcar no WhatsApp, mas libera após validação', async () => {
+    mockGetPatientProfile.mockResolvedValue({ nome: 'Ricardo', totalConsultas: 1, birthDate: '1980-02-01' })
+    const baseArgs = {
+      paciente: 'Ricardo',
+      data: '2027-01-11',
+      hora: '09:00',
+      telefone: PHONE,
+    }
+    const missing = await agendaTool.handler(
+      call('reservar_consulta', baseArgs, SESSION, undefined, 'whatsapp', 'Quero remarcar a consulta'),
+    ) as { error: string }
+    expect(missing.error).toBe('BIRTH_DATE_REQUIRED')
+    expect(mockQuoteActiveOfferBySelection).not.toHaveBeenCalled()
+
+    const allowed = await agendaTool.handler(
+      call(
+        'reservar_consulta',
+        { ...baseArgs, dataNascimento: '01/02/1980' },
+        SESSION,
+        undefined,
+        'whatsapp',
+        'Quero remarcar a consulta',
+      ),
+    ) as { propostaId?: string }
+    expect(allowed.propostaId).toEqual(expect.any(String))
   })
 
   describe('reservar_consulta — confirmação explícita pelo paciente', () => {

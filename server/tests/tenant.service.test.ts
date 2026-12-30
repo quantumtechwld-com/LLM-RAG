@@ -196,6 +196,39 @@ describe('getTenant', () => {
     ).toBe(false)
   })
 
+  it('exige fallbackContact para activar handoff e rejeita o remetente WhatsApp como fallback', async () => {
+    const result = await getTenant('demo', REAL_CONFIGS)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    const base = {
+      ...result.value,
+      whatsapp: { enabled: true as const, fromEnv: 'TWILIO_DEMO_WHATSAPP_FROM' },
+      agent: { ...(result.value.agent ?? {}), enabled: true, humanHandoff: { enabled: true } },
+    }
+    const missing = TenantConfigSchema.safeParse(base)
+    expect(missing.success).toBe(false)
+
+    const previous = process.env['TWILIO_DEMO_WHATSAPP_FROM']
+    process.env['TWILIO_DEMO_WHATSAPP_FROM'] = '+351210000000'
+    try {
+      const sameSender = TenantConfigSchema.safeParse({
+        ...base,
+        agent: { ...base.agent, humanHandoff: { enabled: true, fallbackContact: 'whatsapp:+351210000000' } },
+      })
+      expect(sameSender.success).toBe(false)
+
+      const valid = TenantConfigSchema.safeParse({
+        ...base,
+        agent: { ...base.agent, humanHandoff: { enabled: true, fallbackContact: 'contacto@clinica.pt' } },
+      })
+      expect(valid.success, valid.success ? undefined : JSON.stringify(valid.error.issues)).toBe(true)
+    } finally {
+      if (previous === undefined) delete process.env['TWILIO_DEMO_WHATSAPP_FROM']
+      else process.env['TWILIO_DEMO_WHATSAPP_FROM'] = previous
+    }
+  })
+
   it('detecta colisão de remetente apenas entre tenants WhatsApp ativos', async () => {
     const result = await getTenant('demo', REAL_CONFIGS)
     expect(result.ok).toBe(true)
