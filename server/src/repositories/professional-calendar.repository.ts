@@ -202,6 +202,38 @@ export async function findProfessionalCalendarConnection(
   return ProfessionalCalendarConnectionModel.findOne({ tenantSlug, professionalId }).exec()
 }
 
+/**
+ * Cancels a stale remote-revocation workflow before accepting a new OAuth grant.
+ * The status transition is atomic so a claimed old job cannot remove the newly
+ * connected record after the callback saves the replacement credentials.
+ */
+export async function invalidateProfessionalCalendarRevocation(
+  tenantSlug: string,
+  professionalId: string,
+): Promise<boolean> {
+  const result = await ProfessionalCalendarConnectionModel.updateOne(
+    {
+      tenantSlug,
+      professionalId,
+      $or: [
+        { status: { $in: ['revocation_pending', 'revocation_processing', 'revocation_failed'] } },
+        { revocationRequestedAt: { $exists: true } },
+      ],
+    },
+    {
+      $set: { status: 'connected', revocationAttempts: 0 },
+      $unset: {
+        revocationNextAttemptAt: 1,
+        revocationLastAttemptAt: 1,
+        revocationRequestedAt: 1,
+        syncLeaseId: 1,
+        syncLeaseUntil: 1,
+      },
+    },
+  ).exec()
+  return result.modifiedCount === 1
+}
+
 export async function setProfessionalCalendarAvailability(
   tenantSlug: string,
   professionalId: string,

@@ -13,6 +13,7 @@ import {
   disconnectProfessionalAppointments,
   findProfessionalCalendarConnection,
   findProfessionalCalendarConnectionSummary,
+  invalidateProfessionalCalendarRevocation,
   listProfessionalCalendarConnectionSummaries,
   setProfessionalCalendarAvailability,
   upsertProfessionalCalendarConnection,
@@ -204,13 +205,10 @@ export async function createProfessionalCalendarAuthorization(
 ): Promise<{ authorizationUrl: string; expiresAt: string }> {
   assertCalendarOAuthConfiguration()
   await assertCalendarTenantAndProfessional(tenantSlug, professionalId)
-  const existingConnection = await findProfessionalCalendarConnection(tenantSlug, professionalId)
+  let existingConnection = await findProfessionalCalendarConnection(tenantSlug, professionalId)
   if (existingConnection?.status && existingConnection.status !== 'connected') {
-    throw new CalendarIntegrationError(
-      'A revogação remota anterior ainda não terminou.',
-      409,
-      'CALENDAR_REVOCATION_PENDING',
-    )
+    await invalidateProfessionalCalendarRevocation(tenantSlug, professionalId)
+    existingConnection = await findProfessionalCalendarConnection(tenantSlug, professionalId)
   }
   if (!actorId || actorId.length > 320) {
     throw new CalendarIntegrationError(
@@ -364,22 +362,22 @@ export async function completeProfessionalCalendarAuthorization(
     )
   }
 
-  const oldConnection = await findProfessionalCalendarConnection(
+  let oldConnection = await findProfessionalCalendarConnection(
     consumed.tenantSlug,
     consumed.professionalId,
   )
-  if (oldConnection?.status && oldConnection.status !== 'connected') {
-    throw new CalendarIntegrationError(
-      'A revogação remota anterior ainda não terminou.',
-      409,
-      'CALENDAR_REVOCATION_PENDING',
-    )
-  }
   if (oldConnection?.googleSub && oldConnection.googleSub !== userParsed.data.sub) {
     throw new CalendarIntegrationError(
       'A autorização corresponde a outra conta Google. Desligue a ligação actual antes de trocar de conta.',
       409,
       'GOOGLE_ACCOUNT_MISMATCH',
+    )
+  }
+  if (oldConnection?.status && oldConnection.status !== 'connected') {
+    await invalidateProfessionalCalendarRevocation(consumed.tenantSlug, consumed.professionalId)
+    oldConnection = await findProfessionalCalendarConnection(
+      consumed.tenantSlug,
+      consumed.professionalId,
     )
   }
   const encryptedRefreshToken = tokenParsed.data.refresh_token
@@ -665,5 +663,14 @@ export async function revokeProfessionalCalendarTokenAtGoogle(connection: {
     provider: 'google-calendar',
   })
   const response = await postForm(GOOGLE_REVOKE_ENDPOINT, new URLSearchParams({ token }))
-  if (!response.ok) throw new Error('Google Calendar token revocation was not confirmed')
+  if (response.ok) return
+  if (response.status === 400) {
+    try {
+      const body = (await response.json()) as { error?: unknown }
+      if (body.error === 'invalid_token') return
+    } catch {
+      // Keep non-JSON 400 responses as failures.
+    }
+  }
+  throw new Error(`Google Calendar token revocation was not confirmed (${response.status})`)
 }

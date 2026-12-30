@@ -39,6 +39,7 @@ import {
   decryptCalendarSecret,
   encryptCalendarSecret,
 } from '../../src/services/google-calendar-crypto.service'
+import { revokeProfessionalCalendarTokenAtGoogle } from '../../src/services/google-calendar.service'
 import { generateTokens, verifyAccessToken } from '../../src/services/auth.service'
 import * as operationalCatalogRepository from '../../src/repositories/operational-catalog.repository'
 import type { TenantConfig } from '../../../shared/types'
@@ -471,6 +472,48 @@ describe('Google Calendar profissional — integração', () => {
       status: 'reconnection_required',
       availabilityEnabled: false,
     })
+  })
+
+  it('permite iniciar uma nova ligação enquanto existe uma revogação antiga pendente', async () => {
+    const fetchMock = vi.mocked(fetch)
+    const token = await connectProfessional(fetchMock)
+
+    const revoke = await request(app).delete(API_BASE).set('Authorization', `Bearer ${token}`)
+    expect(revoke.status).toBe(200)
+    expect(revoke.body.data.revocationStatus).toBe('pending')
+
+    const reconnect = await request(app)
+      .post(`${API_BASE}/connect`)
+      .set('Authorization', `Bearer ${token}`)
+    expect(reconnect.status, JSON.stringify(reconnect.body)).toBe(200)
+    expect(reconnect.body.data.authorizationUrl).toContain('code_challenge_method=S256')
+
+    const connection = await ProfessionalCalendarConnectionModel.findOne({
+      tenantSlug: TENANT,
+      professionalId: PROFESSIONAL,
+    }).lean()
+    expect(connection?.status).toBe('connected')
+    expect(connection?.revocationRequestedAt).toBeUndefined()
+    expect(connection?.syncLeaseId).toBeUndefined()
+  })
+
+  it('trata 400 invalid_token na revogação como token já revogado', async () => {
+    const fetchMock = vi.mocked(fetch)
+    await connectProfessional(fetchMock)
+    const connection = await ProfessionalCalendarConnectionModel.findOne({
+      tenantSlug: TENANT,
+      professionalId: PROFESSIONAL,
+    }).lean()
+    expect(connection).toBeTruthy()
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(400, { error: 'invalid_token' }))
+    await expect(
+      revokeProfessionalCalendarTokenAtGoogle({
+        tenantSlug: TENANT,
+        professionalId: PROFESSIONAL,
+        encryptedRefreshToken: connection!.encryptedRefreshToken,
+      }),
+    ).resolves.toBeUndefined()
   })
 
   it('rejeita userinfo sem identity sub e não guarda tokens', async () => {
