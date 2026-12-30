@@ -21,6 +21,7 @@ import {
   getSessionJourney,
   updateSessionJourney,
   claimPendingAppointmentTime,
+  type SessionJourneyState,
 } from '@repositories/session.repository'
 import { getTools } from '../tools/registry'
 import { routeMessage } from '@core/agent-router'
@@ -63,6 +64,7 @@ import {
   getBookingScheduleOffer,
   classifyBookingToolResult,
   nextBookingFailureCount,
+  type BookingOrchestratorCode,
 } from '@services/booking-orchestrator.service'
 
 // SEC-016: mergeParams exposes req.params['tenant'] set by app.use('/chat/:tenant', ...)
@@ -272,8 +274,16 @@ function assistantRepeatedProposalGuard(messages: Message[]): boolean {
 
 function extractDateReference(text: string | undefined): string | undefined {
   if (!text) return undefined
-  const match = text.match(
-    /\b(hoje|amanh(?:ã|a)|depois de amanh(?:ã|a)|pr[oó]xima semana|semana que vem|segunda(?:-feira)?|ter[cç]a(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|s[aá]bado|domingo|\d{4}-\d{2}-\d{2})\b/i,
+  // JavaScript's `\b` is ASCII-word based. It therefore does not recognize the
+  // boundary after the accented final character in `amanhã`/`terça`, causing
+  // valid Portuguese date phrases to fall through to the LLM. Normalize only
+  // for extraction; the date calculator accepts the accent-free references.
+  const normalized = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+  const match = normalized.match(
+    /(?:^|[^a-z0-9])(depois de amanha|hoje|amanha|proxima semana|semana que vem|segunda(?:-feira)?|terca(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|sabado|domingo|\d{4}-\d{2}-\d{2})(?=$|[^a-z0-9])/i,
   )
   return match?.[1]
 }
@@ -681,6 +691,112 @@ function writeOptionSseResponse(
   res.end()
 }
 
+interface OrchestratedAvailability {
+  record: Record<string, unknown>
+  slots: string[]
+  offer?: Awaited<ReturnType<typeof persistBookingScheduleOffer>>
+  code: BookingOrchestratorCode
+}
+
+async function resolveOrchestratedAvailability(input: {
+  tenantSlug: string
+  tenantConfig: TenantConfig
+  sessionId: string
+  actorKey: string
+  journey: SessionJourneyState
+  date: string
+  scheduleOfferId?: string
+  requestedTime?: string
+}): Promise<OrchestratedAvailability> {
+  const availability = await agendaTool.handler({
+    function: 'buscar_disponibilidade',
+    arguments: {
+      data: input.date,
+      professionalId: input.journey.resolvedProfessionalId,
+      forceFresh: true,
+      allowIncompleteContext: true,
+    },
+    tenantSlug: input.tenantSlug,
+    tenantConfig: input.tenantConfig,
+    sessionId: input.sessionId,
+    actorKey: input.actorKey,
+    channel: 'web',
+    userTurnText: '',
+  })
+  const record =
+    availability && typeof availability === 'object'
+      ? (availability as Record<string, unknown>)
+      : {}
+  const outcome = classifyBookingToolResult(record)
+  if (outcome.code === 'EXTERNAL_SERVICE_ERROR' || outcome.code === 'TIME_SLOT_UNAVAILABLE') {
+    return { record, slots: [], code: outcome.code }
+  }
+  const slots = Array.isArray(record.horarios)
+    ? record.horarios
+        .map((item) =>
+          item && typeof item === 'object' ? (item as Record<string, unknown>).horario : undefined,
+        )
+        .filter((value): value is string => typeof value === 'string')
+    : []
+  if (input.requestedTime && slots.length === 0) {
+    return { record, slots, code: 'TIME_SLOT_UNAVAILABLE' }
+  }
+  const existingOffer = input.scheduleOfferId
+    ? await getBookingScheduleOffer(input.tenantSlug, input.sessionId, input.scheduleOfferId)
+    : null
+  if (
+    existingOffer &&
+    existingOffer.date === input.date &&
+    existingOffer.unitId === input.journey.resolvedUnitId &&
+    existingOffer.specialtyId === input.journey.resolvedSpecialtyId &&
+    existingOffer.professionalId === input.journey.resolvedProfessionalId &&
+    existingOffer.serviceId === input.journey.resolvedServiceId
+  ) {
+    return { record, slots, offer: existingOffer, code: outcome.code }
+  }
+  const offer = await persistBookingScheduleOffer({
+    tenantSlug: input.tenantSlug,
+    sessionId: input.sessionId,
+    unitId: input.journey.resolvedUnitId!,
+    specialtyId: input.journey.resolvedSpecialtyId!,
+    professionalId: input.journey.resolvedProfessionalId!,
+    serviceId: input.journey.resolvedServiceId!,
+    date: input.date,
+    slots,
+    origin: typeof record.calendarStatus === 'string' ? 'google_calendar' : 'catalog',
+    timezone: input.tenantConfig.timezone ?? 'UTC',
+  })
+  logger.info(
+    {
+      event: 'booking_orchestrator.availability_result',
+      tenantSlug: input.tenantSlug,
+      sessionId: input.sessionId,
+      bookingOrchestratorEnabled: true,
+      scheduleOfferId: offer.scheduleOfferId,
+      resultCode: outcome.code,
+      reason: outcome.reason,
+      optionsCount: slots.length,
+      origin: typeof record.calendarStatus === 'string' ? 'google_calendar' : 'catalog',
+    },
+    'Booking availability resolved by server',
+  )
+  return { record, slots, offer, code: outcome.code }
+}
+
+function orchestratedAvailabilityText(
+  journey: SessionJourneyState,
+  slots: string[],
+  clickable: boolean,
+): string {
+  if (slots.length === 0) {
+    return 'Não há horários disponíveis para essa data. Indique outra data para continuar.'
+  }
+  if (clickable) {
+    return 'Os horários disponíveis estão apresentados abaixo. Escolha uma das opções.'
+  }
+  return `Para a consulta com o profissional seleccionado em ${journey.resolvedDate}, os horários disponíveis são: ${slots.join(', ')}.`
+}
+
 export function scheduleOptionRequiresOtp(
   otpEnabled: boolean,
   journey: { isPhoneVerified?: boolean } | null,
@@ -816,30 +932,53 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
     return
   }
   const availabilityDate = journey.resolvedDate ?? data
-  const availability = await agendaTool.handler({
-    function: 'buscar_disponibilidade',
-    arguments: {
-      data: availabilityDate,
-      professionalId: effectiveProfessionalId,
-      forceFresh: true,
-      allowIncompleteContext: true,
-    },
-    tenantSlug,
-    tenantConfig: tenantResult.value,
-    sessionId,
-    actorKey,
-    channel: 'web',
-    userTurnText: '',
-  })
+  const requestedTime =
+    tipo === 'selecionar_horario' ? normalizeAppointmentTime(parsed.data.hora) : null
+  const orchestratedAvailability =
+    orchestrated &&
+    journey.resolvedUnitId &&
+    journey.resolvedSpecialtyId &&
+    effectiveProfessionalId &&
+    journey.resolvedServiceId
+      ? await resolveOrchestratedAvailability({
+          tenantSlug,
+          tenantConfig: tenantResult.value,
+          sessionId,
+          actorKey,
+          journey: { ...journey, resolvedProfessionalId: effectiveProfessionalId },
+          date: availabilityDate,
+          ...(parsed.data.scheduleOfferId ? { scheduleOfferId: parsed.data.scheduleOfferId } : {}),
+          ...(requestedTime?.ok ? { requestedTime: requestedTime.time } : {}),
+        })
+      : null
+  const availability = orchestratedAvailability
+    ? orchestratedAvailability.record
+    : await agendaTool.handler({
+        function: 'buscar_disponibilidade',
+        arguments: {
+          data: availabilityDate,
+          professionalId: effectiveProfessionalId,
+          forceFresh: true,
+          allowIncompleteContext: true,
+        },
+        tenantSlug,
+        tenantConfig: tenantResult.value,
+        sessionId,
+        actorKey,
+        channel: 'web',
+        userTurnText: '',
+      })
   const availabilityRecord =
     availability && typeof availability === 'object'
       ? (availability as Record<string, unknown>)
       : {}
-  const availabilityOutcome = orchestrated ? classifyBookingToolResult(availabilityRecord) : null
-  if (orchestrated && availabilityOutcome?.code === 'EXTERNAL_SERVICE_ERROR') {
+  const availabilityOutcomeCode = orchestrated
+    ? (orchestratedAvailability?.code ?? classifyBookingToolResult(availabilityRecord).code)
+    : null
+  if (orchestrated && availabilityOutcomeCode === 'EXTERNAL_SERVICE_ERROR') {
     const failureCount = nextBookingFailureCount(
       journey.bookingFailureCount,
-      availabilityOutcome.code,
+      availabilityOutcomeCode,
     )
     await updateSessionJourney(sessionId, tenantSlug, actorKey, {
       bookingFailureCount: failureCount,
@@ -861,48 +1000,20 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
       'Não foi possível validar a disponibilidade neste momento. Tente novamente mais tarde.',
       undefined,
       undefined,
-      availabilityOutcome.code,
+      availabilityOutcomeCode,
     )
     return
   }
-  const existingOrchestratedOffer =
-    orchestrated && parsed.data.scheduleOfferId
-      ? await getBookingScheduleOffer(tenantSlug, sessionId, parsed.data.scheduleOfferId)
-      : null
   const orchestratedOffer =
     orchestrated &&
     journey.resolvedUnitId &&
     journey.resolvedSpecialtyId &&
     journey.resolvedProfessionalId &&
     journey.resolvedServiceId
-      ? existingOrchestratedOffer &&
-        existingOrchestratedOffer.date === availabilityDate &&
-        existingOrchestratedOffer.unitId === journey.resolvedUnitId &&
-        existingOrchestratedOffer.specialtyId === journey.resolvedSpecialtyId &&
-        existingOrchestratedOffer.professionalId === journey.resolvedProfessionalId &&
-        existingOrchestratedOffer.serviceId === journey.resolvedServiceId
-        ? existingOrchestratedOffer
-        : await persistBookingScheduleOffer({
-            tenantSlug,
-            sessionId,
-            unitId: journey.resolvedUnitId,
-            specialtyId: journey.resolvedSpecialtyId,
-            professionalId: journey.resolvedProfessionalId,
-            serviceId: journey.resolvedServiceId,
-            date: availabilityDate,
-            slots: Array.isArray(availabilityRecord.horarios)
-              ? availabilityRecord.horarios
-                  .map((item) =>
-                    item && typeof item === 'object'
-                      ? (item as Record<string, unknown>).horario
-                      : undefined,
-                  )
-                  .filter((value): value is string => typeof value === 'string')
-              : [],
-            origin:
-              typeof availabilityRecord.calendarStatus === 'string' ? 'google_calendar' : 'catalog',
-            timezone: tenantResult.value.timezone ?? 'UTC',
-          })
+      ? (orchestratedAvailability?.offer ??
+        (parsed.data.scheduleOfferId
+          ? await getBookingScheduleOffer(tenantSlug, sessionId, parsed.data.scheduleOfferId)
+          : null))
       : null
   const history = await getHistory(sessionId, tenantSlug, actorKey)
   const language = detectSessionLanguage(history)
@@ -1218,10 +1329,11 @@ async function writeOperationalFallback(
   ragSources: string[],
   message: string,
   bookingCode?: string,
+  options?: ReturnType<typeof buildClickableScheduleOptions>,
 ): Promise<void> {
   setSseHeaders(res, sessionId, ragSources)
   res.write(
-    `data: ${JSON.stringify({ delta: message, done: false, ...(bookingCode ? { bookingCode } : {}) })}\n\n`,
+    `data: ${JSON.stringify({ delta: message, done: false, ...(bookingCode ? { bookingCode } : {}), ...(options ? { opcoes: options } : {}) })}\n\n`,
   )
   res.write(`data: ${JSON.stringify({ delta: '', done: true })}\n\n`)
 
@@ -1846,6 +1958,17 @@ router.post(
     const timeSelection = naturalTimeSelection
     let timeJourney = await getSessionJourney(sessionId, tenantSlug, actorKey)
     let patientNameCapturedThisTurn = false
+    const explicitDateReference = extractDateReference(lastUserTurn)
+    if (explicitDateReference && timeJourney) {
+      const resolvedDate = calcularDataFn(explicitDateReference, tenantResult.value.timezone).data
+      if (resolvedDate && resolvedDate !== timeJourney.resolvedDate) {
+        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+          resolvedDate,
+          resolvedTime: null,
+        })
+        timeJourney = { ...timeJourney, resolvedDate, resolvedTime: null }
+      }
+    }
     if (timeSelection?.ok && timeJourney) {
       const dateReference = extractDateReference(lastUserTurn)
       const resolvedDate = dateReference
@@ -2516,6 +2639,75 @@ router.post(
         )
         return
       }
+    }
+
+    // With the orchestrator enabled, availability is server-owned. The LLM may extract
+    // intent, but it must never be the component that calls buscar_disponibilidade or
+    // invents a second schedule list. Resolve the relative date, query the authoritative
+    // source, persist one ScheduleOffer and render the response here.
+    if (
+      bookingOrchestratorEnabled(tenantResult.value) &&
+      explicitDateReference &&
+      !pendingProposal &&
+      timeJourney?.resolvedUnitId &&
+      timeJourney.resolvedSpecialtyId &&
+      timeJourney.resolvedProfessionalId &&
+      timeJourney.resolvedServiceId &&
+      timeJourney.resolvedDate &&
+      (!timeSelection || !timeSelection.ok)
+    ) {
+      const prepared = await resolveOrchestratedAvailability({
+        tenantSlug,
+        tenantConfig: tenantResult.value,
+        sessionId,
+        actorKey,
+        journey: timeJourney,
+        date: timeJourney.resolvedDate,
+      })
+      if (prepared.code === 'EXTERNAL_SERVICE_ERROR') {
+        const failureCount = nextBookingFailureCount(timeJourney.bookingFailureCount, prepared.code)
+        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+          bookingFailureCount: failureCount,
+        })
+        await writeOperationalFallback(
+          res,
+          sessionId,
+          tenantSlug,
+          actorKey,
+          chatContext.turnMessages,
+          chatContext.ragSources,
+          failureCount >= 2
+            ? bookingHumanFallbackText(tenantResult.value)
+            : 'Não foi possível validar a disponibilidade neste momento. Tente novamente mais tarde.',
+          failureCount >= 2 ? 'HANDOFF_ESCALATE_AFTER_RETRIES' : prepared.code,
+        )
+        return
+      }
+      await updateSessionJourney(sessionId, tenantSlug, actorKey, { bookingFailureCount: 0 })
+      const language = detectSessionLanguage(chatContext.allMessages)
+      const clickable =
+        tenantResult.value.agent?.clickableOptions === true &&
+        requestData.clientCapabilities?.includes('options') === true
+      const options = clickable
+        ? buildClickableScheduleOptions(
+            prepared.record,
+            language,
+            0,
+            prepared.offer?.scheduleOfferId,
+          )
+        : undefined
+      await writeOperationalFallback(
+        res,
+        sessionId,
+        tenantSlug,
+        actorKey,
+        chatContext.turnMessages,
+        chatContext.ragSources,
+        orchestratedAvailabilityText(timeJourney, prepared.slots, Boolean(options)),
+        undefined,
+        options,
+      )
+      return
     }
 
     const operationalContext = await resolveOperationalContext(

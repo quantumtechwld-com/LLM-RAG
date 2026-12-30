@@ -278,6 +278,31 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
     }
   })
 
+  it('owns text availability after a relative date without delegating to the LLM', async () => {
+    const sessionId = await seedJourney({ resolvedDate: null, resolvedTime: null })
+    mockGetTenant.mockResolvedValue(
+      ok({ ...tenant(), agent: { ...tenant().agent, enabled: true } }),
+    )
+    const availability = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function !== 'buscar_disponibilidade') throw new Error('unexpected tool call')
+      return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
+    })
+    try {
+      const response = await request(app)
+        .post(`/chat/${TENANT}`)
+        .send({ sessionId, messages: [{ role: 'user', content: 'amanhã à tarde' }] })
+      expect(response.status).toBe(200)
+      expect(response.text).toContain('15:30')
+      expect(availability.mock.calls.map(([call]) => call.function)).toEqual([
+        'buscar_disponibilidade',
+      ])
+      expect(mockChatCreate).not.toHaveBeenCalled()
+      expect(await ScheduleOfferModel.countDocuments({ sessionId, status: 'active' })).toBe(1)
+    } finally {
+      availability.mockRestore()
+    }
+  })
+
   it('keeps the current specialty-only behavior explicit: availability waits for a professional', async () => {
     const sessionId = await seedJourney({
       resolvedProfessionalId: null,

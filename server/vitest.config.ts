@@ -5,6 +5,10 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    // All suites share the single MongoMemoryReplSet from globalSetup. Running
+    // files in parallel lets one suite clean a collection while another is
+    // bootstrapping its indexes, making atomicity tests nondeterministic.
+    fileParallelism: false,
     globalSetup: ['./tests/global-setup.ts'],
     setupFiles: ['./tests/setup.ts'],
     coverage: {
