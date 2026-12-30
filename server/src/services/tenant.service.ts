@@ -69,6 +69,7 @@ export const TenantConfigSchema = z
         fallbackIntent: z.string().optional(),
         toolIntents: z.array(z.string()).optional(),
         clickableOptions: z.boolean().optional(),
+        bookingOrchestratorEnabled: z.boolean().optional(),
         humanHandoff: z
           .object({
             enabled: z.boolean().optional(),

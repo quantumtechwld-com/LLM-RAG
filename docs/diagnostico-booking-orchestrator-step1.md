@@ -316,3 +316,31 @@ o adaptador de leitura anterior.
 
 Nenhuma etapa deve apagar campos legados antes de existir leitura compatível para
 sessões abertas.
+
+## 13. Etapa 2A — implementação local
+
+Implementação local realizada na branch `diag/booking-orchestrator-step1`, sem
+push/deploy:
+
+- `booking-orchestrator.service.ts` contém a resolução determinística e os
+  resultados estruturados.
+- `agent.bookingOrchestratorEnabled` é opt-in e permanece desligado quando
+  ausente.
+- `chat.route.ts` usa o núcleo opt-in antes de consultar disponibilidade tanto
+  no clique como no caminho textual de seleção de horário.
+- `llm.service.ts` não executa diretamente ferramentas de marcação quando a
+  flag está ativa; argumentos canônicos continuam sendo fornecidos pelo
+  servidor.
+- `tenant.service.ts` e `shared/types.ts` validam a nova flag.
+- Os estados e fluxos do ADR-015 não foram alterados.
+- O fluxo atual não permite consultar disponibilidade apenas por especialidade:
+  `agenda.tool.ts` exige `professionalId` para `buscar_disponibilidade`. A
+  Etapa 2A preserva esse comportamento, pede o profissional e não chama a
+  ferramenta enquanto ele faltar.
+- O resultado de disponibilidade do caminho orquestrado registra horários,
+  origem (`catalog`/`google_calendar`) e motivo técnico de rejeição sem PII.
+
+Testes da Etapa 2A: `10/10` verdes no harness Express com MongoDB em memória e
+providers simulados. A suíte completa posterior ficou em `1489/1489` servidor,
+`120/120` cliente e `36/36` E2E estrutural. O Widget publicado não foi testado;
+isso permanece requisito antes de remover o caminho legado.

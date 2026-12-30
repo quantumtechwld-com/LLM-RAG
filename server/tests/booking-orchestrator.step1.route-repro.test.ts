@@ -15,6 +15,7 @@ import { OperationalCatalogModel } from '../src/models/operational-catalog.model
 import { AppointmentProposalModel } from '../src/models/appointment-proposal.model'
 import { upsertOperationalCatalog } from '../src/repositories/operational-catalog.repository'
 import { agendaTool } from '../src/tools/agenda.tool'
+import { decideExternalRetry, resolveBookingContext } from '../src/services/booking-orchestrator.service'
 import { ok } from '../src/core/result'
 import { createApp } from '../src/app'
 
@@ -45,7 +46,7 @@ function tenant(): TenantConfig {
     ui: { logo: '/logo.svg', primaryColor: '#000000', displayName: 'Teste' },
     tools: ['agenda'],
     timezone: 'Europe/Lisbon',
-    agent: { enabled: false, clickableOptions: true },
+    agent: { enabled: false, clickableOptions: true, bookingOrchestratorEnabled: true },
   }
 }
 
@@ -125,11 +126,16 @@ beforeEach(async () => {
 describe('booking-orchestrator Step 1 — real Express route reproductions', () => {
   it('a) runs the Ana Monteiro route scenario through the proposal boundary', async () => {
     const sessionId = await seedJourney({ resolvedTime: '15:30' })
-    const handler = vi.spyOn(agendaTool, 'handler').mockResolvedValue({
-      mensagem: 'Proposta criada.',
-      propostaId: 'diag-ana-proposal',
-      proposta: { resumo: { profissional: 'Dra. Ana Monteiro', hora: '15:30' } },
-    } as never)
+    const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') {
+        return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
+      }
+      return {
+        mensagem: 'Proposta criada.',
+        propostaId: 'diag-ana-proposal',
+        proposta: { resumo: { profissional: 'Dra. Ana Monteiro', hora: '15:30' } },
+      }
+    })
     try {
       const response = await request(app).post(`/chat/${TENANT}/options/select`).send({
         sessionId,
@@ -154,6 +160,25 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
       expect(availability.mock.calls.some(([call]) => call.function === 'buscar_disponibilidade')).toBe(false)
     } finally {
       availability.mockRestore()
+    }
+  })
+
+  it('keeps the current specialty-only behavior explicit: availability waits for a professional', async () => {
+    const sessionId = await seedJourney({
+      resolvedProfessionalId: null,
+      resolvedSpecialtyId: 'general',
+      resolvedServiceId: 'first',
+    })
+    const handler = vi.spyOn(agendaTool, 'handler')
+    try {
+      const response = await request(app)
+        .post(`/chat/${TENANT}/options/select`)
+        .send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:30' })
+      expect(response.status).toBe(200)
+      expect(response.text).toContain('profissional')
+      expect(handler).not.toHaveBeenCalledWith(expect.objectContaining({ function: 'buscar_disponibilidade' }))
+    } finally {
+      handler.mockRestore()
     }
   })
 
@@ -209,5 +234,63 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
     const journey = await SessionModel.findOne({ sessionId }).lean()
     expect(journey?.journey?.resolvedDate).toBe('2027-01-04')
     expect(journey?.journey?.resolvedTime).toBe('15:00')
+  })
+
+  it('rejects catalog IDs supplied by an LLM and resolves only persisted catalog context', async () => {
+    const sessionId = await seedJourney()
+    const journey = await SessionModel.findOne({ sessionId }).then((item) => item!.journey!)
+    const catalogDoc = await OperationalCatalogModel.findOne({ tenantSlug: TENANT }).lean()
+    const result = resolveBookingContext({
+      catalog: catalogDoc as never,
+      journey: { ...journey, resolvedProfessionalId: 'id-from-llm' },
+      tenantSlug: TENANT,
+      channel: 'web',
+      tenantConfig: tenant(),
+    })
+    expect(result.code).toBe('CONTEXT_INCOMPLETE')
+    expect(result.missing).toContain('professional')
+  })
+
+  it('does not execute a booking tool when the LLM tries to provide catalog IDs directly', async () => {
+    const sessionId = await seedJourney()
+    mockChatCreate
+      .mockResolvedValueOnce(
+        streamToolCall('reservar_consulta', {
+        unitId: 'llm-unit',
+        specialtyId: 'llm-specialty',
+        professionalId: 'llm-professional',
+        serviceId: 'llm-service',
+        data: '2027-01-04',
+        hora: '15:30',
+        }),
+      )
+      .mockResolvedValueOnce(streamText('Proposta criada.'))
+    const handler = vi.spyOn(agendaTool, 'handler')
+    try {
+      const response = await request(app).post(`/chat/${TENANT}`).send({
+        sessionId,
+        messages: [{ role: 'user', content: 'marcar às 15:30' }],
+      })
+      expect(response.status).toBe(200)
+      expect(handler).toHaveBeenCalledWith(expect.objectContaining({
+        function: 'reservar_consulta',
+        arguments: expect.objectContaining({
+          unitId: 'uc',
+          specialtyId: 'general',
+          professionalId: 'ana-monteiro',
+          serviceId: 'first',
+        }),
+      }))
+      expect(JSON.stringify(handler.mock.calls)).not.toContain('llm-unit')
+    } finally {
+      handler.mockRestore()
+    }
+  })
+
+  it('guards retry_same_action against an existing effect and escalates after two failures', () => {
+    expect(decideExternalRetry({ appointmentStatus: 'active', failureCount: 1 }).nextAction).toBe('continue')
+    expect(decideExternalRetry({ paymentStatus: 'pending', failureCount: 1 }).nextAction).toBe('continue')
+    expect(decideExternalRetry({ failureCount: 2 }).nextAction).toBe('offer_human_fallback')
+    expect(decideExternalRetry({ failureCount: 1 }).nextAction).toBe('retry_same_action')
   })
 })

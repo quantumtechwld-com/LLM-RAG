@@ -103,6 +103,8 @@ export interface TenantAgentConfig {
   catalogDisambiguationMemory?: boolean
   /** Opt-in structured schedule buttons for web clients that declare the capability. */
   clickableOptions?: boolean
+  /** Opt-in booking context orchestrator; omitted/false keeps the legacy path for rollback. */
+  bookingOrchestratorEnabled?: boolean
   humanHandoff?: TenantHumanHandoffConfig
 }
 

@@ -54,6 +54,11 @@ import {
 import { cancelPendingPaymentBooking } from '@services/payment/payment.service'
 import { getPatientProfile } from '@repositories/patient-profile.repository'
 import { extractStandalonePatientName, patientNamesMatch } from '@services/patient-identity.service'
+import {
+  bookingOrchestratorEnabled,
+  logBookingOrchestratorResult,
+  resolveBookingContext,
+} from '@services/booking-orchestrator.service'
 
 // SEC-016: mergeParams exposes req.params['tenant'] set by app.use('/chat/:tenant', ...)
 const router = Router({ mergeParams: true })
@@ -717,8 +722,45 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
     return
   }
   const catalog = await getOperationalCatalog(tenantSlug)
-  const pendingResolution =
-    catalog && journey ? resolvePendingBookingContext(catalog, journey) : null
+  const orchestrated =
+    catalog && journey && bookingOrchestratorEnabled(tenantResult.value)
+      ? resolveBookingContext({
+          catalog,
+          journey: { ...journey, resolvedDate: journey.resolvedDate ?? data },
+          tenantSlug,
+          channel: 'web',
+          tenantConfig: tenantResult.value,
+        })
+      : null
+  if (orchestrated) {
+    logBookingOrchestratorResult(tenantSlug, orchestrated)
+    if (orchestrated.code === 'CONTEXT_INCOMPLETE') {
+      const missing = orchestrated.missing[0]
+      const question =
+        missing === 'service'
+          ? 'Qual serviço pretende marcar?'
+          : missing === 'unit'
+            ? 'Em que unidade pretende marcar?'
+            : missing === 'date'
+              ? 'Qual data prefere para a consulta?'
+              : 'Indique o profissional, a especialidade ou a unidade que pretende.'
+      writeOptionSseResponse(res, sessionId, question)
+      return
+    }
+    journey = orchestrated.journey
+    await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+      resolvedProfessionalId: journey.resolvedProfessionalId!,
+      resolvedSpecialtyId: journey.resolvedSpecialtyId!,
+      resolvedUnitId: journey.resolvedUnitId!,
+      resolvedServiceId: journey.resolvedServiceId!,
+      ...(journey.resolvedDate ? { resolvedDate: journey.resolvedDate } : {}),
+    })
+  }
+  const pendingResolution = orchestrated
+    ? null
+    : catalog && journey
+      ? resolvePendingBookingContext(catalog, journey)
+      : null
   if (pendingResolution?.kind === 'ready') {
     journey = pendingResolution.journey
     await updateSessionJourney(sessionId, tenantSlug, actorKey, {
@@ -790,6 +832,24 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
         )
         .filter((value): value is string => typeof value === 'string')
     : []
+  if (orchestrated) {
+    logger.info(
+      {
+        event: 'booking_orchestrator.availability_result',
+        tenantSlug,
+        horarios: availableTimes,
+        origin:
+          typeof availabilityRecord.origin === 'string'
+            ? availabilityRecord.origin
+            : typeof availabilityRecord.calendarStatus === 'string'
+              ? 'google_calendar'
+              : 'catalog',
+        rejectionReason:
+          typeof availabilityRecord.error === 'string' ? availabilityRecord.error : undefined,
+      },
+      'Booking availability result',
+    )
+  }
   if (!normalized.ok || !availableTimes.includes(normalized.time)) {
     const options = buildClickableScheduleOptions(availabilityRecord, language)
     writeOptionSseResponse(
@@ -1704,6 +1764,57 @@ router.post(
     }
     if (selectedTime) {
       const pendingCatalog = timeJourney ? await getOperationalCatalog(tenantSlug) : null
+      if (pendingCatalog && timeJourney && bookingOrchestratorEnabled(tenantResult.value)) {
+        const orchestrated = resolveBookingContext({
+          catalog: pendingCatalog,
+          journey: {
+            ...timeJourney,
+            ...(selectedDate ? { resolvedDate: selectedDate } : {}),
+          },
+          tenantSlug,
+          channel: 'web',
+          tenantConfig: tenantResult.value,
+        })
+        logBookingOrchestratorResult(tenantSlug, orchestrated)
+        if (orchestrated.code === 'CONTEXT_INCOMPLETE') {
+          await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+            pendingTime: selectedTime,
+            pendingTimeDate: selectedDate ?? timeJourney.resolvedDate ?? null,
+            pendingTimeExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+            pendingTimeAttempts: 0,
+          })
+          const missing = orchestrated.missing[0]
+          const question =
+            missing === 'service'
+              ? 'Qual serviço pretende marcar?'
+              : missing === 'unit'
+                ? 'Em que unidade pretende marcar?'
+                : missing === 'date'
+                  ? 'Qual data prefere para a consulta?'
+                  : 'Indique o profissional, a especialidade ou a unidade que pretende.'
+          await writeOperationalFallback(
+            res,
+            sessionId,
+            tenantSlug,
+            actorKey,
+            chatContext.turnMessages,
+            chatContext.ragSources,
+            question,
+          )
+          return
+        }
+        await updateSessionJourney(sessionId, tenantSlug, actorKey, {
+          resolvedProfessionalId: orchestrated.journey.resolvedProfessionalId!,
+          resolvedSpecialtyId: orchestrated.journey.resolvedSpecialtyId!,
+          resolvedUnitId: orchestrated.journey.resolvedUnitId!,
+          resolvedServiceId: orchestrated.journey.resolvedServiceId!,
+          ...(selectedDate ? { resolvedDate: selectedDate } : {}),
+        })
+        timeJourney = {
+          ...orchestrated.journey,
+          ...(selectedDate ? { resolvedDate: selectedDate } : {}),
+        }
+      }
       const pendingResolution =
         timeJourney && pendingCatalog
           ? resolvePendingBookingContext(pendingCatalog, timeJourney)

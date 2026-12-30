@@ -1,6 +1,7 @@
 import OpenAI from 'openai'
 import { env } from '../env'
 import { logger } from '../logger'
+import { bookingOrchestratorEnabled } from '@services/booking-orchestrator.service'
 import { availabilityInstruction, buildClickableScheduleOptions } from './clickable-options.service'
 import { AppError, ErrorCode } from '@core/errors'
 import { abortableDelay, isAbortError, throwIfAborted } from '@core/abort'
@@ -229,6 +230,7 @@ export async function streamChat(
         channel,
         undefined,
         signal,
+        forceToolName,
         forcedToolArguments,
         clientCapabilities,
         persistedPaymentState,
@@ -460,6 +462,7 @@ async function* chunkGenerator(
   channel?: 'web' | 'whatsapp',
   bookingState?: BookingState,
   signal?: AbortSignal,
+  forceToolName?: string,
   forcedToolArguments?: Record<string, unknown>,
   clientCapabilities?: readonly string[],
   persistedPaymentState?: BookingState['persistedPaymentState'],
@@ -588,7 +591,23 @@ async function* chunkGenerator(
       const userTurnText = latestUserTurn?.content
       let result: unknown
       const handlerStartedAt = Date.now()
+      const bookingTools = new Set([
+        'buscar_disponibilidade',
+        RESERVAR_CONSULTA_TOOL_NAME,
+        'confirmar_proposta_consulta',
+        'cancelar_consulta',
+      ])
       if (
+        bookingOrchestratorEnabled(config) &&
+        bookingTools.has(tc.name) &&
+        forceToolName !== tc.name
+      ) {
+        result = {
+          code: 'BOOKING_ORCHESTRATOR_REQUIRED',
+          error: 'BOOKING_ORCHESTRATOR_REQUIRED',
+          mensagem: 'A ação de marcação deve ser resolvida pelo servidor.',
+        }
+      } else if (
         tc.name === RESERVAR_CONSULTA_TOOL_NAME &&
         (currentBookingState.persistedPaymentState === 'pending' ||
           currentBookingState.persistedPaymentState === 'awaiting_confirmation' ||
@@ -845,6 +864,7 @@ async function* chunkGenerator(
       channel,
       currentBookingState,
       signal,
+      forceToolName,
       forcedToolArguments,
       clientCapabilities,
       persistedPaymentState,
