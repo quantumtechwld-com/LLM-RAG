@@ -934,6 +934,19 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
   const availabilityDate = journey.resolvedDate ?? data
   const requestedTime =
     tipo === 'selecionar_horario' ? normalizeAppointmentTime(parsed.data.hora) : null
+  const persistedOffer = parsed.data.scheduleOfferId
+    ? await getBookingScheduleOffer(tenantSlug, sessionId, parsed.data.scheduleOfferId)
+    : null
+  const matchingPersistedOffer =
+    !orchestrated &&
+    persistedOffer &&
+    persistedOffer.date === availabilityDate &&
+    persistedOffer.unitId === journey.resolvedUnitId &&
+    persistedOffer.specialtyId === journey.resolvedSpecialtyId &&
+    persistedOffer.professionalId === effectiveProfessionalId &&
+    persistedOffer.serviceId === journey.resolvedServiceId
+      ? persistedOffer
+      : null
   const orchestratedAvailability =
     orchestrated &&
     journey.resolvedUnitId &&
@@ -953,21 +966,28 @@ async function handleScheduleOptionAction(req: Request, res: Response): Promise<
       : null
   const availability = orchestratedAvailability
     ? orchestratedAvailability.record
-    : await agendaTool.handler({
-        function: 'buscar_disponibilidade',
-        arguments: {
-          data: availabilityDate,
-          professionalId: effectiveProfessionalId,
-          forceFresh: true,
-          allowIncompleteContext: true,
-        },
-        tenantSlug,
-        tenantConfig: tenantResult.value,
-        sessionId,
-        actorKey,
-        channel: 'web',
-        userTurnText: '',
-      })
+    : matchingPersistedOffer
+      ? {
+          data: matchingPersistedOffer.date,
+          horarios: matchingPersistedOffer.slots.map((horario) => ({ horario })),
+          origin: matchingPersistedOffer.origin,
+          timezone: matchingPersistedOffer.timezone,
+        }
+      : await agendaTool.handler({
+          function: 'buscar_disponibilidade',
+          arguments: {
+            data: availabilityDate,
+            professionalId: effectiveProfessionalId,
+            forceFresh: true,
+            allowIncompleteContext: true,
+          },
+          tenantSlug,
+          tenantConfig: tenantResult.value,
+          sessionId,
+          actorKey,
+          channel: 'web',
+          userTurnText: '',
+        })
   const availabilityRecord =
     availability && typeof availability === 'object'
       ? (availability as Record<string, unknown>)

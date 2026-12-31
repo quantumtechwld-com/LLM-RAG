@@ -852,7 +852,7 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
 
   it('keeps the legacy route when the orchestrator flag is disabled', async () => {
     const sessionId = await seedJourney()
-    mockGetTenant.mockResolvedValueOnce(
+    mockGetTenant.mockResolvedValue(
       ok({ ...tenant(), agent: { enabled: false, clickableOptions: true, bookingOrchestratorEnabled: false } }),
     )
     const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
@@ -862,7 +862,73 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
     try {
       const response = await request(app).post(`/chat/${TENANT}/options/select`).send({ sessionId, tipo: 'selecionar_horario', data: '2027-01-04', hora: '15:30' })
       expect(response.status).toBe(200)
-      expect(handler.mock.calls.map(([call]) => call.function)).toEqual(['buscar_disponibilidade'])
+      expect(handler.mock.calls.map(([call]) => call.function)).toEqual([
+        'buscar_disponibilidade',
+        'reservar_consulta',
+      ])
+    } finally {
+      handler.mockRestore()
+    }
+  })
+
+  it('persists the listed Web schedule for the legacy flag and accepts the same click', async () => {
+    const sessionId = await seedJourney()
+    mockGetTenant.mockResolvedValue(
+      ok({ ...tenant(), agent: { enabled: false, clickableOptions: true, bookingOrchestratorEnabled: false } }),
+    )
+    mockChatCreate
+      .mockResolvedValueOnce(streamToolCall('buscar_disponibilidade', {
+        unitId: 'uc',
+        specialtyId: 'general',
+        professionalId: 'ana-monteiro',
+        serviceId: 'first',
+        data: '2027-01-04',
+      }))
+      .mockResolvedValueOnce(streamText('Escolha um horário.'))
+    const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'buscar_disponibilidade') {
+        return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
+      }
+      return {
+        mensagem: 'Proposta criada. Pronto para o pagamento de teste.',
+        propostaId: 'legacy-route-proposal',
+        proposta: { resumo: { profissional: 'Dra. Ana Monteiro', hora: '15:30' } },
+      }
+    })
+    try {
+      const listed = await request(app)
+        .post(`/chat/${TENANT}`)
+        .send({
+          sessionId,
+          clientCapabilities: ['options'],
+          messages: [{ role: 'user', content: 'quais horários existem para 04/01?' }],
+        })
+      expect(listed.status).toBe(200)
+      const offer = await ScheduleOfferModel.findOne({ sessionId, status: 'active' }).lean()
+      expect(offer?.scheduleOfferId).toEqual(expect.any(String))
+      expect(listed.text).toContain(offer!.scheduleOfferId)
+
+      const selected = await request(app)
+        .post(`/chat/${TENANT}/options/select`)
+        .send({
+          sessionId,
+          tipo: 'selecionar_horario',
+          data: '2027-01-04',
+          hora: '15:30',
+          scheduleOfferId: offer!.scheduleOfferId,
+        })
+      expect(selected.status).toBe(200)
+      expect(selected.text).toContain('Proposta criada')
+      expect(selected.text).toContain('legacy-route-proposal')
+      expect(handler).toHaveBeenCalledWith(expect.objectContaining({
+        function: 'reservar_consulta',
+        arguments: expect.objectContaining({
+          professionalId: 'ana-monteiro',
+          serviceId: 'first',
+          data: '2027-01-04',
+          hora: '15:30',
+        }),
+      }))
     } finally {
       handler.mockRestore()
     }

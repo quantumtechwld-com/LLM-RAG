@@ -7,6 +7,7 @@ import {
   persistBookingScheduleOffer,
 } from '@services/booking-orchestrator.service'
 import { availabilityInstruction, buildClickableScheduleOptions } from './clickable-options.service'
+import { getSessionJourney } from '@repositories/session.repository'
 import { AppError, ErrorCode } from '@core/errors'
 import { abortableDelay, isAbortError, throwIfAborted } from '@core/abort'
 import { ok, err, type Result } from '@core/result'
@@ -711,15 +712,35 @@ async function* chunkGenerator(
       let scheduleOfferId: string | undefined
       if (
         tc.name === 'buscar_disponibilidade' &&
-        bookingOrchestratorEnabled(config) &&
         channel === 'web' &&
         sessionId &&
+        clickableAvailability &&
         result &&
         typeof result === 'object'
       ) {
         const resultRecord = result as Record<string, unknown>
-        const requiredIds = ['unitId', 'specialtyId', 'professionalId', 'serviceId', 'data']
-        if (requiredIds.every((key) => typeof args[key] === 'string')) {
+        // Clickable Web/Widget options must have one durable, server-owned context even
+        // when the legacy booking path is selected. Previously this persistence was
+        // guarded by bookingOrchestratorEnabled, so the list came from one availability
+        // call while /options/select performed a second forceFresh call with no offer ID.
+        // Resolve missing IDs from the persisted journey; never trust an LLM-generated ID
+        // when the server already has the canonical context.
+        const journey = await getSessionJourney(sessionId, config.slug, actorKey)
+        const canonicalArgs = {
+          unitId: journey?.resolvedUnitId ?? args.unitId,
+          specialtyId: journey?.resolvedSpecialtyId ?? args.specialtyId,
+          professionalId: journey?.resolvedProfessionalId ?? args.professionalId,
+          serviceId: journey?.resolvedServiceId ?? args.serviceId,
+          data: journey?.resolvedDate ?? args.data,
+        }
+        const requiredIds = [
+          'unitId',
+          'specialtyId',
+          'professionalId',
+          'serviceId',
+          'data',
+        ] as const
+        if (requiredIds.every((key) => typeof canonicalArgs[key] === 'string')) {
           const slots = Array.isArray(resultRecord.horarios)
             ? resultRecord.horarios
                 .map((item) =>
@@ -732,11 +753,11 @@ async function* chunkGenerator(
           const offer = await persistBookingScheduleOffer({
             tenantSlug: config.slug,
             sessionId,
-            unitId: args.unitId as string,
-            specialtyId: args.specialtyId as string,
-            professionalId: args.professionalId as string,
-            serviceId: args.serviceId as string,
-            date: args.data as string,
+            unitId: canonicalArgs.unitId as string,
+            specialtyId: canonicalArgs.specialtyId as string,
+            professionalId: canonicalArgs.professionalId as string,
+            serviceId: canonicalArgs.serviceId as string,
+            date: canonicalArgs.data as string,
             slots,
             origin: typeof resultRecord.calendarStatus === 'string' ? 'google_calendar' : 'catalog',
             timezone: config.timezone ?? 'UTC',
