@@ -933,4 +933,67 @@ describe('booking-orchestrator Step 1 — real Express route reproductions', () 
       handler.mockRestore()
     }
   })
+
+  it('accepts the same listed time written in text and leaves the flow payment-ready', async () => {
+    const sessionId = await seedJourney()
+    const offer = await seedOffer(sessionId)
+    mockGetTenant.mockResolvedValue(
+      ok({ ...tenant(), agent: { enabled: false, clickableOptions: true, bookingOrchestratorEnabled: false } }),
+    )
+    mockChatCreate
+      .mockResolvedValueOnce(streamToolCall('reservar_consulta', {
+        unitId: 'uc', specialtyId: 'general', professionalId: 'ana-monteiro', serviceId: 'first',
+        data: '2027-01-04', hora: '15:30', scheduleOfferId: offer.scheduleOfferId,
+      }))
+      .mockResolvedValueOnce(streamText('Proposta criada. Pronto para confirmar e pagar.'))
+    const handler = vi.spyOn(agendaTool, 'handler').mockResolvedValue({
+      mensagem: 'Proposta criada. Pronto para confirmar e pagar.',
+      propostaId: 'legacy-text-proposal',
+      proposta: { resumo: { hora: '15:30' } },
+    } as never)
+    try {
+      const response = await request(app).post(`/chat/${TENANT}`).send({
+        sessionId,
+        messages: [{ role: 'user', content: '15h30' }],
+      })
+      expect(response.status).toBe(200)
+      expect(response.text).toContain('Proposta criada')
+      expect(handler).toHaveBeenCalledWith(expect.objectContaining({
+        function: 'reservar_consulta',
+        arguments: expect.objectContaining({ hora: '15:30', scheduleOfferId: offer.scheduleOfferId }),
+      }))
+    } finally {
+      handler.mockRestore()
+    }
+  })
+
+  it('rejects a slot that becomes occupied after listing and never reaches payment', async () => {
+    const sessionId = await seedJourney()
+    const offer = await seedOffer(sessionId)
+    mockGetTenant.mockResolvedValue(
+      ok({ ...tenant(), agent: { enabled: false, clickableOptions: true, bookingOrchestratorEnabled: false } }),
+    )
+    const handler = vi.spyOn(agendaTool, 'handler').mockImplementation(async (call) => {
+      if (call.function === 'reservar_consulta') {
+        return { error: 'SLOT_UNAVAILABLE', mensagem: 'O horário foi ocupado entretanto.' }
+      }
+      return { data: '2027-01-04', horarios: [{ horario: '15:30' }] }
+    })
+    try {
+      const response = await request(app).post(`/chat/${TENANT}/options/select`).send({
+        sessionId,
+        tipo: 'selecionar_horario',
+        data: '2027-01-04',
+        hora: '15:30',
+        scheduleOfferId: offer.scheduleOfferId,
+      })
+      expect(response.status).toBe(200)
+      expect(response.text).toContain('ocupado')
+      expect(response.text).not.toContain('checkout')
+      expect(handler).toHaveBeenCalledWith(expect.objectContaining({ function: 'reservar_consulta' }))
+      expect(await AppointmentProposalModel.countDocuments({ tenantSlug: TENANT })).toBe(0)
+    } finally {
+      handler.mockRestore()
+    }
+  })
 })
