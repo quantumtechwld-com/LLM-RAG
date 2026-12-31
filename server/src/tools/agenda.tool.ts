@@ -2243,10 +2243,12 @@ async function handleEnviarOtp(args: Record<string, unknown>, call: ToolCall): P
   // allowed only when the patient explicitly asks for a new code.
   if (env.OTP_ENABLED && call.sessionId) {
     const journey = await getSessionJourney(call.sessionId, call.tenantSlug, call.actorKey)
-    const explicitResend =
-      /\b(reenviar|novo\s+c[oó]digo|outro\s+c[oó]digo|mandar\s+novamente|resend|new\s+code|another\s+code|send\s+(?:a\s+)?new\s+code|send\s+again|another\s+phone|new\s+number|outro\s+telefone|novo\s+n[uú]mero)\b/i.test(
-        call.userTurnText ?? '',
+    const resendText = (call.userTurnText ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    const resendRequested =
+      /\b(?:reenv\w*|resend\w*|again)\b|\b(?:novo|nova|outro|outra)\s+(?:codigo|sms|numero|telefone)\b|\b(?:new|another)\s+(?:code|number|phone)\b|\b(?:mand\w*|envi\w*|send)\s+(?:me\s+)?(?:um\s+)?(?:novo\s+)?(?:codigo|sms|numero|telefone|code|number|phone)\b|\b(?:mand\w*|envi\w*|send)\s+(?:de\s+novo|novamente|again)\b/i.test(
+        resendText,
       )
+    const explicitResend = resendRequested && !/\bnao\s+(?:me\s+)?reenv\w*/i.test(resendText)
     const otpStillValid = Boolean(
       journey?.currentStage === 'otp_pending' &&
       journey.otpSentAt &&
